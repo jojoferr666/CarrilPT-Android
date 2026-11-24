@@ -1,0 +1,186 @@
+package pt.carril.app.data.remote
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import pt.carril.app.data.model.BoardEntry
+import pt.carril.app.data.model.IpStation
+import pt.carril.app.data.model.StationBoard
+import pt.carril.app.data.model.TrainSchedule
+import pt.carril.app.data.model.TrainStop
+import pt.carril.app.util.TimeUtils
+import pt.carril.app.util.arr
+import pt.carril.app.util.bool
+import pt.carril.app.util.el
+import pt.carril.app.util.int
+import pt.carril.app.util.list
+import pt.carril.app.util.long
+import pt.carril.app.util.obj
+import pt.carril.app.util.parseJson
+import pt.carril.app.util.str
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+/**
+ * Cliente dos endpoints públicos de horários da Infraestruturas de Portugal (IP),
+ * a mesma fonte usada pelo trainstatus.pt para horários e partidas/chegadas.
+ *
+ *  - estacao-nome/{texto}                          -> pesquisa de estações
+ *  - partidas-chegadas/{nodeId}/{inicio}/{fim}/{tipos} -> quadro da estação
+ *  - horarios-ncombio/{numero}/{yyyy-MM-dd}        -> percurso e estado do comboio
+ */
+class InfraestruturasApi(private val baseUrl: String = BASE_URL) {
+
+    private val headers = mapOf(
+        "Accept" to "application/json, text/javascript, */*; q=0.01",
+        "X-Requested-With" to "XMLHttpRequest",
+        "Referer" to "https://www.infraestruturasdeportugal.pt/negocios-e-servicos/horarios",
+    )
+
+    private fun url(vararg segments: String): HttpUrl {
+        val b = baseUrl.toHttpUrl().newBuilder()
+        segments.forEach { b.addPathSegment(it) }
+        return b.build()
+    }
+
+    suspend fun searchStations(query: String): List<IpStation> {
+        if (query.isBlank()) return emptyList()
+        val root = parseJson(Http.get(url("estacao-nome", query.trim()), headers))
+        val array = root.obj()?.list("response") ?: root.arr() ?: return emptyList()
+        return array.mapNotNull { el ->
+            val o = el.obj() ?: return@mapNotNull null
+            val id = o.long("NodeID") ?: return@mapNotNull null
+            IpStation(id, prettyName(o.str("Nome") ?: id.toString()))
+        }
+    }
+
+    suspend fun stationBoard(
+        nodeId: Long,
+        from: LocalDateTime,
+        to: LocalDateTime,
+        types: String = PASSENGER_TYPES,
+    ): StationBoard {
+        val root = parseJson(
+            Http.get(
+                url(
+                    "partidas-chegadas",
+                    nodeId.toString(),
+                    from.format(TimeUtils.ipDateTime),
+                    to.format(TimeUtils.ipDateTime),
+                    types,
+                ),
+                headers,
+            )
+        )
+        val blocks: JsonArray = root.obj()?.list("response") ?: root.arr() ?: JsonArray(emptyList())
+
+        var stationName = ""
+        val parsedBlocks = blocks.mapNotNull { el ->
+            val o = el.obj() ?: return@mapNotNull null
+            stationName = stationName.ifEmpty { o.str("NomeEstacao").orEmpty() }
+            val entries = o.list("NodesComboioTabelsPartidasChegadas")
+                ?.mapNotNull { it.obj()?.toBoardEntry() }
+                .orEmpty()
+            Triple(o.int("TipoPedido"), entries, o)
+        }
+
+        // Determina qual bloco são as partidas: no quadro de partidas a estação aparece
+        // como origem com mais frequência do que no de chegadas (e vice-versa).
+        // Fallback: TipoPedido 1 = partidas, 2 = chegadas.
+        var departures = emptyList<BoardEntry>()
+        var arrivals = emptyList<BoardEntry>()
+        if (parsedBlocks.size >= 2) {
+            val scored = parsedBlocks.map { (tipo, list, _) ->
+                val originHits = list.count { it.originId == nodeId }
+                val destHits = list.count { it.destinationId == nodeId }
+                Triple(tipo, list, originHits - destHits)
+            }
+            val (a, b) = scored[0] to scored[1]
+            if (a.third != b.third) {
+                departures = if (a.third > b.third) a.second else b.second
+                arrivals = if (a.third > b.third) b.second else a.second
+            } else {
+                departures = (scored.firstOrNull { it.first == 1 } ?: a).second
+                arrivals = (scored.firstOrNull { it.first == 2 } ?: b).second
+            }
+        } else if (parsedBlocks.size == 1) {
+            val (tipo, list, _) = parsedBlocks[0]
+            if (tipo == 2) arrivals = list else departures = list
+        }
+
+        return StationBoard(
+            stationName = prettyName(stationName),
+            departures = departures.sortedBy { sortKey(it) },
+            arrivals = arrivals.sortedBy { sortKey(it) },
+        )
+    }
+
+    suspend fun train(number: Int, date: LocalDate): TrainSchedule? {
+        val root = parseJson(Http.get(url("horarios-ncombio", number.toString(), date.format(TimeUtils.isoDate)), headers))
+        val o: JsonObject = root.obj()?.el("response")?.obj()
+            ?: root.obj()?.list("response")?.firstOrNull()?.obj()
+            ?: return null
+        val stops = o.list("NodesPassagemComboio")?.mapNotNull { el ->
+            val s = el.obj() ?: return@mapNotNull null
+            TrainStop(
+                nodeId = s.long("NodeID"),
+                name = prettyName(s.str("NomeEstacao") ?: "—"),
+                scheduled = TimeUtils.extractTime(s.str("HoraProgramada")),
+                passed = s.bool("ComboioPassou") ?: false,
+                observations = s.str("Observacoes"),
+            )
+        }.orEmpty()
+        if (stops.isEmpty() && o.str("Origem") == null) return null
+        return TrainSchedule(
+            trainNumber = number,
+            date = date.format(TimeUtils.isoDate),
+            origin = o.str("Origem")?.let(::prettyName),
+            destination = o.str("Destino")?.let(::prettyName),
+            departure = TimeUtils.timeFromIp(o.str("DataHoraOrigem")) ?: stops.firstOrNull()?.scheduled,
+            arrival = TimeUtils.timeFromIp(o.str("DataHoraDestino")) ?: stops.lastOrNull()?.scheduled,
+            duration = o.str("DuracaoViagem"),
+            operator = o.str("Operador")?.let(::prettyName),
+            serviceType = o.str("TipoServico"),
+            situation = o.str("SituacaoComboio"),
+            stops = stops,
+        )
+    }
+
+    private fun JsonObject.toBoardEntry(): BoardEntry? {
+        val number = int("NComboio1") ?: return null
+        val second = int("NComboio2")?.takeIf { it != number && it > 0 }
+        return BoardEntry(
+            trainNumber = number,
+            secondNumber = second,
+            time = TimeUtils.extractTime(str("DataHoraPartidaChegada")) ?: "--:--",
+            date = str("DataRealizacao"),
+            originId = long("EstacaoOrigem"),
+            originName = prettyName(str("NomeEstacaoOrigem") ?: "—"),
+            destinationId = long("EstacaoDestino"),
+            destinationName = prettyName(str("NomeEstacaoDestino") ?: "—"),
+            operator = str("Operador")?.let(::prettyName),
+            serviceType = str("TipoServico"),
+            observations = str("Observacoes"),
+            passed = bool("ComboioPassou") ?: false,
+        )
+    }
+
+    private fun sortKey(e: BoardEntry): String = (e.date.orEmpty().split('-').reversed().joinToString("")) + e.time
+
+    companion object {
+        const val BASE_URL = "https://www.infraestruturasdeportugal.pt/negocios-e-servicos"
+        const val PASSENGER_TYPES = "INTERNACIONAL, ALFA, IC, IR, REGIONAL, URB|SUBUR, ESPECIAL"
+
+        private val lowerWords = setOf("de", "da", "do", "das", "dos", "e", "a", "o")
+
+        /** "LISBOA-SANTA APOLONIA" -> "Lisboa-Santa Apolonia" */
+        fun prettyName(raw: String): String {
+            if (raw.any { it.isLowerCase() }) return raw.trim()
+            return raw.trim().lowercase().split(' ').mapIndexed { i, w ->
+                if (i > 0 && w in lowerWords) w
+                else w.split('-').joinToString("-") { part -> part.replaceFirstChar { it.titlecase() } }
+            }.joinToString(" ")
+        }
+    }
+}

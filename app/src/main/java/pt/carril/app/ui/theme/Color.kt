@@ -1,0 +1,49 @@
+package pt.carril.app.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Paleta plana (sem gradientes). Contrastes verificados para WCAG AA no texto principal.
+
+// Marca
+val Teal700 = Color(0xFF17796A)
+val Teal200 = Color(0xFF6FD3BF)
+val Teal50 = Color(0xFFE3F4F0)
+val Teal900 = Color(0xFF0E3B34)
+
+// Neutros claros
+val Neutral0 = Color(0xFFFFFFFF)
+val Neutral10 = Color(0xFFFAFAF9)
+val Neutral20 = Color(0xFFF2F3F2)
+val Neutral30 = Color(0xFFE6E8E7)
+val Neutral50 = Color(0xFF9AA19F)
+val Neutral70 = Color(0xFF5B6361)
+val Neutral90 = Color(0xFF1A1E1D)
+
+// Neutros escuros
+val Dark0 = Color(0xFF0C0F0E)
+val Dark10 = Color(0xFF111413)
+val Dark20 = Color(0xFF1A1E1D)
+val Dark30 = Color(0xFF242928)
+val Dark40 = Color(0xFF323836)
+val Dark70 = Color(0xFFA9B1AE)
+val Dark90 = Color(0xFFECEFEE)
+
+// Semântica de estado (atrasos)
+val OnTime = Color(0xFF1E8E3E)
+val SmallDelay = Color(0xFFB77B00)
+val BigDelay = Color(0xFFD93025)
+val Cancelled = Color(0xFF8A8F8D)
+
+// Serviços
+object ServiceColors {
+    val AlfaPendular = Color(0xFFB0063A)
+    val Intercidades = Color(0xFF1F5AA6)
+    val Internacional = Color(0xFF6A3FA0)
+    val InterRegional = Color(0xFFD9730D)
+    val Regional = Color(0xFF2E7D32)
+    val Urbano = Color(0xFF0B7A75)
+    val Fertagus = Color(0xFF3A3F8F)
+    val Especial = Color(0xFFC2185B)
+    val Mercadorias = Color(0xFF6D4C41)
+    val Outro = Color(0xFF546E7A)
+}

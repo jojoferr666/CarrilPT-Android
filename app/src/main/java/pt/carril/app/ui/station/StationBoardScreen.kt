@@ -1,0 +1,364 @@
+package pt.carril.app.ui.station
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Train
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import pt.carril.app.AppContainer
+import pt.carril.app.data.model.BoardDirection
+import pt.carril.app.data.model.BoardEntry
+import pt.carril.app.data.model.LiveArrival
+import pt.carril.app.data.model.LiveVehicle
+import pt.carril.app.data.model.StationBoard
+import pt.carril.app.data.model.StationIds
+import pt.carril.app.data.model.TrainGroup
+import pt.carril.app.data.repo.Load
+import pt.carril.app.data.repo.loadCatching
+import pt.carril.app.ui.appViewModel
+import pt.carril.app.ui.components.DatePickerSheet
+import pt.carril.app.ui.components.DelayChip
+import pt.carril.app.ui.components.ErrorState
+import pt.carril.app.ui.components.InfoBanner
+import pt.carril.app.ui.components.LiveDot
+import pt.carril.app.ui.components.LoadingState
+import pt.carril.app.ui.components.MessageState
+import pt.carril.app.ui.components.Pill
+import pt.carril.app.ui.components.RowDivider
+import pt.carril.app.ui.components.ScreenScaffold
+import pt.carril.app.ui.components.ServiceBadge
+import pt.carril.app.ui.components.TimePickerDialog
+import pt.carril.app.ui.map.ArrivalRow
+import pt.carril.app.ui.navigation.AppNav
+import pt.carril.app.ui.theme.BigDelay
+import pt.carril.app.ui.theme.SmallDelay
+import pt.carril.app.util.TimeUtils
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+data class BoardResult(val board: StationBoard?, val fallback: List<LiveArrival>?, val error: String?)
+
+class StationBoardViewModel(private val c: AppContainer, val code: String) : ViewModel() {
+    val nodeId: Long? = StationIds.codeToNodeId(code)
+
+    private val _date = MutableStateFlow(TimeUtils.today())
+    val date: StateFlow<LocalDate> = _date.asStateFlow()
+    private val _time = MutableStateFlow<LocalTime?>(null) // null = agora
+    val time: StateFlow<LocalTime?> = _time.asStateFlow()
+    private val _hours = MutableStateFlow(3L)
+    val hours: StateFlow<Long> = _hours.asStateFlow()
+
+    private val _result = MutableStateFlow<Load<BoardResult>>(Load.Loading)
+    val result: StateFlow<Load<BoardResult>> = _result.asStateFlow()
+
+    val name: StateFlow<String> = c.live.stationsByCode.map { it[code]?.name ?: code }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, c.live.stationName(code) ?: code)
+    val favorite: StateFlow<Boolean> = c.local.data.map { code in it.favoriteStations }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val liveByNumber: StateFlow<Map<Int, LiveVehicle>> = c.live.state.map { s -> s.vehicles.associateBy { it.trainNumber } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    private var job: Job? = null
+
+    init {
+        viewModelScope.launch { c.local.recordStationSearch(code, name.value) }
+        load()
+    }
+
+    fun setDate(d: LocalDate) { _date.value = d; _hours.value = 3; load() }
+    fun setTime(t: LocalTime?) { _time.value = t; _hours.value = 3; load() }
+    fun more() { _hours.value = (_hours.value + 3).coerceAtMost(24); load() }
+
+    fun load() {
+        job?.cancel()
+        _result.value = Load.Loading
+        job = viewModelScope.launch {
+            val now = TimeUtils.now().toLocalDateTime()
+            val t = _time.value
+            val d = _date.value
+            val start: LocalDateTime = when {
+                t != null -> LocalDateTime.of(d, t)
+                d == now.toLocalDate() -> now.minusMinutes(15).withSecond(0).withNano(0)
+                else -> LocalDateTime.of(d, now.toLocalTime().withSecond(0).withNano(0))
+            }
+            val ip = if (nodeId != null) loadCatching { c.rail.stationBoard(nodeId, start, _hours.value) } else Load.Error("Estação sem código IP")
+            _result.value = when (ip) {
+                is Load.Ok -> Load.Ok(BoardResult(ip.value, null, null))
+                is Load.Error -> {
+                    // Alternativa: próximos comboios via comboios.live (apenas "agora").
+                    val fb = loadCatching { c.rail.liveArrivals(code) }
+                    if (fb is Load.Ok) Load.Ok(BoardResult(null, fb.value, ip.message)) else Load.Error(ip.message)
+                }
+                Load.Loading -> Load.Loading
+            }
+        }
+    }
+
+    fun toggleFavorite() = viewModelScope.launch { c.local.toggleFavoriteStation(code) }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun StationBoardScreen(nav: AppNav, code: String) {
+    val vm = appViewModel(key = "station-$code") { StationBoardViewModel(it, code) }
+    val name by vm.name.collectAsStateWithLifecycle()
+    val favorite by vm.favorite.collectAsStateWithLifecycle()
+    val date by vm.date.collectAsStateWithLifecycle()
+    val time by vm.time.collectAsStateWithLifecycle()
+    val result by vm.result.collectAsStateWithLifecycle()
+    val liveByNumber by vm.liveByNumber.collectAsStateWithLifecycle()
+
+    var direction by rememberSaveable { mutableStateOf(BoardDirection.DEPARTURES) }
+    var groups by rememberSaveable { mutableStateOf(setOf(TrainGroup.PASSENGERS.name, TrainGroup.FREIGHT.name, TrainGroup.SERVICE.name)) }
+    var showDate by rememberSaveable { mutableStateOf(false) }
+    var showTime by rememberSaveable { mutableStateOf(false) }
+
+    ScreenScaffold(
+        title = name,
+        subtitle = "${TimeUtils.niceDate(date)} · desde ${time?.format(TimeUtils.hhmm) ?: "agora"}",
+        onBack = nav::back,
+        actions = {
+            IconButton(onClick = { vm.toggleFavorite() }) {
+                Icon(
+                    if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    contentDescription = if (favorite) "Remover dos favoritos" else "Adicionar aos favoritos",
+                    tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            IconButton(onClick = { vm.load() }) { Icon(Icons.Outlined.Refresh, "Atualizar") }
+        },
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        BoardDirection.entries.forEachIndexed { i, d ->
+                            SegmentedButton(
+                                selected = direction == d,
+                                onClick = { direction = d },
+                                shape = SegmentedButtonDefaults.itemShape(i, BoardDirection.entries.size),
+                                label = { Text(d.label) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill(TimeUtils.niceDate(date), icon = Icons.Outlined.CalendarMonth, onClick = { showDate = true })
+                        Pill(time?.format(TimeUtils.hhmm) ?: "Agora", icon = Icons.Outlined.Schedule, onClick = { showTime = true })
+                        if (time != null || date != TimeUtils.today()) {
+                            Pill("Repor para agora", onClick = { vm.setDate(TimeUtils.today()); vm.setTime(null) })
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TrainGroup.entries.forEach { g ->
+                            FilterChip(
+                                selected = g.name in groups,
+                                onClick = { groups = if (g.name in groups) groups - g.name else groups + g.name },
+                                label = { Text(g.label) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+
+            when (val r = result) {
+                is Load.Loading -> item { LoadingState(label = "A carregar quadro…") }
+                is Load.Error -> item { ErrorState(r.message, onRetry = { vm.load() }) }
+                is Load.Ok -> {
+                    val board = r.value.board
+                    val fallback = r.value.fallback
+                    if (board != null) {
+                        val entries: List<Pair<BoardEntry, Boolean>> = when (direction) {
+                            BoardDirection.DEPARTURES -> board.departures.map { it to true }
+                            BoardDirection.ARRIVALS -> board.arrivals.map { it to false }
+                            BoardDirection.ALL -> (board.departures.map { it to true } + board.arrivals.map { it to false })
+                                .distinctBy { it.first.trainNumber to it.first.time }
+                                .sortedBy { (it.first.date.orEmpty().split('-').reversed().joinToString("")) + it.first.time }
+                        }.filter { it.first.category.group.name in groups }
+
+                        if (entries.isEmpty()) {
+                            item {
+                                MessageState(
+                                    Icons.Outlined.Train,
+                                    "Sem comboios neste período",
+                                    message = "Experimenta outra hora, outro dia ou outros filtros.",
+                                )
+                            }
+                        }
+                        items(entries) { (e, isDeparture) ->
+                            BoardRow(
+                                e = e,
+                                isDeparture = isDeparture,
+                                showKind = direction == BoardDirection.ALL,
+                                live = liveByNumber[e.trainNumber],
+                                onClick = { nav.train(e.trainNumber, e.date?.let(::ipDateToIso) ?: date.toString()) },
+                            )
+                            RowDivider()
+                        }
+                        if (entries.isNotEmpty()) {
+                            item {
+                                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
+                                    OutlinedButton(onClick = { vm.more() }) { Text("Ver mais tarde") }
+                                }
+                            }
+                        }
+                    } else if (fallback != null) {
+                        item {
+                            InfoBanner(
+                                "Horários da IP indisponíveis (${r.value.error ?: "erro"}). A mostrar os próximos comboios segundo o comboios.live.",
+                                modifier = Modifier.padding(16.dp),
+                                icon = Icons.Outlined.Info,
+                            )
+                        }
+                        items(fallback) { a ->
+                            ArrivalRow(a, onClick = { nav.train(a.trainNumber) })
+                            RowDivider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDate) DatePickerSheet(date, onDismiss = { showDate = false }, onPick = { vm.setDate(it) })
+    if (showTime) TimePickerDialog(time ?: LocalTime.now(TimeUtils.Lisbon), onDismiss = { showTime = false }, onPick = { vm.setTime(it) })
+}
+
+/** "24-11-2026" -> "2026-11-24" */
+private fun ipDateToIso(d: String): String? {
+    val p = d.trim().split('-', '/')
+    if (p.size != 3) return null
+    return if (p[0].length == 4) d else "${p[2]}-${p[1]}-${p[0]}"
+}
+
+@Composable
+private fun BoardRow(e: BoardEntry, isDeparture: Boolean, showKind: Boolean, live: LiveVehicle?, onClick: () -> Unit) {
+    val dim = e.passed
+    val alpha = if (dim) 0.55f else 1f
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.width(62.dp)) {
+            Text(
+                e.time,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+                textDecoration = if (e.suppressed || (e.delayMinutes ?: 0) > 0) TextDecoration.LineThrough else null,
+            )
+            e.expectedTime?.takeIf { it != e.time }?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if ((e.delayMinutes ?: 0) > 5) BigDelay else SmallDelay,
+                )
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ServiceBadge(e.category)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (isDeparture) e.destinationName else e.originName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textDecoration = if (e.suppressed) TextDecoration.LineThrough else null,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                listOfNotNull(
+                    if (showKind) (if (isDeparture) "Partida" else "Chegada") else null,
+                    "Comboio ${e.trainNumber}" + (e.secondNumber?.let { "/$it" } ?: ""),
+                    if (isDeparture) "de ${e.originName}" else "para ${e.destinationName}",
+                    e.operator,
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val note = when {
+                e.suppressed -> "Suprimido"
+                e.passed -> if (isDeparture) "Partiu" else "Chegou"
+                else -> null
+            }
+            if (note != null) {
+                Text(note, style = MaterialTheme.typography.labelMedium, color = if (e.suppressed) BigDelay else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (live != null && live.status.isRunning && !e.passed) {
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LiveDot(Modifier.size(8.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("ao vivo", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(2.dp))
+                DelayChip(live.delaySeconds)
+            }
+        }
+    }
+}

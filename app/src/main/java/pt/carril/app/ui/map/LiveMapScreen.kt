@@ -1,0 +1,681 @@
+package pt.carril.app.ui.map
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Train
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import pt.carril.app.AppContainer
+import pt.carril.app.data.model.LiveArrival
+import pt.carril.app.data.model.LiveStation
+import pt.carril.app.data.model.LiveVehicle
+import pt.carril.app.data.model.VehicleStatus
+import pt.carril.app.data.repo.Load
+import pt.carril.app.data.repo.LiveState
+import pt.carril.app.data.repo.RailRepository
+import pt.carril.app.data.repo.loadCatching
+import pt.carril.app.ui.LocalSettings
+import pt.carril.app.ui.appViewModel
+import pt.carril.app.ui.components.DelayChip
+import pt.carril.app.ui.components.LiveDot
+import pt.carril.app.ui.components.Pill
+import pt.carril.app.ui.components.ServiceBadge
+import pt.carril.app.ui.navigation.AppNav
+import pt.carril.app.util.TimeUtils
+
+class MapViewModel(private val c: AppContainer) : ViewModel() {
+    val live: StateFlow<LiveState> = c.live.state
+    val stations: StateFlow<List<LiveStation>> = c.live.stations
+
+    private val _arrivals = MutableStateFlow<Load<List<LiveArrival>>>(Load.Loading)
+    val arrivals: StateFlow<Load<List<LiveArrival>>> = _arrivals.asStateFlow()
+
+    private val _occupancy = MutableStateFlow<Int?>(null)
+    val occupancy: StateFlow<Int?> = _occupancy.asStateFlow()
+
+    private var arrivalsJob: Job? = null
+    private var occupancyJob: Job? = null
+
+    fun stationName(code: String?): String? = c.live.stationName(code)
+
+    fun loadArrivals(code: String) {
+        arrivalsJob?.cancel()
+        _arrivals.value = Load.Loading
+        arrivalsJob = viewModelScope.launch {
+            _arrivals.value = loadCatching { c.rail.liveArrivals(code).filter { !it.suppressed }.take(8) }
+        }
+    }
+
+    fun loadOccupancy(v: LiveVehicle) {
+        occupancyJob?.cancel()
+        _occupancy.value = null
+        if (v.agencyId != "CP") return
+        occupancyJob = viewModelScope.launch { _occupancy.value = c.rail.tripOccupancy(v.trainNumber) }
+    }
+
+    fun refresh() = c.live.refresh()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LiveMapScreen(nav: AppNav, initialTrain: Int?) {
+    val vm = appViewModel { MapViewModel(it) }
+    val live by vm.live.collectAsStateWithLifecycle()
+    val stations by vm.stations.collectAsStateWithLifecycle()
+    val arrivals by vm.arrivals.collectAsStateWithLifecycle()
+    val occupancy by vm.occupancy.collectAsStateWithLifecycle()
+    val settings = LocalSettings.current
+
+    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedStationCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var follow by rememberSaveable { mutableStateOf(false) }
+    var colorMode by rememberSaveable { mutableStateOf(MarkerColorMode.SERVICE) }
+    var filter by rememberSaveable { mutableStateOf<String?>(null) } // nome da ServiceCategory
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var pendingTrain by rememberSaveable { mutableStateOf(initialTrain) }
+    var notFound by remember { mutableStateOf<Int?>(null) }
+    var recenterTick by remember { mutableStateOf(0) }
+
+    val visible = remember(live.vehicles, filter) {
+        live.vehicles.filter { filter == null || it.category.name == filter }
+    }
+    val selected = live.vehicles.firstOrNull { it.key == selectedKey }
+    val selectedStation = stations.firstOrNull { it.code == selectedStationCode }
+
+    // Abrir já focado num comboio (vindo do detalhe "Acompanhar no mapa").
+    LaunchedEffect(pendingTrain, live.vehicles, live.loading) {
+        val n = pendingTrain ?: return@LaunchedEffect
+        if (live.loading && live.vehicles.isEmpty()) return@LaunchedEffect
+        val v = live.vehicles.firstOrNull { it.trainNumber == n && it.hasPosition }
+        if (v != null) {
+            selectedKey = v.key
+            selectedStationCode = null
+            follow = true
+            vm.loadOccupancy(v)
+        } else {
+            notFound = n
+        }
+        pendingTrain = null
+    }
+
+    BackHandler(enabled = searching || selectedKey != null || selectedStationCode != null) {
+        when {
+            searching -> searching = false
+            selectedKey != null -> { selectedKey = null; follow = false }
+            else -> selectedStationCode = null
+        }
+    }
+
+    fun selectVehicle(v: LiveVehicle) {
+        selectedKey = v.key
+        selectedStationCode = null
+        follow = true
+        vm.loadOccupancy(v)
+    }
+
+    fun selectStation(s: LiveStation) {
+        selectedStationCode = s.code
+        selectedKey = null
+        follow = false
+        vm.loadArrivals(s.code)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        TrainMap(
+            vehicles = visible,
+            stations = stations,
+            modifier = Modifier.fillMaxSize(),
+            selectedKey = selectedKey,
+            follow = follow,
+            colorMode = colorMode,
+            showLabels = settings.showTrainLabels,
+            recenterTick = recenterTick,
+            onVehicleClick = { selectVehicle(it) },
+            onStationClick = { selectStation(it) },
+            onMapClick = {
+                selectedKey = null
+                selectedStationCode = null
+                follow = false
+            },
+            onUserMovedCamera = { follow = false },
+        )
+
+        // Barra superior: pesquisa + filtros
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 8.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable { searching = true },
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Comboio, origem, destino ou estação",
+                        Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (live.loading) {
+                        Text("…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LiveDot(color = if (live.error == null) pt.carril.app.ui.theme.OnTime else pt.carril.app.ui.theme.BigDelay)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            val categories = remember(live.vehicles) {
+                live.vehicles.filter { it.hasPosition && it.status.isRunning }.map { it.category }.distinct().sortedBy { it.ordinal }
+            }
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    MapChip("Todos", selected = filter == null) { filter = null }
+                }
+                items(categories, key = { it.name }) { cat ->
+                    MapChip(cat.label, selected = filter == cat.name, dot = cat.color) {
+                        filter = if (filter == cat.name) null else cat.name
+                    }
+                }
+            }
+        }
+
+        // Botões flutuantes à direita
+        Column(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            MapRoundButton(
+                icon = Icons.Outlined.Palette,
+                description = "Cor dos marcadores: ${colorMode.label}",
+            ) { colorMode = if (colorMode == MarkerColorMode.SERVICE) MarkerColorMode.DELAY else MarkerColorMode.SERVICE }
+            MapRoundButton(icon = Icons.Outlined.MyLocation, description = "Ver Portugal inteiro") {
+                follow = false
+                recenterTick++
+            }
+        }
+
+        // Cartão inferior
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp)) {
+            if (colorMode == MarkerColorMode.DELAY && selected == null && selectedStation == null) {
+                DelayLegend()
+                Spacer(Modifier.height(8.dp))
+            }
+            notFound?.let { n ->
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("O comboio $n não está em circulação neste momento.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        IconButton(onClick = { notFound = null }) { Icon(Icons.Outlined.Close, "Fechar") }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            AnimatedVisibility(
+                visible = selected != null,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                selected?.let { v ->
+                    VehicleCard(
+                        v = v,
+                        stationName = vm::stationName,
+                        occupancy = occupancy,
+                        following = follow,
+                        onToggleFollow = { follow = !follow },
+                        onDetails = { nav.train(v.trainNumber, v.runDate) },
+                        onUnit = { nav.unit(it) },
+                        onClose = { selectedKey = null; follow = false },
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = selectedStation != null,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                selectedStation?.let { s ->
+                    StationCard(
+                        station = s,
+                        arrivals = arrivals,
+                        onOpenBoard = { nav.station(s.code) },
+                        onTrain = { n ->
+                            val v = live.vehicles.firstOrNull { it.trainNumber == n && it.hasPosition }
+                            if (v != null) selectVehicle(v) else nav.train(n)
+                        },
+                        onClose = { selectedStationCode = null },
+                    )
+                }
+            }
+            if (selected == null && selectedStation == null) {
+                val running = live.vehicles.count { it.hasPosition && it.status.isRunning }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    Pill(
+                        when {
+                            live.error != null && live.vehicles.isEmpty() -> live.error ?: ""
+                            live.updatedAt == null -> "A obter posições…"
+                            else -> "$running comboios em circulação · ${TimeUtils.relative(live.updatedAt!!)}"
+                        },
+                        icon = Icons.Outlined.Train,
+                        onClick = { vm.refresh() },
+                    )
+                }
+            }
+        }
+
+        // Pesquisa em ecrã inteiro
+        AnimatedVisibility(visible = searching, enter = fadeIn(), exit = fadeOut()) {
+            MapSearch(
+                vehicles = live.vehicles,
+                stations = stations,
+                onClose = { searching = false },
+                onVehicle = { v ->
+                    searching = false
+                    if (v.hasPosition && v.status.isRunning) selectVehicle(v) else nav.train(v.trainNumber, v.runDate)
+                },
+                onStation = { s ->
+                    searching = false
+                    selectStation(s)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MapChip(label: String, selected: Boolean, dot: Color? = null, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = dot?.let { c -> { Surface(Modifier.size(10.dp), shape = CircleShape, color = c) {} } },
+        shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MaterialTheme.colorScheme.primaryContainer,
+        ),
+    )
+}
+
+@Composable
+private fun MapRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.size(48.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        onClick = onClick,
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = description) }
+    }
+}
+
+@Composable
+private fun DelayLegend() {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LegendItem(pt.carril.app.ui.theme.OnTime, "≤ 5 min")
+            LegendItem(pt.carril.app.ui.theme.SmallDelay, "≤ 15 min")
+            LegendItem(pt.carril.app.ui.theme.BigDelay, "> 15 min")
+            LegendItem(pt.carril.app.ui.theme.Cancelled, "s/ dados")
+        }
+    }
+}
+
+@Composable
+private fun LegendItem(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(Modifier.size(10.dp), shape = CircleShape, color = color) {}
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+fun statusLine(v: LiveVehicle, stationName: (String?) -> String?): String {
+    val st = stationName(v.lastStation) ?: v.lastStation
+    return when (v.status) {
+        VehicleStatus.AT_ORIGIN -> "Na origem" + (st?.let { " · $it" } ?: "")
+        VehicleStatus.AT_STATION -> "Parado em ${st ?: "estação"}" + (v.platform?.let { " · linha $it" } ?: "")
+        VehicleStatus.NEAR_NEXT -> "A chegar a ${st ?: "próxima estação"}"
+        VehicleStatus.IN_TRANSIT -> "Em circulação" + (st?.let { " · próxima: $it" } ?: "")
+        else -> v.status.label
+    }
+}
+
+fun occupancyLabel(level: Int?): Pair<String, Color>? = when (level) {
+    1 -> "Ocupação baixa" to pt.carril.app.ui.theme.OnTime
+    2 -> "Ocupação média" to pt.carril.app.ui.theme.SmallDelay
+    3 -> "Ocupação alta" to pt.carril.app.ui.theme.BigDelay
+    else -> null
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VehicleCard(
+    v: LiveVehicle,
+    stationName: (String?) -> String?,
+    occupancy: Int?,
+    following: Boolean,
+    onToggleFollow: () -> Unit,
+    onDetails: () -> Unit,
+    onUnit: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ServiceBadge(v.category, large = true)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("${v.service?.name ?: v.category.label} ${v.trainNumber}", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${v.origin?.name ?: "—"} → ${v.destination?.name ?: "—"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Fechar") }
+            }
+            Spacer(Modifier.height(10.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DelayChip(v.delaySeconds)
+                Pill(statusLine(v, stationName))
+                v.speedKmh?.let { Pill("${it.toInt()} km/h", icon = Icons.Outlined.Speed) }
+                occupancyLabel(occupancy ?: v.occupancy)?.let { (label, color) -> Pill(label, color = color) }
+            }
+            if (v.units.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text("Material circulante", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    v.units.forEach { u -> Pill(formatUnit(u, v.agencyId), onClick = { onUnit(u) }) }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilledTonalButton(onClick = onToggleFollow, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.MyLocation, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (following) "A seguir" else "Seguir")
+                }
+                Button(onClick = onDetails, modifier = Modifier.weight(1f)) { Text("Detalhes") }
+            }
+        }
+    }
+}
+
+/** Formato de frota igual ao comboios.live (ex.: 592xxx -> 592-xxx; Fertagus -> UQE). */
+fun formatUnit(unit: String, agencyId: String = "CP"): String = when {
+    unit.length == 6 && unit.startsWith("592") -> "${unit.take(3)}-${unit.drop(3)}"
+    agencyId == "FT" && !unit.startsWith("UQE") -> "UQE $unit"
+    else -> unit
+}
+
+@Composable
+private fun StationCard(
+    station: LiveStation,
+    arrivals: Load<List<LiveArrival>>,
+    onOpenBoard: () -> Unit,
+    onTrain: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(vertical = 12.dp)) {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Place, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(station.name, style = MaterialTheme.typography.titleMedium)
+                    Text("Próximos comboios", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Fechar") }
+            }
+            Spacer(Modifier.height(4.dp))
+            when (arrivals) {
+                is Load.Loading -> Text("A carregar…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is Load.Error -> Text(arrivals.message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is Load.Ok -> {
+                    if (arrivals.value.isEmpty()) {
+                        Text("Sem comboios nas próximas horas.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                        items(arrivals.value) { a ->
+                            ArrivalRow(a, onClick = { onTrain(a.trainNumber) })
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
+                Button(onClick = onOpenBoard) { Text("Partidas e chegadas") }
+            }
+        }
+    }
+}
+
+@Composable
+fun ArrivalRow(a: LiveArrival, onClick: () -> Unit) {
+    val time = a.departureTime ?: a.arrivalTime
+    val live = a.etd ?: a.eta
+    val mins = TimeUtils.minutesUntil(live ?: time)?.let { m -> if (live == null && a.delayMinutes != null) m + a.delayMinutes else m }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.width(56.dp)) {
+            Text(time ?: "--:--", style = MaterialTheme.typography.titleMedium)
+            if (live != null && live != time) {
+                Text(live, style = MaterialTheme.typography.labelMedium, color = pt.carril.app.ui.theme.SmallDelay, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        ServiceBadge(a.category)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(a.destination?.name ?: "—", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull("${a.trainNumber}", a.platform?.let { "Linha $it" }).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (mins != null && mins in 0..120) {
+            Text(if (mins == 0) "agora" else "$mins min", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun MapSearch(
+    vehicles: List<LiveVehicle>,
+    stations: List<LiveStation>,
+    onClose: () -> Unit,
+    onVehicle: (LiveVehicle) -> Unit,
+    onStation: (LiveStation) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+
+    val q = RailRepository.normalize(query)
+    val vehicleResults = remember(q, vehicles) {
+        if (q.isEmpty()) vehicles.filter { it.status.isRunning && it.hasPosition }.sortedBy { it.trainNumber }.take(30)
+        else vehicles.filter { v ->
+            v.trainNumber.toString().startsWith(q) ||
+                RailRepository.normalize(v.origin?.name.orEmpty()).contains(q) ||
+                RailRepository.normalize(v.destination?.name.orEmpty()).contains(q) ||
+                v.units.any { it.contains(q) }
+        }.sortedWith(compareBy({ !it.status.isRunning }, { it.trainNumber })).take(40)
+    }
+    val stationResults = remember(q, stations) {
+        if (q.length < 2) emptyList() else stations.filter { RailRepository.normalize(it.name).contains(q) }.take(15)
+    }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    placeholder = { Text("Comboio, origem, destino ou estação") },
+                    singleLine = true,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
+                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "Limpar") }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            LazyColumn(Modifier.fillMaxSize()) {
+                if (stationResults.isNotEmpty()) {
+                    item { SearchHeader("Estações") }
+                    items(stationResults, key = { "s-" + it.code }) { s ->
+                        pt.carril.app.ui.components.ListRow(
+                            title = s.name,
+                            leading = { Icon(Icons.Outlined.Place, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            onClick = { onStation(s) },
+                        )
+                    }
+                }
+                item { SearchHeader(if (q.isEmpty()) "Em circulação" else "Comboios") }
+                if (vehicleResults.isEmpty()) {
+                    item {
+                        Text(
+                            "Nenhum comboio encontrado.",
+                            Modifier.padding(16.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                items(vehicleResults, key = { "v-" + it.key }) { v ->
+                    pt.carril.app.ui.components.ListRow(
+                        title = "${v.trainNumber} · ${v.destination?.name ?: "—"}",
+                        subtitle = "${v.origin?.name ?: "—"} → ${v.destination?.name ?: "—"} · ${v.status.label}",
+                        leading = { ServiceBadge(v.category, large = true) },
+                        trailing = { DelayChip(v.delaySeconds, cancelled = v.status == VehicleStatus.CANCELLED) },
+                        onClick = { onVehicle(v) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchHeader(text: String) {
+    Text(
+        text.uppercase(),
+        Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
