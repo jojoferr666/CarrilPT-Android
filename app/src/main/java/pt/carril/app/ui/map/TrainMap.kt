@@ -16,6 +16,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -29,9 +32,11 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import pt.carril.app.data.local.InfraMode
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
@@ -41,6 +46,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
+import org.maplibre.geojson.MultiLineString
 import org.maplibre.geojson.Point
 import pt.carril.app.data.model.LiveStation
 import pt.carril.app.data.model.LiveVehicle
@@ -62,6 +68,13 @@ private const val SRC_VEHICLES = "carril-vehicles"
 private const val SRC_STATIONS = "carril-stations"
 private const val SRC_ROUTE = "carril-route"
 private const val LYR_ROUTE = "carril-route-line"
+private const val SRC_ROUTE_DONE = "carril-route-done"
+private const val LYR_ROUTE_DONE = "carril-route-done-line"
+private const val LYR_RAIL = "carril-rail-network"
+private const val SRC_RAILNET = "carril-railnet"
+private const val LYR_RAILNET = "carril-railnet-lines"
+/** Fonte vetorial dos estilos OpenFreeMap (esquema OpenMapTiles). */
+private const val SRC_BASE = "openmaptiles"
 private const val LYR_STATIONS = "carril-stations-dots"
 private const val LYR_STATION_LABELS = "carril-stations-labels"
 private const val LYR_HALO = "carril-vehicle-halo"
@@ -87,9 +100,26 @@ fun TrainMap(
     colorMode: MarkerColorMode = MarkerColorMode.SERVICE,
     showLabels: Boolean = true,
     route: List<LatLng> = emptyList(),
+    /** Percurso já feito (linha cheia) e por fazer (tracejada), pela via. Substituem [route]. */
+    routeDone: List<List<LatLng>> = emptyList(),
+    routeAhead: List<List<LatLng>> = emptyList(),
+    /** Pontos a enquadrar com [fitRoute] (por omissão, [route]). */
+    fitPoints: List<LatLng>? = null,
     fitRoute: Boolean = false,
+    /** Zoom mínimo ao seguir o comboio selecionado. */
+    followZoom: Double = 11.5,
     gesturesEnabled: Boolean = true,
     recenterTick: Int = 0,
+    showRailLines: Boolean = true,
+    smoothMovement: Boolean = true,
+    /** Rede ferroviária (OSM). Quando existe, substitui a camada de linhas do mapa base. */
+    railLines: List<FloatArray>? = null,
+    /** Velocidade máxima (km/h) e n.º de vias de cada linha de [railLines] (para os modos da infraestrutura). */
+    railMaxspeed: IntArray? = null,
+    railTracks: IntArray? = null,
+    infraMode: InfraMode = InfraMode.LINES,
+    /** Centra o mapa neste ponto (ex.: estação técnica encontrada na pesquisa). */
+    focus: LatLng? = null,
     onVehicleClick: (LiveVehicle) -> Unit = {},
     onStationClick: (LiveStation) -> Unit = {},
     onMapClick: () -> Unit = {},
@@ -100,7 +130,10 @@ fun TrainMap(
     val colors = MaterialTheme.colorScheme
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
-    val mapView = remember { MapView(context).also { it.onCreate(null) } }
+    // TextureView: a vista do mapa acompanha corretamente deslizes, listas e animações.
+    val mapView = remember {
+        MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true)).also { it.onCreate(null) }
+    }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
 
@@ -183,12 +216,103 @@ fun TrainMap(
         }
     }
 
-    LaunchedEffect(style, vehicles, selectedKey, colorMode) {
+    // Posições atualmente desenhadas (para animar o movimento entre atualizações).
+    val drawn = remember { HashMap<String, LatLng>() }
+
+    LaunchedEffect(style, vehicles, colorMode) {
         val s = style ?: return@LaunchedEffect
-        s.getSourceAs<GeoJsonSource>(SRC_VEHICLES)?.setGeoJson(vehicleFeatures(vehicles, colorMode))
-        s.getLayerAs<CircleLayer>(LYR_HALO)?.setFilter(
+        val source = s.getSourceAs<GeoJsonSource>(SRC_VEHICLES) ?: return@LaunchedEffect
+        val targets = vehicles.filter { it.hasPosition }.associate { it.key to LatLng(it.latitude!!, it.longitude!!) }
+        val starts = targets.mapValues { (k, target) ->
+            val from = drawn[k]
+            // Só anima deslocações plausíveis (< ~8 km); o resto aparece logo no sítio.
+            if (smoothMovement && from != null && from.distanceTo(target) < 8_000) from else target
+        }
+        val animate = smoothMovement && starts.any { (k, v) -> v != targets[k] }
+        if (!animate) {
+            drawn.clear(); drawn.putAll(targets)
+            source.setGeoJson(vehicleFeatures(vehicles, colorMode, targets))
+            return@LaunchedEffect
+        }
+        val duration = 1_400_000_000L
+        val t0 = withFrameNanos { it }
+        var lastPush = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            val f = ((now - t0).toDouble() / duration).coerceIn(0.0, 1.0)
+            val eased = 1 - (1 - f) * (1 - f) * (1 - f)
+            if (now - lastPush > 30_000_000L || f >= 1.0) {
+                lastPush = now
+                val current = targets.mapValues { (k, target) ->
+                    val a = starts[k] ?: target
+                    LatLng(a.latitude + (target.latitude - a.latitude) * eased, a.longitude + (target.longitude - a.longitude) * eased)
+                }
+                drawn.clear(); drawn.putAll(current)
+                source.setGeoJson(vehicleFeatures(vehicles, colorMode, current))
+            }
+            if (f >= 1.0) break
+        }
+    }
+
+    LaunchedEffect(style, selectedKey) {
+        style?.getLayerAs<CircleLayer>(LYR_HALO)?.setFilter(
             Expression.eq(Expression.get("key"), Expression.literal(selectedKey ?: "__none__"))
         )
+    }
+
+    LaunchedEffect(style, showRailLines, railLines) {
+        val s = style ?: return@LaunchedEffect
+        val hasNet = railLines != null && railLines.isNotEmpty()
+        s.getLayer(LYR_RAIL)?.setProperties(
+            PropertyFactory.visibility(if (showRailLines && !hasNet) Property.VISIBLE else Property.NONE)
+        )
+        s.getLayer(LYR_RAILNET)?.setProperties(
+            PropertyFactory.visibility(if (showRailLines && hasNet) Property.VISIBLE else Property.NONE)
+        )
+        if (hasNet) {
+            val fc = withContext(Dispatchers.Default) { railNetworkFeatures(railLines!!, railMaxspeed, railTracks) }
+            s.getSourceAs<GeoJsonSource>(SRC_RAILNET)?.setGeoJson(fc)
+        }
+    }
+
+    // Modo da infraestrutura: linhas simples, velocidade máxima ou n.º de vias.
+    LaunchedEffect(style, infraMode, dark) {
+        val s = style ?: return@LaunchedEffect
+        val base = if (dark) android.graphics.Color.rgb(110, 150, 136) else android.graphics.Color.rgb(96, 104, 102)
+        val unknown = if (dark) android.graphics.Color.rgb(80, 86, 84) else android.graphics.Color.rgb(170, 175, 173)
+        val color: Expression = when (infraMode) {
+            InfraMode.LINES -> Expression.color(base)
+            InfraMode.SPEED -> Expression.step(
+                Expression.get("s"), Expression.color(unknown),
+                Expression.stop(1, Expression.color(SpeedColors[0])),
+                Expression.stop(61, Expression.color(SpeedColors[1])),
+                Expression.stop(91, Expression.color(SpeedColors[2])),
+                Expression.stop(121, Expression.color(SpeedColors[3])),
+                Expression.stop(161, Expression.color(SpeedColors[4])),
+            )
+            InfraMode.TRACKS -> Expression.step(
+                Expression.get("t"), Expression.color(unknown),
+                Expression.stop(1, Expression.color(TrackColors[0])),
+                Expression.stop(2, Expression.color(TrackColors[1])),
+                Expression.stop(3, Expression.color(TrackColors[2])),
+            )
+        }
+        s.getLayer(LYR_RAILNET)?.setProperties(
+            PropertyFactory.lineColor(color),
+            PropertyFactory.lineWidth(
+                Expression.interpolate(
+                    Expression.linear(), Expression.zoom(),
+                    *(if (infraMode == InfraMode.LINES) arrayOf(Expression.stop(5, 0.9f), Expression.stop(8, 1.4f), Expression.stop(12, 2.4f), Expression.stop(16, 3.6f))
+                    else arrayOf(Expression.stop(5, 1.6f), Expression.stop(8, 2.4f), Expression.stop(12, 3.4f), Expression.stop(16, 5f))),
+                )
+            ),
+        )
+    }
+
+    LaunchedEffect(map, focus) {
+        val m = map ?: return@LaunchedEffect
+        val f = focus ?: return@LaunchedEffect
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(f, 13.0), 900)
     }
 
     LaunchedEffect(style, showLabels) {
@@ -202,25 +326,34 @@ fun TrainMap(
         s.getSourceAs<GeoJsonSource>(SRC_STATIONS)?.setGeoJson(stationFeatures(stations))
     }
 
-    LaunchedEffect(style, route) {
+    LaunchedEffect(style, route, routeDone, routeAhead) {
         val s = style ?: return@LaunchedEffect
-        val fc = if (route.size >= 2) {
-            FeatureCollection.fromFeature(
-                Feature.fromGeometry(LineString.fromLngLats(route.map { Point.fromLngLat(it.longitude, it.latitude) }))
-            )
-        } else FeatureCollection.fromFeatures(emptyList<Feature>())
-        s.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(fc)
+        val split = routeDone.isNotEmpty() || routeAhead.isNotEmpty()
+        fun lines(ls: List<List<LatLng>>) = FeatureCollection.fromFeatures(
+            ls.filter { it.size >= 2 }.map { l ->
+                Feature.fromGeometry(LineString.fromLngLats(l.map { Point.fromLngLat(it.longitude, it.latitude) }))
+            }
+        )
+        s.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(lines(if (split) routeAhead else listOf(route)))
+        s.getSourceAs<GeoJsonSource>(SRC_ROUTE_DONE)?.setGeoJson(lines(routeDone))
+        // Por percorrer: tracejado e mais claro; percorrido: linha cheia por cima.
+        if (split) s.getLayer(LYR_ROUTE)?.setProperties(
+            PropertyFactory.lineDasharray(arrayOf(1.4f, 1.6f)),
+            PropertyFactory.lineOpacity(0.6f),
+            PropertyFactory.lineWidth(3.5f),
+        )
     }
 
-    LaunchedEffect(style, route, fitRoute) {
+    val fitTarget = fitPoints ?: route
+    LaunchedEffect(style, fitTarget, fitRoute) {
         val m = map ?: return@LaunchedEffect
         if (style == null || !fitRoute) return@LaunchedEffect
-        val distinct = route.distinct()
+        val distinct = fitTarget.distinct()
         if (distinct.size < 2) return@LaunchedEffect
         runCatching {
             val bounds = LatLngBounds.Builder().includes(distinct).build()
             val pad = (36 * context.resources.displayMetrics.density).toInt()
-            m.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad))
+            m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad), 600)
         }
     }
 
@@ -237,7 +370,7 @@ fun TrainMap(
         val v = selected ?: return@LaunchedEffect
         if (!follow || !v.hasPosition) return@LaunchedEffect
         val target = LatLng(v.latitude!!, v.longitude!!)
-        m.animateCamera(CameraUpdateFactory.newLatLngZoom(target, max(m.cameraPosition.zoom, 11.5)), 900)
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(target, max(m.cameraPosition.zoom, followZoom)), 900)
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
@@ -268,11 +401,12 @@ private fun markerPalette(): Map<String, Color> =
         "D_UNKNOWN" to Cancelled,
     )
 
-private fun vehicleFeatures(vehicles: List<LiveVehicle>, mode: MarkerColorMode): FeatureCollection {
+private fun vehicleFeatures(vehicles: List<LiveVehicle>, mode: MarkerColorMode, positions: Map<String, LatLng>): FeatureCollection {
     val features = vehicles.filter { it.hasPosition && it.status != VehicleStatus.CANCELLED && it.status != VehicleStatus.COMPLETED }
         .map { v ->
             val directional = v.bearing != null
-            Feature.fromGeometry(Point.fromLngLat(v.longitude!!, v.latitude!!)).apply {
+            val p = positions[v.key] ?: LatLng(v.latitude!!, v.longitude!!)
+            Feature.fromGeometry(Point.fromLngLat(p.longitude, p.latitude)).apply {
                 addStringProperty("key", v.key)
                 addStringProperty("label", v.trainNumber.toString())
                 addStringProperty("icon", "veh-${colorKey(v, mode)}${if (directional) "-d" else ""}")
@@ -280,6 +414,53 @@ private fun vehicleFeatures(vehicles: List<LiveVehicle>, mode: MarkerColorMode):
             }
         }
     return FeatureCollection.fromFeatures(features)
+}
+
+/** Cores da velocidade máxima: ≤60, ≤90, ≤120, ≤160, >160 km/h. */
+val SpeedColors = intArrayOf(
+    android.graphics.Color.rgb(214, 69, 65),
+    android.graphics.Color.rgb(232, 140, 48),
+    android.graphics.Color.rgb(214, 190, 40),
+    android.graphics.Color.rgb(70, 160, 90),
+    android.graphics.Color.rgb(45, 110, 200),
+)
+val SpeedLabels = listOf("≤ 60", "61–90", "91–120", "121–160", "> 160 km/h")
+
+/** Cores do n.º de vias: única, dupla, tripla ou mais. */
+val TrackColors = intArrayOf(
+    android.graphics.Color.rgb(232, 120, 48),
+    android.graphics.Color.rgb(45, 110, 200),
+    android.graphics.Color.rgb(140, 70, 190),
+)
+val TrackLabels = listOf("Via única", "Via dupla", "3 ou mais vias")
+
+/**
+ * Linhas da rede agrupadas por classe de velocidade e n.º de vias (poucos "features",
+ * com as propriedades "s" = km/h e "t" = vias, usadas pelos modos de cor).
+ */
+private fun railNetworkFeatures(lines: List<FloatArray>, maxspeed: IntArray?, tracks: IntArray?): FeatureCollection {
+    fun bucket(v: Int): Int = when {
+        v <= 0 -> 0
+        v <= 60 -> 60
+        v <= 90 -> 90
+        v <= 120 -> 120
+        v <= 160 -> 160
+        else -> 220
+    }
+    val groups = HashMap<Pair<Int, Int>, MutableList<List<Point>>>()
+    lines.forEachIndexed { i, arr ->
+        if (arr.size < 4) return@forEachIndexed
+        val key = bucket(maxspeed?.getOrNull(i) ?: 0) to (tracks?.getOrNull(i) ?: 0).coerceAtMost(3)
+        groups.getOrPut(key) { ArrayList() }.add(
+            List(arr.size / 2) { k -> Point.fromLngLat(arr[2 * k + 1].toDouble(), arr[2 * k].toDouble()) }
+        )
+    }
+    return FeatureCollection.fromFeatures(groups.map { (k, parts) ->
+        Feature.fromGeometry(MultiLineString.fromLngLats(parts)).also {
+            it.addNumberProperty("s", k.first)
+            it.addNumberProperty("t", k.second)
+        }
+    })
 }
 
 private fun stationFeatures(stations: List<LiveStation>): FeatureCollection =
@@ -301,15 +482,66 @@ private fun installLayers(context: Context, style: Style, colors: ColorScheme, d
         style.addImage("veh-$key-d", markerBitmap(sizePx, color.toArgb(), stroke, directional = true, density))
     }
 
+    // Rede ferroviária (linhas da infraestrutura), por baixo dos nomes do mapa base.
+    runCatching {
+        val rail = LineLayer(LYR_RAIL, SRC_BASE).withProperties(
+            PropertyFactory.lineColor(if (dark) android.graphics.Color.rgb(96, 130, 118) else android.graphics.Color.rgb(120, 128, 126)),
+            PropertyFactory.lineWidth(
+                Expression.interpolate(
+                    Expression.linear(), Expression.zoom(),
+                    Expression.stop(5, 0.7f), Expression.stop(8, 1.2f), Expression.stop(12, 2.2f), Expression.stop(16, 3.5f),
+                )
+            ),
+            PropertyFactory.lineOpacity(0.9f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+        rail.sourceLayer = "transportation"
+        rail.setFilter(
+            Expression.all(
+                Expression.eq(Expression.get("class"), Expression.literal("rail")),
+                Expression.not(Expression.has("service")),
+            )
+        )
+        // Por cima de todas as camadas do mapa base (estradas, nomes…).
+        style.addLayer(rail)
+    }
+    style.addSource(GeoJsonSource(SRC_RAILNET))
+    style.addLayer(
+        LineLayer(LYR_RAILNET, SRC_RAILNET).withProperties(
+            PropertyFactory.lineColor(if (dark) android.graphics.Color.rgb(110, 150, 136) else android.graphics.Color.rgb(96, 104, 102)),
+            PropertyFactory.lineWidth(
+                Expression.interpolate(
+                    Expression.linear(), Expression.zoom(),
+                    Expression.stop(5, 0.9f), Expression.stop(8, 1.4f), Expression.stop(12, 2.4f), Expression.stop(16, 3.6f),
+                )
+            ),
+            PropertyFactory.lineOpacity(0.95f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            PropertyFactory.visibility(Property.NONE),
+        )
+    )
+
     style.addSource(GeoJsonSource(SRC_ROUTE))
+    style.addSource(GeoJsonSource(SRC_ROUTE_DONE))
     style.addSource(GeoJsonSource(SRC_STATIONS))
     style.addSource(GeoJsonSource(SRC_VEHICLES))
 
     style.addLayer(
         LineLayer(LYR_ROUTE, SRC_ROUTE).withProperties(
             PropertyFactory.lineColor(colors.primary.toArgb()),
-            PropertyFactory.lineWidth(4f),
+            PropertyFactory.lineWidth(3f),
             PropertyFactory.lineOpacity(0.85f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+    )
+    style.addLayer(
+        LineLayer(LYR_ROUTE_DONE, SRC_ROUTE_DONE).withProperties(
+            PropertyFactory.lineColor(colors.primary.toArgb()),
+            PropertyFactory.lineWidth(4.5f),
+            PropertyFactory.lineOpacity(1f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         )

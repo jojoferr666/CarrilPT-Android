@@ -6,23 +6,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import pt.carril.app.data.local.LocalStore
 import pt.carril.app.data.local.SettingsStore
+import pt.carril.app.data.remote.AlertsApi
 import pt.carril.app.data.remote.ComboiosLiveApi
 import pt.carril.app.data.remote.InfraestruturasApi
 import pt.carril.app.data.remote.TrainStatusWeb
+import pt.carril.app.data.rail.RailNetwork
 import pt.carril.app.data.repo.LiveRepository
 import pt.carril.app.data.repo.RailRepository
+import pt.carril.app.data.repo.TimetableRepository
+import pt.carril.app.data.remote.GtfsRtApi
+import pt.carril.app.data.remote.SupabaseApi
 
 /** Injeção de dependências manual (suficiente para uma app deste tamanho). */
-class AppContainer(context: Context) {
+class AppContainer(val context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val settings = SettingsStore(context)
     val local = LocalStore(context, appScope)
 
     private val liveApi = ComboiosLiveApi()
+    val supabase = SupabaseApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
+    val timetable = TimetableRepository(supabase)
     private val ipApi = InfraestruturasApi()
     private val web = TrainStatusWeb()
 
-    val live = LiveRepository(liveApi, local, settings, context.cacheDir, appScope)
-    val rail = RailRepository(ipApi, liveApi, web, live)
+    val live = LiveRepository(liveApi, GtfsRtApi(), timetable, local, settings, context.cacheDir, appScope)
+    val rail = RailRepository(ipApi, liveApi, web, AlertsApi(), live)
+    val railNetwork = RailNetwork(context.filesDir, appScope)
 }

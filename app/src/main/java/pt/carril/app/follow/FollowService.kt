@@ -1,0 +1,347 @@
+package pt.carril.app.follow
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.maplibre.android.geometry.LatLng
+import pt.carril.app.CarrilApp
+import pt.carril.app.MainActivity
+import pt.carril.app.R
+import pt.carril.app.data.model.LiveVehicle
+import pt.carril.app.data.model.TrainSchedule
+import pt.carril.app.data.model.TrainStop
+import pt.carril.app.data.model.VehicleStatus
+import pt.carril.app.data.model.liveStatusText
+import pt.carril.app.data.model.progressOf
+import pt.carril.app.util.TimeUtils
+import pt.carril.app.widget.WidgetUpdater
+import java.time.LocalDate
+
+data class FollowTarget(val trainNumber: Int, val date: String)
+
+/** Estado do seguimento, visível pela UI (para mostrar "A seguir" no ecrã do comboio). */
+object FollowState {
+    private val _target = MutableStateFlow<FollowTarget?>(null)
+    val target: StateFlow<FollowTarget?> = _target.asStateFlow()
+    internal fun set(t: FollowTarget?) { _target.value = t }
+
+    fun start(context: Context, trainNumber: Int, date: String) {
+        val intent = Intent(context, FollowService::class.java)
+            .putExtra(FollowService.EXTRA_TRAIN, trainNumber)
+            .putExtra(FollowService.EXTRA_DATE, date)
+        ContextCompat.startForegroundService(context, intent)
+    }
+
+    fun stop(context: Context) {
+        context.startService(Intent(context, FollowService::class.java).setAction(FollowService.ACTION_STOP))
+    }
+}
+
+/**
+ * Serviço em primeiro plano que acompanha um comboio:
+ *  - notificação permanente com atraso, estação atual / próxima paragem e progresso;
+ *  - notificações quando chega/passa numa estação, quando fica imóvel fora de uma estação,
+ *    quando o atraso aumenta, quando chega ao destino ou é suprimido.
+ */
+class FollowService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var loop: Job? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopFollowing()
+            return START_NOT_STICKY
+        }
+        val number = intent?.getIntExtra(EXTRA_TRAIN, -1) ?: -1
+        if (number <= 0) {
+            stopFollowing()
+            return START_NOT_STICKY
+        }
+        val date = intent?.getStringExtra(EXTRA_DATE) ?: TimeUtils.today().toString()
+        ensureChannels(this)
+        val initial = baseBuilder(number)
+            .setContentTitle("Comboio $number")
+            .setContentText("A obter posição…")
+            .build()
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+        ServiceCompat.startForeground(this, ONGOING_ID, initial, type)
+
+        FollowState.set(FollowTarget(number, date))
+        loop?.cancel()
+        loop = scope.launch { follow(number, date) }
+        return START_REDELIVER_INTENT
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15+: limite de tempo dos serviços dataSync.
+        notifyEvent(0, "Seguimento terminado", "O Android limitou o tempo de seguimento. Volta a ativar se precisares.")
+        stopFollowing()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        FollowState.set(null)
+        super.onDestroy()
+    }
+
+    private fun stopFollowing() {
+        FollowState.set(null)
+        loop?.cancel()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    // ---------- lógica ----------
+
+    private suspend fun follow(number: Int, date: String) {
+        val container = (application as CarrilApp).container
+        val settings = container.settings
+        var schedule: TrainSchedule? = null
+        var scheduleAt = 0L
+        var lastStation: String? = null
+        var lastPos: LatLng? = null
+        var stillSince: Long? = null
+        var stillNotified = false
+        var notifiedDelayMin = Int.MIN_VALUE
+        var lastSeenAt = System.currentTimeMillis()
+        var everSeen = false
+
+        while (scope.isActive) {
+            val s = settings.current
+            try {
+                if (schedule == null || System.currentTimeMillis() - scheduleAt > 3 * 60_000) {
+                    schedule = runCatching { container.rail.train(number, LocalDate.parse(date)) }.getOrNull() ?: schedule
+                    scheduleAt = System.currentTimeMillis()
+                }
+                val vehicles = container.live.fetchNow()
+                val v = vehicles.firstOrNull { it.trainNumber == number && it.status != VehicleStatus.COMPLETED }
+                    ?: vehicles.firstOrNull { it.trainNumber == number }
+                val now = System.currentTimeMillis()
+
+                if (v == null) {
+                    if (everSeen && now - lastSeenAt > 10 * 60_000) {
+                        notifyEvent(number, "Comboio $number", "Deixou de haver dados em tempo real. Seguimento terminado.")
+                        stopFollowing(); return
+                    }
+                    updateOngoing(number, null, schedule, "Sem posição em tempo real (ainda não partiu?)")
+                } else {
+                    everSeen = true
+                    lastSeenAt = now
+                    val name: (String?) -> String? = { code -> container.live.stationName(code) }
+                    val delayMin = (v.delaySeconds ?: 0) / 60
+
+                    // Chegada / passagem numa nova estação
+                    if (v.lastStation != null && v.lastStation != lastStation) {
+                        if (lastStation != null && s.notifyEachStation) {
+                            val st = name(v.lastStation) ?: v.lastStation
+                            val verb = if (v.status == VehicleStatus.AT_STATION) "Chegou a" else "Passou em"
+                            notifyEvent(number, "${shortName(number, v, schedule)} · $verb $st", delayLine(v.delaySeconds))
+                        }
+                        lastStation = v.lastStation
+                    }
+
+                    // Imóvel fora de uma estação
+                    val pos = if (v.hasPosition) LatLng(v.latitude!!, v.longitude!!) else null
+                    val moved = pos != null && lastPos != null && pos.distanceTo(lastPos!!) > 40
+                    val stoppedHere = (v.speedKmh ?: 1.0) < 1.0 || (pos != null && lastPos != null && !moved)
+                    val atStation = v.status == VehicleStatus.AT_STATION || v.status == VehicleStatus.AT_ORIGIN
+                    if (stoppedHere && !atStation && v.status.isRunning) {
+                        if (stillSince == null) stillSince = now
+                        val minutes = ((now - stillSince!!) / 60_000).toInt()
+                        if (!stillNotified && minutes >= s.stationaryMinutes) {
+                            stillNotified = true
+                            val near = name(v.lastStation)?.let { " depois de $it" } ?: ""
+                            notifyEvent(number, "${shortName(number, v, schedule)} parado há $minutes min", "Imóvel fora de uma estação$near. ${delayLine(v.delaySeconds)}")
+                        }
+                    } else {
+                        stillSince = null
+                        stillNotified = false
+                    }
+                    if (pos != null) lastPos = pos
+
+                    // Aumento do atraso
+                    if (notifiedDelayMin == Int.MIN_VALUE) notifiedDelayMin = delayMin
+                    if (delayMin - notifiedDelayMin >= s.delayAlertMinutes) {
+                        notifyEvent(number, "${shortName(number, v, schedule)} com +$delayMin min", "O atraso aumentou.")
+                        notifiedDelayMin = delayMin
+                    } else if (delayMin < notifiedDelayMin) {
+                        notifiedDelayMin = delayMin
+                    }
+
+                    when (v.status) {
+                        VehicleStatus.COMPLETED -> {
+                            notifyEvent(number, "${shortName(number, v, schedule)} chegou ao destino", "${v.destination?.name ?: ""} · ${delayLine(v.delaySeconds)}")
+                            stopFollowing(); return
+                        }
+                        VehicleStatus.CANCELLED -> {
+                            notifyEvent(number, "${shortName(number, v, schedule)} suprimido", "O comboio foi suprimido.")
+                            stopFollowing(); return
+                        }
+                        else -> updateOngoing(number, v, schedule, liveStatusText(v, name, schedule))
+                    }
+                    WidgetUpdater.updateTrainWidgets(this, number, v, schedule)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Falha de rede: mantém a notificação e tenta de novo.
+            }
+            delay(s.refreshSeconds.coerceAtLeast(10) * 1_000L)
+        }
+    }
+
+    private fun delayLine(seconds: Int?): String = when {
+        seconds == null -> "Sem informação de atraso"
+        seconds <= 60 -> "A horas"
+        else -> "Atraso de ${TimeUtils.formatDelaySeconds(seconds)?.removePrefix("+")}"
+    }
+
+    /** "IC 520" */
+    private fun shortName(number: Int, v: LiveVehicle?, schedule: TrainSchedule?): String {
+        val cat = v?.category ?: schedule?.category
+        val code = cat?.short?.takeIf { it != "?" }
+        return if (code != null) "$code $number" else "Comboio $number"
+    }
+
+    /** Hora esperada de chegada à paragem: prevista pela IP, ou programada + atraso atual. */
+    private fun expectedAt(stop: TrainStop?, delaySeconds: Int?): String? {
+        if (stop == null) return null
+        stop.expected?.let { return it }
+        val t = TimeUtils.parseHHmm(stop.scheduled) ?: return stop.scheduled
+        val d = ((delaySeconds ?: 0).coerceAtLeast(0) + 30) / 60
+        return t.plusMinutes(d.toLong()).format(TimeUtils.hhmm)
+    }
+
+    private fun updateOngoing(number: Int, v: LiveVehicle?, schedule: TrainSchedule?, status: String) {
+        val delay = v?.delaySeconds
+        val title = buildString {
+            append(shortName(number, v, schedule))
+            if (v != null) {
+                append(" · ")
+                append(if (delay == null || delay <= 60) "a horas" else TimeUtils.formatDelaySeconds(delay) ?: "")
+            }
+        }
+        val p = progressOf(schedule, v)
+        val stops = schedule?.stops.orEmpty()
+        val next = p.nextIndex?.let { stops.getOrNull(it) }
+        val here = p.currentIndex?.let { stops.getOrNull(it) }
+        val text = when {
+            v == null -> status
+            next != null && here != null -> "Em ${here.name} · próxima: ${next.name} ~${expectedAt(next, delay) ?: "--:--"}"
+            next != null -> "Próxima: ${next.name} · chegada ~${expectedAt(next, delay) ?: "--:--"}"
+            else -> status
+        }
+        val builder = baseBuilder(number)
+            .setContentTitle(title)
+            .setContentText(text)
+        if (stops.size >= 2) {
+            val done = (p.currentIndex ?: p.lastIndex ?: -1) + 1
+            builder.setProgress(stops.size, done.coerceIn(0, stops.size), false)
+        }
+        notify(ONGOING_ID, builder.build())
+    }
+
+    private fun baseBuilder(number: Int): NotificationCompat.Builder {
+        val open = PendingIntent.getActivity(
+            this, number,
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_TRAIN, number)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, FollowService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ONGOING)
+            .setSmallIcon(R.drawable.ic_stat_carril)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setColor(0xFF0F766E.toInt())
+            .setContentIntent(open)
+            .addAction(0, "Deixar de seguir", stop)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+    }
+
+    private fun notifyEvent(number: Int, title: String, text: String) {
+        val open = PendingIntent.getActivity(
+            this, 10_000 + number,
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_TRAIN, number),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(this, CHANNEL_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_carril)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setColor(0xFF0F766E.toInt())
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(open)
+            .build()
+        notify(EVENT_BASE_ID + (System.currentTimeMillis() % 1000).toInt(), n)
+    }
+
+    private fun notify(id: Int, n: Notification) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        runCatching { NotificationManagerCompat.from(this).notify(id, n) }
+    }
+
+    companion object {
+        const val EXTRA_TRAIN = "train"
+        const val EXTRA_DATE = "date"
+        const val ACTION_STOP = "pt.carril.app.follow.STOP"
+        const val CHANNEL_ONGOING = "follow_ongoing"
+        const val CHANNEL_EVENTS = "follow_events"
+        private const val ONGOING_ID = 4100
+        private const val EVENT_BASE_ID = 5000
+
+        fun ensureChannels(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ONGOING, "Comboio seguido", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Notificação permanente com o atraso e a próxima paragem"
+                    setShowBadge(false)
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_EVENTS, "Alertas do comboio seguido", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Chegada a estações, comboio imóvel, aumento do atraso"
+                }
+            )
+        }
+    }
+}

@@ -29,8 +29,14 @@ import pt.carril.app.data.local.UnitSighting
 import pt.carril.app.data.model.LiveStation
 import pt.carril.app.data.model.LiveStats
 import pt.carril.app.data.model.LiveVehicle
+import pt.carril.app.data.model.StationIds
 import pt.carril.app.data.model.VehicleStatus
 import pt.carril.app.data.remote.ComboiosLiveApi
+import pt.carril.app.data.remote.GtfsRtApi
+import pt.carril.app.data.remote.RtTrip
+import pt.carril.app.data.local.RealtimeSource
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import pt.carril.app.data.remote.userMessage
 import pt.carril.app.util.AppJson
 import pt.carril.app.util.TimeUtils
@@ -45,6 +51,22 @@ data class LiveState(
 ) {
     val running: List<LiveVehicle> get() = vehicles.filter { it.status.isRunning && it.hasPosition }
     val cancelled: List<LiveVehicle> get() = vehicles.filter { it.status == VehicleStatus.CANCELLED }
+}
+
+/** Estatísticas calculadas a partir da lista de comboios (as mesmas que se veem no mapa). */
+fun computeStats(vehicles: List<LiveVehicle>): LiveStats {
+    val running = vehicles.filter { it.status.isRunning && it.hasPosition }
+    val delays = running.mapNotNull { it.delaySeconds }.map { it.coerceAtLeast(0) }
+    val speeds = running.mapNotNull { it.speedKmh }.filter { it > 0 }
+    return LiveStats(
+        cancelled = vehicles.count { it.status == VehicleStatus.CANCELLED },
+        running = running.size,
+        avgSpeed = speeds.takeIf { it.isNotEmpty() }?.average(),
+        avgDelaySeconds = delays.takeIf { it.isNotEmpty() }?.average(),
+        maxDelaySeconds = vehicles.mapNotNull { it.delaySeconds }.maxOrNull(),
+        maxRunningDelaySeconds = delays.maxOrNull(),
+        trainsWithOccupancy = running.count { it.occupancy != null },
+    )
 }
 
 @Serializable
@@ -62,6 +84,8 @@ private data class CachedStation(
  */
 class LiveRepository(
     private val api: ComboiosLiveApi,
+    private val rtApi: GtfsRtApi,
+    val timetable: TimetableRepository,
     private val local: LocalStore,
     private val settings: SettingsStore,
     cacheDir: File,
@@ -76,9 +100,26 @@ class LiveRepository(
     val stations: StateFlow<List<LiveStation>> = _stations.asStateFlow()
     val stationsByCode: StateFlow<Map<String, LiveStation>> =
         _stations.map { list -> list.associateBy { it.code } }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    val stationsByNode: StateFlow<Map<Long, LiveStation>> =
+        _stations.map { list -> list.mapNotNull { s -> s.ipNodeId?.let { it to s } }.toMap() }
+            .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /** Estação pelo código CP ("94-31039") ou NodeID da IP, tolerante a zeros à esquerda. */
+    fun station(code: String?): LiveStation? {
+        if (code == null) return null
+        stationsByCode.value[code]?.let { return it }
+        val node = StationIds.codeToNodeId(code) ?: return null
+        return stationsByNode.value[node]
+    }
+
+    fun station(nodeId: Long?): LiveStation? = nodeId?.let { stationsByNode.value[it] }
+
+    private val _rtTrips = MutableStateFlow<Map<Int, RtTrip>>(emptyMap())
+    /** Paragens já feitas por comboio (hora real e linha usada), do GTFS-RT. */
+    val rtTrips: StateFlow<Map<Int, RtTrip>> = _rtTrips.asStateFlow()
 
     private val stationsCache = File(cacheDir, "stations.json")
-    private val recordedSightings = HashSet<String>()
+    @Volatile private var lastRecord = 0L
 
     init {
         scope.launch {
@@ -105,7 +146,7 @@ class LiveRepository(
         state.map { s -> s.vehicles.firstOrNull { it.trainNumber == trainNumber && it.status != VehicleStatus.COMPLETED } }
             .distinctUntilChanged()
 
-    fun stationName(code: String?): String? = code?.let { stationsByCode.value[it]?.name }
+    fun stationName(code: String?): String? = station(code)?.name
 
     private suspend fun pollLoop() {
         var cycle = 0
@@ -117,16 +158,39 @@ class LiveRepository(
         }
     }
 
+    /**
+     * Vai buscar as posições à fonte escolhida nas definições. Com GTFS-RT, junta-o ao
+     * comboios.live (ocupação, velocidade, unidades, Fertagus); se uma das fontes falhar, usa a outra.
+     */
+    private suspend fun fetchVehicles(includeFertagus: Boolean): List<LiveVehicle> {
+        if (settings.current.realtimeSource == RealtimeSource.COMBOIOS_LIVE) {
+            _rtTrips.value = emptyMap()
+            return api.vehicles(includeFertagus)
+        }
+        return coroutineScope {
+            val rt = async { runCatching { rtApi.snapshot() } }
+            val cl = async { runCatching { api.vehicles(includeFertagus) } }
+            val tt = async { runCatching { timetable.ensureToday() }.getOrDefault(emptyMap()) }
+            val rtRes = rt.await()
+            val clRes = cl.await()
+            if (rtRes.isFailure && clRes.isFailure) throw clRes.exceptionOrNull()!!
+            rtRes.getOrNull()?.let { _rtTrips.value = it.trips }
+            LiveMerge.merge(rtRes.getOrNull(), clRes.getOrNull(), tt.await(), TimeUtils.today().toString())
+        }
+    }
+
     private suspend fun fetchOnce(includeFertagus: Boolean, withStats: Boolean) {
         try {
-            val vehicles = api.vehicles(includeFertagus)
-            val stats = if (withStats || _state.value.stats == null) {
-                runCatching { api.stats() }.getOrNull() ?: _state.value.stats
-            } else _state.value.stats
+            val vehicles = fetchVehicles(includeFertagus)
+            if (withStats) scope.launch { runCatching { timetable.refreshCancelled() } }
+            val stats = computeStats(vehicles)
             _state.update {
                 it.copy(vehicles = vehicles, stats = stats, updatedAt = System.currentTimeMillis(), error = null, loading = false)
             }
-            recordUnits(vehicles)
+            if (System.currentTimeMillis() - lastRecord > 60_000) {
+                lastRecord = System.currentTimeMillis()
+                recordUnits(vehicles)
+            }
             if (_stations.value.isEmpty()) scope.launch { loadStations() }
         } catch (e: CancellationException) {
             throw e
@@ -135,8 +199,24 @@ class LiveRepository(
         }
     }
 
+    /** Pedido único (sem polling), usado pelos widgets, pelo serviço de seguimento e pelo trabalho em segundo plano. */
+    suspend fun fetchNow(includeFertagus: Boolean = settings.current.includeFertagus): List<LiveVehicle> {
+        val vehicles = fetchVehicles(includeFertagus)
+        _state.update {
+            it.copy(vehicles = vehicles, stats = computeStats(vehicles), updatedAt = System.currentTimeMillis(), error = null, loading = false)
+        }
+        recordUnits(vehicles)
+        return vehicles
+    }
+
+    suspend fun ensureStations(): List<LiveStation> {
+        if (_stations.value.isEmpty()) loadStations()
+        return _stations.value
+    }
+
     private suspend fun recordUnits(vehicles: List<LiveVehicle>) {
         val today = TimeUtils.today().format(TimeUtils.isoDate)
+        val now = System.currentTimeMillis()
         val new = vehicles
             .filter { it.units.isNotEmpty() && it.status != VehicleStatus.CANCELLED && it.status != VehicleStatus.NOT_STARTED }
             .flatMap { v ->
@@ -148,10 +228,12 @@ class LiveRepository(
                         service = v.service?.name,
                         origin = v.origin?.name,
                         destination = v.destination?.name,
+                        seenAt = now,
+                        lastSeenAt = now,
+                        agencyId = v.agencyId,
                     )
                 }
             }
-            .filter { recordedSightings.add("${it.unit}|${it.trainNumber}|${it.date}") }
         local.recordSightings(new)
     }
 

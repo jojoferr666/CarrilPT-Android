@@ -1,0 +1,212 @@
+package pt.carril.app.data.remote
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import pt.carril.app.data.model.Cancellation
+import pt.carril.app.data.model.CandidateStop
+import pt.carril.app.data.model.CategoryReliability
+import pt.carril.app.data.model.GtfsStop
+import pt.carril.app.data.model.GtfsTripDetail
+import pt.carril.app.data.model.ServiceCategory
+import pt.carril.app.data.model.StationDelay
+import pt.carril.app.data.model.StationService
+import pt.carril.app.data.model.TimetableTrip
+import pt.carril.app.data.model.TrainReliability
+import pt.carril.app.data.model.WorstTrain
+import pt.carril.app.data.rail.LatLon
+import pt.carril.app.util.arr
+import pt.carril.app.util.double
+import pt.carril.app.util.int
+import pt.carril.app.util.obj
+import pt.carril.app.util.parseJson
+import pt.carril.app.util.str
+import java.time.LocalDate
+
+/**
+ * Base de dados própria no Supabase (horários GTFS da CP + métricas recolhidas).
+ * Só leitura: a app usa a chave pública ("anon" ou "publishable").
+ * Se não estiver configurada, [enabled] é falso e a app funciona como antes.
+ */
+class SupabaseApi(baseUrl: String, private val key: String) {
+    private val base = baseUrl.trim().trimEnd('/')
+    val enabled: Boolean get() = base.startsWith("http") && key.isNotBlank()
+
+    private val headers: Map<String, String>
+        get() = buildMap {
+            put("apikey", key)
+            put("Accept", "application/json")
+            // As chaves antigas ("anon") são JWT e vão também no Authorization; as novas (sb_publishable_…) não podem.
+            if (key.startsWith("eyJ")) put("Authorization", "Bearer $key")
+        }
+
+    private suspend fun rpc(fn: String, args: JsonObject): List<JsonObject> {
+        check(enabled) { "Supabase não configurado" }
+        val text = Http.postJson("$base/rest/v1/rpc/$fn".toHttpUrl(), args.toString(), headers)
+        return (parseJson(text).arr() ?: JsonArray(emptyList())).mapNotNull { it.obj() }
+    }
+
+    private fun cat(s: String?): ServiceCategory = ServiceCategory.from(s)
+
+    suspend fun tripsOn(date: LocalDate): List<TimetableTrip> =
+        rpc("trips_on", buildJsonObject { put("d", date.toString()) }).mapNotNull { o ->
+            TimetableTrip(
+                train = o.int("train") ?: return@mapNotNull null,
+                tripId = o.str("trip_id") ?: return@mapNotNull null,
+                category = cat(o.str("category")),
+                line = o.str("line"),
+                headsign = o.str("headsign"),
+                originCode = o.str("origin"),
+                originName = o.str("origin_name"),
+                destinationCode = o.str("destination"),
+                destinationName = o.str("destination_name"),
+                depSeconds = o.int("dep"),
+                arrSeconds = o.int("arr"),
+                nStops = o.int("n_stops") ?: 0,
+                shapeId = o.str("shape_id"),
+            )
+        }
+
+    suspend fun trip(train: Int, date: LocalDate): GtfsTripDetail? {
+        val rows = rpc("trip_stops", buildJsonObject { put("p_train", train); put("d", date.toString()) })
+        if (rows.isEmpty()) return null
+        val first = rows.first()
+        return GtfsTripDetail(
+            tripId = first.str("trip_id") ?: return null,
+            shapeId = first.str("shape_id"),
+            category = cat(first.str("category")),
+            stops = rows.mapNotNull { o ->
+                GtfsStop(
+                    seq = o.int("seq") ?: return@mapNotNull null,
+                    code = o.str("code") ?: return@mapNotNull null,
+                    name = o.str("name").orEmpty(),
+                    platform = o.str("platform"),
+                    arrSeconds = o.int("arr"),
+                    depSeconds = o.int("dep"),
+                    lat = o.double("lat"),
+                    lon = o.double("lon"),
+                )
+            },
+        )
+    }
+
+    /** Traçado oficial (shape) do comboio. */
+    suspend fun shape(shapeId: String): List<LatLon> {
+        check(enabled) { "Supabase não configurado" }
+        val url = "$base/rest/v1/gtfs_shapes".toHttpUrl().newBuilder()
+            .addQueryParameter("shape_id", "eq.$shapeId")
+            .addQueryParameter("select", "polyline")
+            .build()
+        val row = parseJson(Http.get(url, headers)).arr()?.firstOrNull()?.obj() ?: return emptyList()
+        return decodePolyline(row.str("polyline") ?: return emptyList())
+    }
+
+    suspend fun stationServices(code: String, date: LocalDate): List<StationService> =
+        rpc("station_services", buildJsonObject { put("p_code", code); put("d", date.toString()) }).mapNotNull { o ->
+            StationService(
+                train = o.int("train") ?: return@mapNotNull null,
+                category = cat(o.str("category")),
+                line = o.str("line"),
+                headsign = o.str("headsign"),
+                originName = o.str("origin_name"),
+                destinationName = o.str("destination_name"),
+                arrSeconds = o.int("arr"),
+                depSeconds = o.int("dep"),
+                platform = o.str("platform"),
+            )
+        }
+
+    suspend fun crossingCandidates(train: Int, date: LocalDate): List<CandidateStop> =
+        rpc("crossing_candidates", buildJsonObject { put("p_train", train); put("d", date.toString()) }).mapNotNull { o ->
+            CandidateStop(
+                train = o.int("train") ?: return@mapNotNull null,
+                category = cat(o.str("category")),
+                headsign = o.str("headsign"),
+                seq = o.int("seq") ?: return@mapNotNull null,
+                code = o.str("code") ?: return@mapNotNull null,
+                arrSeconds = o.int("arr"),
+                depSeconds = o.int("dep"),
+            )
+        }
+
+    suspend fun cancelledOn(date: LocalDate): List<Cancellation> =
+        rpc("cancelled_on", buildJsonObject { put("d", date.toString()) }).mapNotNull { o ->
+            Cancellation(o.int("train") ?: return@mapNotNull null, o.str("category")?.let(::cat))
+        }
+
+    suspend fun trainReliability(train: Int, days: Int = 30): TrainReliability? =
+        rpc("train_reliability", buildJsonObject { put("p_train", train); put("p_days", days) }).firstOrNull()?.let { o ->
+            TrainReliability(
+                daysObserved = o.int("days_observed") ?: 0,
+                daysCancelled = o.int("days_cancelled") ?: 0,
+                onTimePct = o.double("on_time_pct"),
+                avgFinalDelay = o.int("avg_final_delay"),
+                p90FinalDelay = o.int("p90_final_delay"),
+                maxFinalDelay = o.int("max_final_delay"),
+                firstDay = o.str("first_day"),
+            )
+        }?.takeIf { it.daysObserved + it.daysCancelled > 0 }
+
+    suspend fun trainStationDelays(train: Int, days: Int = 30): List<StationDelay> =
+        rpc("train_station_delays", buildJsonObject { put("p_train", train); put("p_days", days) }).mapNotNull { o ->
+            StationDelay(
+                seq = o.int("seq") ?: return@mapNotNull null,
+                code = o.str("code").orEmpty(),
+                name = o.str("name").orEmpty(),
+                samples = o.int("samples") ?: 0,
+                avgDelay = o.int("avg_delay"),
+                p90Delay = o.int("p90_delay"),
+            )
+        }
+
+    suspend fun reliabilityOverview(days: Int = 30): List<CategoryReliability> =
+        rpc("reliability_overview", buildJsonObject { put("p_days", days) }).map { o ->
+            CategoryReliability(
+                category = cat(o.str("category")),
+                trains = o.int("trains") ?: 0,
+                runs = o.int("runs") ?: 0,
+                cancelled = o.int("cancelled") ?: 0,
+                onTimePct = o.double("on_time_pct"),
+                avgFinalDelay = o.int("avg_final_delay"),
+            )
+        }
+
+    suspend fun worstTrains(days: Int = 30, limit: Int = 15): List<WorstTrain> =
+        rpc("worst_trains", buildJsonObject { put("p_days", days); put("p_limit", limit) }).mapNotNull { o ->
+            WorstTrain(
+                train = o.int("train") ?: return@mapNotNull null,
+                category = cat(o.str("category")),
+                runs = o.int("runs") ?: 0,
+                onTimePct = o.double("on_time_pct"),
+                avgFinalDelay = o.int("avg_final_delay"),
+            )
+        }
+
+    companion object {
+        /** Descodifica uma "encoded polyline" (precisão 5). */
+        fun decodePolyline(s: String): List<LatLon> {
+            val out = ArrayList<LatLon>(s.length / 4)
+            var i = 0
+            var lat = 0
+            var lon = 0
+            while (i < s.length) {
+                for (k in 0..1) {
+                    var shift = 0
+                    var result = 0
+                    while (i < s.length) {
+                        val b = s[i++].code - 63
+                        result = result or ((b and 0x1F) shl shift)
+                        shift += 5
+                        if (b < 0x20) break
+                    }
+                    val d = if (result and 1 != 0) (result shr 1).inv() else result shr 1
+                    if (k == 0) lat += d else lon += d
+                }
+                out.add(LatLon(lat / 1e5, lon / 1e5))
+            }
+            return out
+        }
+    }
+}

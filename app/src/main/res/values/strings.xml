@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Carril</string>
+    <string name="app_name">CarrilPT</string>
+    <string name="widget_train_label">Comboio</string>
+    <string name="widget_train_desc">Atraso e próxima paragem de um comboio</string>
+    <string name="widget_station_label">Estação</string>
+    <string name="widget_station_desc">Próximos comboios numa estação</string>
+    <string name="widget_map_label">Mapa ao vivo</string>
+    <string name="widget_map_desc">Mapa com os comboios em tempo real</string>
+    <string name="refresh">Atualizar</string>
 </resources>

@@ -1,0 +1,23 @@
+name: Carregar GTFS no Supabase
+
+# Todos os dias às 03:10 (UTC), depois de o cp-gtfs-enhanced publicar a versão do dia.
+# Também pode ser corrido à mão: separador Actions → "Carregar GTFS no Supabase" → Run workflow.
+on:
+  schedule:
+    - cron: "10 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "psycopg[binary]>=3.2"
+      - name: Carregar
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: python tools/gtfs_to_supabase.py

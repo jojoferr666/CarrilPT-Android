@@ -73,11 +73,19 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     val live: StateFlow<LiveState> = c.live.state
     val local: StateFlow<LocalData> = c.local.data
     val stationNames = c.live.stationsByCode
+    /** Suprimidos acumulados no dia (Supabase); null se não houver Supabase. */
+    val cancelledToday = c.timetable.cancelledToday
 
     private val _web = MutableStateFlow<Load<TrainStatusHome>>(Load.Loading)
     val web: StateFlow<Load<TrainStatusHome>> = _web.asStateFlow()
 
-    init { refreshWeb() }
+    private val _alerts = MutableStateFlow<Load<List<pt.carril.app.data.remote.RailAlert>>>(Load.Loading)
+    val alerts: StateFlow<Load<List<pt.carril.app.data.remote.RailAlert>>> = _alerts.asStateFlow()
+
+    init {
+        viewModelScope.launch { _alerts.value = loadCatching { c.rail.railAlerts() } }
+        viewModelScope.launch { c.timetable.refreshCancelled(force = true) }
+    }
 
     fun refreshWeb(force: Boolean = false) {
         viewModelScope.launch { _web.value = loadCatching { c.rail.trainStatusHome(force) } }
@@ -89,21 +97,12 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 fun HomeScreen(nav: AppNav) {
     val vm = appViewModel { HomeViewModel(it) }
     val live by vm.live.collectAsStateWithLifecycle()
+    val cancelledToday by vm.cancelledToday.collectAsStateWithLifecycle()
     val web by vm.web.collectAsStateWithLifecycle()
+    val alerts by vm.alerts.collectAsStateWithLifecycle()
     val local by vm.local.collectAsStateWithLifecycle()
     val stationNames by vm.stationNames.collectAsStateWithLifecycle()
 
-    var number by rememberSaveable { mutableStateOf("") }
-    var dateIso by rememberSaveable { mutableStateOf(TimeUtils.today().toString()) }
-    var showDate by rememberSaveable { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
-    val date = LocalDate.parse(dateIso)
-
-    fun search() {
-        val n = number.trim().toIntOrNull() ?: return
-        focus.clearFocus()
-        nav.train(n, dateIso)
-    }
 
     val webData = (web as? Load.Ok)?.value
     val todayIso = TimeUtils.today().format(TimeUtils.isoDate)
@@ -115,7 +114,7 @@ fun HomeScreen(nav: AppNav) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Carril", style = MaterialTheme.typography.headlineMedium)
+                    Text("CarrilPT", style = MaterialTheme.typography.headlineMedium)
                     Text(
                         "Estado da ferrovia em tempo real · ${TimeUtils.longDate(TimeUtils.today())}",
                         style = MaterialTheme.typography.bodySmall,
@@ -129,70 +128,62 @@ fun HomeScreen(nav: AppNav) {
             Spacer(Modifier.height(20.dp))
         }
 
-        // Pesquisa de comboio
-        item {
-            FlatCard(Modifier.fillMaxWidth()) {
-                Text("Pesquisar comboio", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = number,
-                    onValueChange = { v -> number = v.filter { it.isDigit() }.take(6) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Número do comboio") },
-                    placeholder = { Text("ex.: 510") },
-                    leadingIcon = { Icon(Icons.Outlined.Train, null) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { search() }),
-                    shape = MaterialTheme.shapes.small,
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { showDate = true }, contentPadding = PaddingValues(horizontal = 14.dp)) {
-                        Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(TimeUtils.niceDate(date))
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Button(onClick = { search() }, enabled = number.isNotBlank()) { Text("Pesquisar") }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Introduz o número e carrega em Pesquisar. Para procurar por estação, usa o separador Estações.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        // Pesquisa: comboio ou estação
+        item { HomeSearchCard(nav) }
 
         // Estado da rede
         item {
             SectionHeader(
                 "Agora na rede",
-                caption = live.updatedAt?.let { "Atualizado ${TimeUtils.relative(it)} · comboios.live" } ?: live.error ?: "A carregar…",
+                caption = live.updatedAt?.let { "Atualizado ${TimeUtils.relative(it)} · CP (GTFS-RT) e comboios.live" } ?: live.error ?: "A carregar…",
                 actionLabel = "Mapa",
                 onAction = { nav.topLevel(Routes.map()) },
             )
+            // Calculado a partir da mesma lista de comboios que o mapa usa.
             val stats = live.stats
-            val running = stats?.running ?: live.running.size
-            val cancelled = stats?.cancelled ?: live.cancelled.size
-            val avg = stats?.avgDelaySeconds?.let { "${(it / 60).toInt()} min" } ?: "—"
-            val max = stats?.maxRunningDelaySeconds?.let { "${it / 60} min" } ?: "—"
+            val loaded = live.updatedAt != null
+            val running = stats?.running ?: 0
+            // Total do dia (recolhido no Supabase); sem Supabase, só os que estão no feed agora.
+            val dayTotal = cancelledToday?.let { list -> (list.map { it.train } + live.cancelled.map { it.trainNumber }).distinct().size }
+            val cancelled = dayTotal ?: stats?.cancelled ?: 0
+            val delayed = live.vehicles.count { it.status.isRunning && it.hasPosition && (it.delaySeconds ?: 0) > 300 }
+            val avg = stats?.avgDelaySeconds?.let { TimeUtils.formatDelaySeconds(it.toInt())?.removePrefix("+") ?: "0 min" } ?: "—"
+            val max = stats?.maxRunningDelaySeconds?.let { if (it <= 0) "0 min" else TimeUtils.formatDelaySeconds(it)?.removePrefix("+") } ?: "—"
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile(running.toString(), "Em circulação", Modifier.weight(1f), valueColor = MaterialTheme.colorScheme.primary)
-                    StatTile(cancelled.toString(), "Suprimidos", Modifier.weight(1f), valueColor = if (cancelled > 0) BigDelay else MaterialTheme.colorScheme.onSurface)
+                    StatTile(if (loaded) running.toString() else "—", "Em circulação", Modifier.weight(1f), valueColor = MaterialTheme.colorScheme.primary, onClick = { nav.trains(TrainListMode.RUNNING) })
+                    StatTile(if (loaded) delayed.toString() else "—", "Atrasados > 5 min", Modifier.weight(1f), valueColor = if (delayed > 0) pt.carril.app.ui.theme.SmallDelay else MaterialTheme.colorScheme.onSurface, onClick = { nav.trains(TrainListMode.DELAYED) })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatTile(if (loaded) cancelled.toString() else "—", if (dayTotal != null) "Suprimidos hoje" else "Suprimidos agora", Modifier.weight(1f), valueColor = if (cancelled > 0) BigDelay else MaterialTheme.colorScheme.onSurface, onClick = { nav.trains(TrainListMode.CANCELED) })
                     StatTile(avg, "Atraso médio", Modifier.weight(1f))
-                    StatTile(max, "Maior atraso em curso", Modifier.weight(1f))
                 }
+                StatTile(max, "Maior atraso em curso", Modifier.fillMaxWidth(), onClick = { nav.trains(TrainListMode.DELAYED) })
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill("Em circulação", onClick = { nav.trains(TrainListMode.RUNNING) })
                     Pill("Suprimidos", onClick = { nav.trains(TrainListMode.CANCELED) })
                     Pill("Atrasados", onClick = { nav.trains(TrainListMode.DELAYED) })
                     Pill("Especiais", onClick = { nav.trains(TrainListMode.SPECIAL) })
                     Pill("Ver no mapa", icon = Icons.Outlined.Map, onClick = { nav.topLevel(Routes.map()) })
+                    Pill("Avisos IP e CP", icon = Icons.Outlined.WarningAmber, onClick = { nav.go(Routes.ALERTS) })
+                }
+            }
+        }
+
+        // Alertas da IP (só os que ainda não estão normalizados)
+        (alerts as? Load.Ok)?.value?.filter { it.level != pt.carril.app.data.remote.AlertLevel.NORMALIZED }?.take(3)?.takeIf { it.isNotEmpty() }?.let { active ->
+            item {
+                SectionHeader(
+                    "Alertas da IP",
+                    caption = "Constrangimentos na rede ferroviária",
+                    actionLabel = "Ver todos",
+                    onAction = { nav.go(Routes.ALERTS) },
+                )
+                FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                    active.forEachIndexed { i, a ->
+                        pt.carril.app.ui.alerts.RailAlertRow(a, onClick = { nav.go(Routes.ALERTS) })
+                        if (i < active.lastIndex) RowDivider(36.dp)
+                    }
                 }
             }
         }
@@ -211,132 +202,31 @@ fun HomeScreen(nav: AppNav) {
             }
         }
 
-        // Ocorrências recentes (trainstatus.pt)
+        // Comboios mais pesquisados (por ti, nesta app)
         item {
-            SectionHeader(
-                "Ocorrências recentes",
-                caption = "Reportadas pela comunidade em trainstatus.pt",
-                actionLabel = "Ver todas",
-                onAction = { nav.go(Routes.OCCURRENCES) },
-            )
-            FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                when (val w = web) {
-                    is Load.Loading -> Text("A carregar…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    is Load.Error -> Text(w.message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    is Load.Ok -> {
-                        val items = w.value.occurrences.take(5)
-                        if (items.isEmpty()) {
-                            Text("Sem ocorrências registadas hoje.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        items.forEachIndexed { i, o ->
-                            OccurrenceRow(o, onClick = o.trainNumber?.let { n -> { nav.train(n) } })
-                            if (i < items.lastIndex) RowDivider()
-                        }
-                    }
-                }
-            }
-        }
-
-        // Comboios mais pesquisados
-        item {
-            val remote = webData?.topTrains.orEmpty()
-            val localTop = local.trainSearches.filter { it.date == todayIso }.sortedByDescending { it.count }.take(10)
-            SectionHeader(
-                "Comboios mais pesquisados hoje",
-                caption = if (remote.isNotEmpty()) "trainstatus.pt" else "Neste dispositivo",
-            )
+            val top = local.trainSearches.filter { it.date == todayIso }.sortedByDescending { it.count }.take(10)
+            SectionHeader("Comboios mais pesquisados hoje", caption = "As tuas pesquisas")
             ChipsOrEmpty(
-                items = if (remote.isNotEmpty()) remote.map { it to it.leadingNumber() }
-                else localTop.map { "${it.key} · ${it.count}×" to it.key.toIntOrNull() },
+                items = top.map { "${it.key} · ${it.count}×" to it.key.toIntOrNull() },
                 empty = "Ainda não pesquisaste comboios hoje.",
                 onClick = { n -> nav.train(n) },
             )
         }
 
-        // Estações mais pesquisadas
+        // Estações mais pesquisadas (por ti, nesta app)
         item {
-            val remote = webData?.topStations.orEmpty()
-            val localTop = local.stationSearches.filter { it.date == todayIso }.sortedByDescending { it.count }.take(10)
-            SectionHeader(
-                "Estações mais pesquisadas hoje",
-                caption = if (remote.isNotEmpty()) "trainstatus.pt" else "Neste dispositivo",
-            )
-            if (remote.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    remote.forEach { Pill(it) }
-                }
-            } else if (localTop.isEmpty()) {
+            val top = local.stationSearches.filter { it.date == todayIso }.sortedByDescending { it.count }.take(10)
+            SectionHeader("Estações mais pesquisadas hoje", caption = "As tuas pesquisas")
+            if (top.isEmpty()) {
                 EmptyLine("Ainda não pesquisaste estações hoje.")
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    localTop.forEach { e -> Pill("${e.label} · ${e.count}×", onClick = { nav.station(e.key) }) }
-                }
-            }
-        }
-
-        // Contribuições recentes
-        item {
-            val remote = webData?.contributions.orEmpty()
-            SectionHeader(
-                "Contribuições recentes",
-                caption = if (remote.isNotEmpty()) "trainstatus.pt" else "Neste dispositivo",
-                actionLabel = "Ver todas",
-                onAction = { nav.go(Routes.CONTRIBUTIONS) },
-            )
-            if (remote.isNotEmpty()) {
-                FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                    remote.take(5).forEachIndexed { i, line ->
-                        Text(line, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-                        if (i < minOf(remote.size, 5) - 1) RowDivider()
-                    }
-                }
-            } else if (local.contributions.isEmpty()) {
-                EmptyLine("Sem contribuições. Os contribuidores podem registar o material circulante de cada comboio.")
-            } else {
-                FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                    val items = local.contributions.take(5)
-                    items.forEachIndexed { i, c ->
-                        pt.carril.app.ui.components.ListRow(
-                            title = "Comboio ${c.trainNumber}" + (c.status?.let { " · $it" } ?: ""),
-                            subtitle = listOfNotNull(c.units.takeIf { it.isNotEmpty() }?.joinToString(" + "), c.date).joinToString(" · "),
-                            onClick = { nav.train(c.trainNumber, c.date) },
-                        )
-                        if (i < items.lastIndex) RowDivider()
-                    }
-                }
-            }
-        }
-
-        // Material circulante
-        item {
-            val remote = webData?.rollingStock.orEmpty()
-            val todayUnits = local.sightings.filter { it.date == todayIso }
-                .groupBy { it.unit }
-                .entries.sortedByDescending { it.value.size }
-                .take(12)
-            SectionHeader(
-                "Material circulante",
-                caption = if (remote.isNotEmpty()) "Com mais contribuições · trainstatus.pt" else "Unidades vistas hoje em tempo real",
-                actionLabel = "Pesquisar",
-                onAction = { nav.go(Routes.ROLLING_STOCK) },
-            )
-            if (remote.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    remote.forEach { u -> Pill(u, onClick = { nav.unit(u.substringBefore(' ').ifBlank { u }) }) }
-                }
-            } else if (todayUnits.isEmpty()) {
-                EmptyLine("Ainda sem dados de material circulante hoje.")
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    todayUnits.forEach { (unit, list) -> Pill("$unit · ${list.map { it.trainNumber }.distinct().size} comb.", onClick = { nav.unit(unit) }) }
+                    top.forEach { e -> Pill("${stationNames[e.key]?.name ?: e.label} · ${e.count}×", onClick = { nav.station(e.key) }) }
                 }
             }
         }
     }
 
-    if (showDate) {
-        DatePickerSheet(initial = date, onDismiss = { showDate = false }, onPick = { dateIso = it.toString() })
-    }
 }
 
 @Composable

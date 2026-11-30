@@ -1,5 +1,7 @@
 package pt.carril.app.ui.more
 
+import androidx.compose.material.icons.outlined.Insights
+import pt.carril.app.data.local.RealtimeSource
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ContactMail
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.Info
@@ -102,9 +105,13 @@ fun MoreScreen(nav: AppNav) {
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Block, "Comboios suprimidos") { nav.trains(TrainListMode.CANCELED) }
                 RowDivider(56.dp)
+                MoreRow(Icons.Outlined.Insights, "Fiabilidade", "Pontualidade por serviço e comboios mais atrasados") { nav.go(Routes.RELIABILITY) }
+                RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Star, "Comboios especiais") { nav.trains(TrainListMode.SPECIAL) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.WarningAmber, "Ocorrências") { nav.go(Routes.OCCURRENCES) }
+                MoreRow(Icons.Outlined.WarningAmber, "Ocorrências", "Reportadas pela comunidade") { nav.go(Routes.OCCURRENCES) }
+                RowDivider(56.dp)
+                MoreRow(Icons.Outlined.Campaign, "Avisos", "Constrangimentos da IP e avisos da CP") { nav.go(Routes.ALERTS) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.ViewModule, "Material circulante", "Unidades em serviço e histórico") { nav.go(Routes.ROLLING_STOCK) }
                 RowDivider(56.dp)
@@ -139,7 +146,7 @@ fun MoreScreen(nav: AppNav) {
         }
         item {
             Text(
-                "Carril ${BuildConfig.VERSION_NAME}",
+                "CarrilPT ${BuildConfig.VERSION_NAME}",
                 Modifier.fillMaxWidth().padding(24.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -192,6 +199,7 @@ fun SettingsScreen(nav: AppNav) {
     val container = LocalAppContainer.current
     val settings = LocalSettings.current
     val scope = rememberCoroutineScope()
+    val store = container.settings
 
     ScreenScaffold(title = "Definições", onBack = nav::back) { padding ->
         Column(
@@ -207,9 +215,7 @@ fun SettingsScreen(nav: AppNav) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .selectable(selected = settings.themeMode == mode, role = Role.RadioButton) {
-                                scope.launch { container.settings.setTheme(mode) }
-                            }
+                            .selectable(selected = settings.themeMode == mode, role = Role.RadioButton) { store.setTheme(mode) }
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -224,32 +230,79 @@ fun SettingsScreen(nav: AppNav) {
             FlatCard(Modifier.fillMaxWidth()) {
                 Text("Atualizar posições a cada", style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(10.dp))
-                val options = listOf(5, 10, 30)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    options.forEachIndexed { i, s ->
-                        SegmentedButton(
-                            selected = settings.refreshSeconds == s,
-                            onClick = { scope.launch { container.settings.setRefreshSeconds(s) } },
-                            shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                            label = { Text("$s s") },
-                        )
-                    }
-                }
+                Choice(listOf(5, 10, 30), settings.refreshSeconds, { "$it s" }) { store.setRefreshSeconds(it) }
                 Spacer(Modifier.height(16.dp))
                 SwitchRow(
                     "Incluir Fertagus",
-                    "Mostra também os comboios da Fertagus (Eixo Norte-Sul).",
+                    "Mostra também os comboios da Fertagus (posição estimada pelo horário).",
                     settings.includeFertagus,
-                ) { v -> scope.launch { container.settings.setIncludeFertagus(v); container.live.refresh() } }
+                ) { v -> store.setIncludeFertagus(v); container.live.refresh() }
+                Spacer(Modifier.height(16.dp))
+                Text("Fonte das posições", style = MaterialTheme.typography.bodyLarge)
+                RealtimeSource.entries.forEach { src ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = settings.realtimeSource == src, role = Role.RadioButton) {
+                                store.setRealtimeSource(src); container.live.refresh()
+                            }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = settings.realtimeSource == src, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(src.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(src.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS, suprimidos do dia e fiabilidade."
+                    else "Base de dados (Supabase): não configurada — vê o README para a ligar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Label("Mapa")
+            FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                SwitchRow("Linhas ferroviárias", "Desenha a rede (infraestrutura) por baixo dos comboios.", settings.showRailLines) { store.setShowRailLines(it) }
+                Spacer(Modifier.height(14.dp))
+                SwitchRow("Números dos comboios", "Mostra o número junto a cada comboio quando aproximas o mapa.", settings.showTrainLabels) { store.setShowTrainLabels(it) }
+                Spacer(Modifier.height(14.dp))
+                SwitchRow("Movimento suave", "Anima os comboios entre atualizações em vez de saltarem.", settings.smoothMarkers) { store.setSmoothMarkers(it) }
+            }
+
+            Label("Partidas e chegadas")
+            FlatCard(Modifier.fillMaxWidth()) {
+                Text("Mostrar os comboios das próximas", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(10.dp))
+                Choice(listOf(1, 2, 3, 4, 6, 12), settings.boardHours, { "$it h" }) { store.setBoardHours(it) }
+                Text(
+                    "Aplica-se ao abrir uma estação e ao botão \"Ver mais\".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+
+            Label("Comboio seguido (notificações)")
             FlatCard(Modifier.fillMaxWidth()) {
                 SwitchRow(
-                    "Números dos comboios",
-                    "Mostra o número junto a cada comboio quando aproximas o mapa.",
-                    settings.showTrainLabels,
-                ) { v -> scope.launch { container.settings.setShowTrainLabels(v) } }
+                    "Avisar em cada estação",
+                    "Notificação quando o comboio chega ou passa numa nova estação.",
+                    settings.notifyEachStation,
+                ) { store.setNotifyEachStation(it) }
+                Spacer(Modifier.height(16.dp))
+                Text("Avisar se estiver parado fora de uma estação há", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(10.dp))
+                Choice(listOf(2, 3, 5, 10), settings.stationaryMinutes, { "$it min" }) { store.setStationaryMinutes(it) }
+                Spacer(Modifier.height(16.dp))
+                Text("Avisar quando o atraso aumentar", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(10.dp))
+                Choice(listOf(3, 5, 10, 15), settings.delayAlertMinutes, { "+$it min" }) { store.setDelayAlertMinutes(it) }
             }
 
             Label("Dados")
@@ -263,7 +316,32 @@ fun SettingsScreen(nav: AppNav) {
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = { scope.launch { container.local.clearHistory() } }) { Text("Limpar histórico") }
             }
+
+            Label("Sobre esta versão")
+            FlatCard(Modifier.fillMaxWidth()) {
+                Text("CarrilPT ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "A versão define-se em app/build.gradle.kts (versionName e versionCode).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Choice(options: List<Int>, selected: Int, label: (Int) -> String, onSelect: (Int) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, v ->
+            SegmentedButton(
+                selected = selected == v,
+                onClick = { onSelect(v) },
+                shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                label = { Text(label(v), maxLines = 1) },
+            )
         }
     }
 }
@@ -324,18 +402,24 @@ fun AboutScreen(nav: AppNav) {
     val context = LocalContext.current
     TextPage(nav, "Sobre") {
         Paragraph(
-            "O Carril junta numa só app o estado da ferrovia portuguesa em tempo real: horários, partidas e chegadas, " +
+            "O CarrilPT junta numa só app o estado da ferrovia portuguesa em tempo real: horários, partidas e chegadas, " +
                 "comboios suprimidos, ocorrências e material circulante — e a posição de cada comboio num mapa."
         )
         Heading("De onde vêm os dados")
         FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
             ListRow("Infraestruturas de Portugal", subtitle = "Horários, percursos, partidas e chegadas", onClick = { openUrl(context, Config.IP_URL) })
             RowDivider()
-            ListRow("comboios.live", subtitle = "Posição em tempo real, atrasos, velocidade e material circulante (CP e Fertagus)", onClick = { openUrl(context, Config.COMBOIOS_LIVE_URL) })
+            ListRow("GTFS-RT da CP (cp-gtfs-enhanced)", subtitle = "Posições, horas reais e linha de cada paragem (feed não oficial)", onClick = { openUrl(context, Config.GTFS_ENHANCED_REPO) })
+            RowDivider()
+            ListRow("GTFS da CP (cp-gtfs-enhanced)", subtitle = "Horário de todos os comboios do dia, linhas previstas e traçados", onClick = { openUrl(context, Config.GTFS_ENHANCED_REPO) })
+            RowDivider()
+            ListRow("comboios.live", subtitle = "Velocidade, ocupação, material circulante e Fertagus (posição estimada)", onClick = { openUrl(context, Config.COMBOIOS_LIVE_URL) })
             RowDivider()
             ListRow("trainstatus.pt", subtitle = "Ocorrências e contribuições da comunidade", onClick = { openUrl(context, Config.TRAINSTATUS_URL) })
             RowDivider()
             ListRow("OpenFreeMap · © OpenStreetMap", subtitle = "Mapa base", onClick = { openUrl(context, Config.OSM_COPYRIGHT_URL) })
+            RowDivider()
+            ListRow("OpenStreetMap / OpenRailwayMap", subtitle = "Rede ferroviária, velocidades, n.º de vias e estações técnicas (ODbL)", onClick = { openUrl(context, Config.OSM_COPYRIGHT_URL) })
         }
         Paragraph(
             "A informação de horários é da exclusiva responsabilidade da Infraestruturas de Portugal. " +
@@ -367,7 +451,7 @@ fun AboutScreen(nav: AppNav) {
 @Composable
 fun PrivacyScreen(nav: AppNav) {
     TextPage(nav, "Privacidade") {
-        Paragraph("O Carril não tem contas de utilizador, publicidade nem ferramentas de análise.")
+        Paragraph("O CarrilPT não tem contas de utilizador, publicidade nem ferramentas de análise.")
         Heading("O que fica no teu dispositivo")
         Paragraph(
             "Favoritos, pesquisas recentes, contribuições, histórico de material circulante e definições são guardados " +
@@ -422,7 +506,7 @@ fun ContactScreen(nav: AppNav) {
             )
             Spacer(Modifier.height(16.dp))
             Button(
-                onClick = { sendEmail(context, Config.CONTACT_EMAIL, subject.ifBlank { "Carril" }, message + "\n\n— Carril ${BuildConfig.VERSION_NAME}") },
+                onClick = { sendEmail(context, Config.CONTACT_EMAIL, subject.ifBlank { "CarrilPT" }, message + "\n\n— CarrilPT ${BuildConfig.VERSION_NAME}") },
                 enabled = message.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Enviar por email") }

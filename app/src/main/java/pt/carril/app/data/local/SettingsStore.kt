@@ -1,16 +1,21 @@
 package pt.carril.app.data.local
 
 import android.content.Context
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode(val label: String) { SYSTEM("Automático"), LIGHT("Claro"), DARK("Escuro") }
+
+/** Fonte das posições em tempo real. */
+enum class RealtimeSource(val label: String, val description: String) {
+    GTFS_RT("GTFS-RT + comboios.live", "Posições e atrasos do feed GTFS-RT da CP; ocupação, velocidade e Fertagus do comboios.live"),
+    COMBOIOS_LIVE("Só comboios.live", "Como nas versões anteriores"),
+}
+
+/** O que a linha da rede ferroviária mostra no mapa. */
+enum class InfraMode(val label: String) { LINES("Linhas"), SPEED("Velocidade máxima"), TRACKS("N.º de vias") }
 
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -19,40 +24,87 @@ data class Settings(
     val contributorCode: String? = null,
     val contributorName: String? = null,
     val showTrainLabels: Boolean = true,
+    val showRailLines: Boolean = true,
+    val smoothMarkers: Boolean = true,
+    /** Janela do quadro de partidas/chegadas, em horas. */
+    val boardHours: Int = 3,
+    /** Minutos parado (fora de uma estação) até avisar. */
+    val stationaryMinutes: Int = 3,
+    /** Notificar a cada estação por onde o comboio seguido passa. */
+    val notifyEachStation: Boolean = true,
+    /** Atraso (min) a partir do qual se notifica uma subida do atraso. */
+    val delayAlertMinutes: Int = 5,
+    val realtimeSource: RealtimeSource = RealtimeSource.GTFS_RT,
+    val infraMode: InfraMode = InfraMode.LINES,
 ) {
     val isContributor: Boolean get() = contributorCode?.length == 10
 }
 
-private val Context.dataStore by preferencesDataStore(name = "settings")
+/**
+ * Definições guardadas em SharedPreferences.
+ * (Substitui o DataStore, cuja biblioteca nativa não está alinhada a 16 KB.)
+ */
+class SettingsStore(context: Context) {
+    private val prefs: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val _settings = MutableStateFlow(read())
+    val settings: StateFlow<Settings> = _settings.asStateFlow()
 
-class SettingsStore(private val context: Context) {
-    private object Keys {
-        val theme = stringPreferencesKey("theme")
-        val fertagus = booleanPreferencesKey("fertagus")
-        val refresh = intPreferencesKey("refresh")
-        val code = stringPreferencesKey("contributor_code")
-        val name = stringPreferencesKey("contributor_name")
-        val labels = booleanPreferencesKey("labels")
+    val current: Settings get() = _settings.value
+
+    private fun read(): Settings = Settings(
+        themeMode = prefs.getString(K_THEME, null)?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+        includeFertagus = prefs.getBoolean(K_FERTAGUS, true),
+        refreshSeconds = prefs.getInt(K_REFRESH, 10).coerceIn(5, 60),
+        contributorCode = prefs.getString(K_CODE, null),
+        contributorName = prefs.getString(K_NAME, null),
+        showTrainLabels = prefs.getBoolean(K_LABELS, true),
+        showRailLines = prefs.getBoolean(K_RAIL, true),
+        smoothMarkers = prefs.getBoolean(K_SMOOTH, true),
+        boardHours = prefs.getInt(K_BOARD_HOURS, 3).coerceIn(1, 12),
+        stationaryMinutes = prefs.getInt(K_STATIONARY, 3).coerceIn(1, 30),
+        notifyEachStation = prefs.getBoolean(K_EACH_STATION, true),
+        delayAlertMinutes = prefs.getInt(K_DELAY_ALERT, 5).coerceIn(1, 60),
+        realtimeSource = prefs.getString(K_RT_SOURCE, null)?.let { runCatching { RealtimeSource.valueOf(it) }.getOrNull() } ?: RealtimeSource.GTFS_RT,
+        infraMode = prefs.getString(K_INFRA, null)?.let { runCatching { InfraMode.valueOf(it) }.getOrNull() } ?: InfraMode.LINES,
+    )
+
+    private fun edit(block: SharedPreferences.Editor.() -> Unit) {
+        prefs.edit().apply(block).apply()
+        _settings.value = read()
     }
 
-    val settings: Flow<Settings> = context.dataStore.data.map { p: Preferences ->
-        Settings(
-            themeMode = p[Keys.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
-            includeFertagus = p[Keys.fertagus] ?: true,
-            refreshSeconds = (p[Keys.refresh] ?: 10).coerceIn(5, 60),
-            contributorCode = p[Keys.code],
-            contributorName = p[Keys.name],
-            showTrainLabels = p[Keys.labels] ?: true,
-        )
+    fun setTheme(mode: ThemeMode) = edit { putString(K_THEME, mode.name) }
+    fun setIncludeFertagus(v: Boolean) = edit { putBoolean(K_FERTAGUS, v) }
+    fun setRefreshSeconds(v: Int) = edit { putInt(K_REFRESH, v.coerceIn(5, 60)) }
+    fun setShowTrainLabels(v: Boolean) = edit { putBoolean(K_LABELS, v) }
+    fun setShowRailLines(v: Boolean) = edit { putBoolean(K_RAIL, v) }
+    fun setSmoothMarkers(v: Boolean) = edit { putBoolean(K_SMOOTH, v) }
+    fun setBoardHours(v: Int) = edit { putInt(K_BOARD_HOURS, v.coerceIn(1, 12)) }
+    fun setStationaryMinutes(v: Int) = edit { putInt(K_STATIONARY, v.coerceIn(1, 30)) }
+    fun setNotifyEachStation(v: Boolean) = edit { putBoolean(K_EACH_STATION, v) }
+    fun setDelayAlertMinutes(v: Int) = edit { putInt(K_DELAY_ALERT, v.coerceIn(1, 60)) }
+    fun setRealtimeSource(v: RealtimeSource) = edit { putString(K_RT_SOURCE, v.name) }
+    fun setInfraMode(v: InfraMode) = edit { putString(K_INFRA, v.name) }
+
+    fun setContributor(code: String?, name: String?) = edit {
+        if (code.isNullOrBlank()) remove(K_CODE) else putString(K_CODE, code.trim())
+        if (name.isNullOrBlank()) remove(K_NAME) else putString(K_NAME, name.trim())
     }
 
-    suspend fun setTheme(mode: ThemeMode) = context.dataStore.edit { it[Keys.theme] = mode.name }
-    suspend fun setIncludeFertagus(v: Boolean) = context.dataStore.edit { it[Keys.fertagus] = v }
-    suspend fun setRefreshSeconds(v: Int) = context.dataStore.edit { it[Keys.refresh] = v.coerceIn(5, 60) }
-    suspend fun setShowTrainLabels(v: Boolean) = context.dataStore.edit { it[Keys.labels] = v }
-
-    suspend fun setContributor(code: String?, name: String?) = context.dataStore.edit {
-        if (code.isNullOrBlank()) it.remove(Keys.code) else it[Keys.code] = code.trim()
-        if (name.isNullOrBlank()) it.remove(Keys.name) else it[Keys.name] = name.trim()
+    private companion object {
+        const val K_THEME = "theme"
+        const val K_FERTAGUS = "fertagus"
+        const val K_REFRESH = "refresh"
+        const val K_CODE = "contributor_code"
+        const val K_NAME = "contributor_name"
+        const val K_LABELS = "labels"
+        const val K_RAIL = "rail_lines"
+        const val K_SMOOTH = "smooth_markers"
+        const val K_BOARD_HOURS = "board_hours"
+        const val K_STATIONARY = "stationary_minutes"
+        const val K_EACH_STATION = "notify_each_station"
+        const val K_DELAY_ALERT = "delay_alert_minutes"
+        const val K_RT_SOURCE = "realtime_source"
+        const val K_INFRA = "infra_mode"
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Layers
+import pt.carril.app.data.local.InfraMode
+import org.maplibre.android.geometry.LatLng
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Search
@@ -84,6 +88,7 @@ import pt.carril.app.data.repo.LiveState
 import pt.carril.app.data.repo.RailRepository
 import pt.carril.app.data.repo.loadCatching
 import pt.carril.app.ui.LocalSettings
+import pt.carril.app.ui.LocalAppContainer
 import pt.carril.app.ui.appViewModel
 import pt.carril.app.ui.components.DelayChip
 import pt.carril.app.ui.components.LiveDot
@@ -95,6 +100,9 @@ import pt.carril.app.util.TimeUtils
 class MapViewModel(private val c: AppContainer) : ViewModel() {
     val live: StateFlow<LiveState> = c.live.state
     val stations: StateFlow<List<LiveStation>> = c.live.stations
+    val railGraph = c.railNetwork.graph
+
+    init { c.railNetwork.ensure() }
 
     private val _arrivals = MutableStateFlow<Load<List<LiveArrival>>>(Load.Loading)
     val arrivals: StateFlow<Load<List<LiveArrival>>> = _arrivals.asStateFlow()
@@ -127,13 +135,23 @@ class MapViewModel(private val c: AppContainer) : ViewModel() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LiveMapScreen(nav: AppNav, initialTrain: Int?) {
+fun LiveMapScreen(
+    nav: AppNav,
+    initialTrain: Int?,
+    active: Boolean = true,
+    onTrainHandled: () -> Unit = {},
+    /** Ponto a mostrar (ex.: estação técnica encontrada na pesquisa de estações). */
+    focus: LatLng? = null,
+) {
     val vm = appViewModel { MapViewModel(it) }
     val live by vm.live.collectAsStateWithLifecycle()
     val stations by vm.stations.collectAsStateWithLifecycle()
     val arrivals by vm.arrivals.collectAsStateWithLifecycle()
     val occupancy by vm.occupancy.collectAsStateWithLifecycle()
+    val railGraph by vm.railGraph.collectAsStateWithLifecycle()
     val settings = LocalSettings.current
+    val container = LocalAppContainer.current
+    val notifyController = pt.carril.app.ui.follow.rememberFollowController()
 
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedStationCode by rememberSaveable { mutableStateOf<String?>(null) }
@@ -141,7 +159,13 @@ fun LiveMapScreen(nav: AppNav, initialTrain: Int?) {
     var colorMode by rememberSaveable { mutableStateOf(MarkerColorMode.SERVICE) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) } // nome da ServiceCategory
     var searching by rememberSaveable { mutableStateOf(false) }
-    var pendingTrain by rememberSaveable { mutableStateOf(initialTrain) }
+    var pendingTrain by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(initialTrain) {
+        if (initialTrain != null) {
+            pendingTrain = initialTrain
+            onTrainHandled()
+        }
+    }
     var notFound by remember { mutableStateOf<Int?>(null) }
     var recenterTick by remember { mutableStateOf(0) }
 
@@ -167,7 +191,7 @@ fun LiveMapScreen(nav: AppNav, initialTrain: Int?) {
         pendingTrain = null
     }
 
-    BackHandler(enabled = searching || selectedKey != null || selectedStationCode != null) {
+    BackHandler(enabled = active && (searching || selectedKey != null || selectedStationCode != null)) {
         when {
             searching -> searching = false
             selectedKey != null -> { selectedKey = null; follow = false }
@@ -199,6 +223,13 @@ fun LiveMapScreen(nav: AppNav, initialTrain: Int?) {
             colorMode = colorMode,
             showLabels = settings.showTrainLabels,
             recenterTick = recenterTick,
+            showRailLines = settings.showRailLines,
+            smoothMovement = settings.smoothMarkers,
+            railLines = railGraph?.lines,
+            railMaxspeed = railGraph?.lineMaxspeed,
+            railTracks = railGraph?.lineTracks,
+            infraMode = settings.infraMode,
+            focus = focus,
             onVehicleClick = { selectVehicle(it) },
             onStationClick = { selectStation(it) },
             onMapClick = {
@@ -270,6 +301,15 @@ fun LiveMapScreen(nav: AppNav, initialTrain: Int?) {
                 icon = Icons.Outlined.Palette,
                 description = "Cor dos marcadores: ${colorMode.label}",
             ) { colorMode = if (colorMode == MarkerColorMode.SERVICE) MarkerColorMode.DELAY else MarkerColorMode.SERVICE }
+            if (railGraph != null && settings.showRailLines) {
+                MapRoundButton(
+                    icon = Icons.Outlined.Layers,
+                    description = "Infraestrutura: ${settings.infraMode.label}",
+                ) {
+                    val modes = InfraMode.entries
+                    container.settings.setInfraMode(modes[(modes.indexOf(settings.infraMode) + 1) % modes.size])
+                }
+            }
             MapRoundButton(icon = Icons.Outlined.MyLocation, description = "Ver Portugal inteiro") {
                 follow = false
                 recenterTick++
@@ -280,6 +320,10 @@ fun LiveMapScreen(nav: AppNav, initialTrain: Int?) {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp)) {
             if (colorMode == MarkerColorMode.DELAY && selected == null && selectedStation == null) {
                 DelayLegend()
+                Spacer(Modifier.height(8.dp))
+            }
+            if (settings.infraMode != InfraMode.LINES && railGraph != null && selected == null && selectedStation == null) {
+                InfraLegend(settings.infraMode)
                 Spacer(Modifier.height(8.dp))
             }
             notFound?.let { n ->
@@ -306,6 +350,7 @@ fun LiveMapScreen(nav: AppNav, initialTrain: Int?) {
                         onDetails = { nav.train(v.trainNumber, v.runDate) },
                         onUnit = { nav.unit(it) },
                         onClose = { selectedKey = null; follow = false },
+                        notify = notifyController,
                     )
                 }
             }
@@ -421,16 +466,9 @@ private fun LegendItem(color: Color, label: String) {
     }
 }
 
-fun statusLine(v: LiveVehicle, stationName: (String?) -> String?): String {
-    val st = stationName(v.lastStation) ?: v.lastStation
-    return when (v.status) {
-        VehicleStatus.AT_ORIGIN -> "Na origem" + (st?.let { " · $it" } ?: "")
-        VehicleStatus.AT_STATION -> "Parado em ${st ?: "estação"}" + (v.platform?.let { " · linha $it" } ?: "")
-        VehicleStatus.NEAR_NEXT -> "A chegar a ${st ?: "próxima estação"}"
-        VehicleStatus.IN_TRANSIT -> "Em circulação" + (st?.let { " · próxima: $it" } ?: "")
-        else -> v.status.label
-    }
-}
+/** Estado em texto. Sem horário, não se sabe a próxima paragem: mostra a última estação. */
+fun statusLine(v: LiveVehicle, stationName: (String?) -> String?): String =
+    pt.carril.app.data.model.liveStatusText(v, stationName)
 
 fun occupancyLabel(level: Int?): Pair<String, Color>? = when (level) {
     1 -> "Ocupação baixa" to pt.carril.app.ui.theme.OnTime
@@ -450,6 +488,7 @@ private fun VehicleCard(
     onDetails: () -> Unit,
     onUnit: (String) -> Unit,
     onClose: () -> Unit,
+    notify: pt.carril.app.ui.follow.FollowController,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -470,6 +509,13 @@ private fun VehicleCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (v.agencyId.equals("FT", true)) {
+                        Text(
+                            "Posição estimada pelo horário (a Fertagus não publica GPS)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Fechar") }
             }
@@ -484,18 +530,23 @@ private fun VehicleCard(
                 Spacer(Modifier.height(10.dp))
                 Text("Material circulante", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    v.units.forEach { u -> Pill(formatUnit(u, v.agencyId), onClick = { onUnit(u) }) }
-                }
+                pt.carril.app.ui.components.TrainComposition(
+                    units = v.units,
+                    agencyId = v.agencyId,
+                    accent = v.category.color,
+                    routeHint = "${v.origin?.name.orEmpty()} ${v.destination?.name.orEmpty()}",
+                    onUnitClick = onUnit,
+                )
             }
             Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = onToggleFollow, modifier = Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(onClick = onToggleFollow, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) {
                     Icon(Icons.Outlined.MyLocation, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (following) "A seguir" else "Seguir")
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (following) "A seguir" else "Seguir", maxLines = 1)
                 }
-                Button(onClick = onDetails, modifier = Modifier.weight(1f)) { Text("Detalhes") }
+                Button(onClick = onDetails, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Detalhes", maxLines = 1) }
+                pt.carril.app.ui.follow.FollowIconButton(notify, v.trainNumber, v.runDate ?: TimeUtils.today().toString())
             }
         }
     }
@@ -678,4 +729,39 @@ private fun SearchHeader(text: String) {
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.primary,
     )
+}
+
+/** Legenda dos modos "Velocidade máxima" e "N.º de vias" (dados do OpenStreetMap / OpenRailwayMap). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InfraLegend(mode: InfraMode) {
+    val (colors, labels) = when (mode) {
+        InfraMode.SPEED -> SpeedColors to SpeedLabels
+        else -> TrackColors to TrackLabels
+    }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(mode.label, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                labels.forEachIndexed { i, label ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(14.dp).height(4.dp).background(androidx.compose.ui.graphics.Color(colors[i]), RoundedCornerShape(2.dp)))
+                        Spacer(Modifier.width(4.dp))
+                        Text(label, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(14.dp).height(4.dp).background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp)))
+                    Spacer(Modifier.width(4.dp))
+                    Text("sem dados", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Text("Dados do OpenStreetMap (OpenRailwayMap); podem estar incompletos.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }

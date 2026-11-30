@@ -171,6 +171,9 @@ class InfraestruturasApi(private val baseUrl: String = BASE_URL) {
     companion object {
         const val BASE_URL = "https://www.infraestruturasdeportugal.pt/negocios-e-servicos"
         const val PASSENGER_TYPES = "INTERNACIONAL, ALFA, IC, IR, REGIONAL, URB|SUBUR, ESPECIAL"
+        /** Filtros "Todos de Mercadorias" e "Todos de Serviços" do site da IP (com variantes por segurança). */
+        val FREIGHT_TYPES = listOf("MERCADORIAS")
+        val SERVICE_TYPES = listOf("SERVIÇO", "SERVICO")
 
         private val lowerWords = setOf("de", "da", "do", "das", "dos", "e", "a", "o")
 

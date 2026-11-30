@@ -126,7 +126,7 @@ class ComboiosLiveApi(private val baseUrl: String = BASE_URL) {
         return LiveVehicle(
             agencyId = agency,
             trainNumber = number,
-            runDate = str("runDate"),
+            runDate = str("runDate")?.let { raw -> pt.carril.app.util.TimeUtils.parseRunDate(raw)?.toString() ?: raw },
             delaySeconds = int("delay"),
             speedKmh = double("speed"),
             occupancy = int("occupancy"),

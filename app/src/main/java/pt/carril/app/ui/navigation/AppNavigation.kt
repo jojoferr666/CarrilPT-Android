@@ -6,6 +6,10 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,13 +33,12 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -43,6 +46,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import pt.carril.app.ui.alerts.AlertsScreen
 import pt.carril.app.ui.home.HomeScreen
 import pt.carril.app.ui.lists.ContributeScreen
 import pt.carril.app.ui.lists.ContributionsScreen
@@ -70,23 +74,28 @@ class AppNav(private val nav: NavHostController) {
     fun trains(mode: TrainListMode) = go(Routes.trains(mode))
     fun trackOnMap(number: Int) = topLevel(Routes.map(number), restore = false)
 
+    /** Abre o separador Mapa centrado num ponto. */
+    fun showOnMap(lat: Double, lon: Double) {
+        val current = nav.currentDestination?.route
+        if (current != null && current != Routes.MAIN) nav.popBackStack(Routes.MAIN, inclusive = false)
+        MainTabs.select(1, null, lat to lon)
+    }
+
+    /** Mostra um separador (Início, Mapa, Estações, Mais) no ecrã principal deslizável. */
+    @Suppress("UNUSED_PARAMETER")
     fun topLevel(route: String, restore: Boolean = true) {
-        nav.navigate(route) {
-            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = restore
+        val tab = when {
+            route.startsWith("map") -> 1
+            route == Routes.STATIONS -> 2
+            route == Routes.MORE -> 3
+            else -> 0
         }
+        val train = Regex("""train=(\d+)""").find(route)?.groupValues?.get(1)?.toIntOrNull()
+        val current = nav.currentDestination?.route
+        if (current != null && current != Routes.MAIN) nav.popBackStack(Routes.MAIN, inclusive = false)
+        MainTabs.select(tab, train)
     }
 }
-
-private data class Tab(val route: String, val target: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
-
-private val tabs = listOf(
-    Tab(Routes.HOME, Routes.HOME, "Início", Icons.Outlined.Home, Icons.Filled.Home),
-    Tab(Routes.MAP, Routes.map(), "Mapa", Icons.Outlined.Map, Icons.Filled.Map),
-    Tab(Routes.STATIONS, Routes.STATIONS, "Estações", Icons.Outlined.Place, Icons.Filled.Place),
-    Tab(Routes.MORE, Routes.MORE, "Mais", Icons.Outlined.Menu, Icons.Filled.Menu),
-)
 
 @Composable
 fun CarrilNavHost() {
@@ -94,54 +103,30 @@ fun CarrilNavHost() {
     val nav = remember(navController) { AppNav(navController) }
     val backStack by navController.currentBackStackEntryAsState()
     val destination = backStack?.destination
-    val showBottomBar = destination?.route?.let { it in Routes.topLevel } == true
+    val isMain = destination?.route == Routes.MAIN
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.navigationBars,
-        bottomBar = {
-            if (showBottomBar) Column {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
-                    tabs.forEach { tab ->
-                        val selected = destination?.hierarchy?.any { it.route == tab.route } == true
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { nav.topLevel(tab.target) },
-                            icon = { Icon(if (selected) tab.selectedIcon else tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            ),
-                        )
-                    }
-                }
-            }
-        },
-    ) { inner ->
+    val pending by DeepLinks.pending.collectAsState()
+    LaunchedEffect(pending) {
+        val route = pending ?: return@LaunchedEffect
+        DeepLinks.consume()
+        if (route.startsWith("map")) nav.topLevel(route, restore = false) else nav.go(route)
+    }
+
+    Scaffold(contentWindowInsets = WindowInsets.navigationBars) { inner ->
         NavHost(
             navController = navController,
-            startDestination = Routes.HOME,
+            startDestination = Routes.MAIN,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = inner.calculateBottomPadding()),
-            enterTransition = { fadeIn(tween(180)) },
-            exitTransition = { fadeOut(tween(120)) },
-            popEnterTransition = { fadeIn(tween(180)) },
-            popExitTransition = { fadeOut(tween(120)) },
+                .padding(bottom = if (isMain) 0.dp else inner.calculateBottomPadding()),
+            // Sem animação entre páginas: o mapa (vista nativa) não pode ficar visível por baixo.
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
         ) {
-            composable(Routes.HOME) { HomeScreen(nav) }
-            composable(
-                Routes.MAP,
-                arguments = listOf(navArgument("train") { type = NavType.StringType; nullable = true; defaultValue = null }),
-                enterTransition = { EnterTransition.None },
-                exitTransition = { ExitTransition.None },
-            ) { entry ->
-                LiveMapScreen(nav, initialTrain = entry.arguments?.getString("train")?.toIntOrNull())
-            }
-            composable(Routes.STATIONS) { StationsScreen(nav) }
-            composable(Routes.MORE) { MoreScreen(nav) }
+            // Início, Mapa, Estações e Mais: um só ecrã com deslize lateral.
+            composable(Routes.MAIN) { MainPagerScreen(nav) }
 
             composable(
                 Routes.TRAIN,
@@ -186,6 +171,8 @@ fun CarrilNavHost() {
             composable(Routes.ABOUT) { AboutScreen(nav) }
             composable(Routes.PRIVACY) { PrivacyScreen(nav) }
             composable(Routes.CONTACT) { ContactScreen(nav) }
+            composable(Routes.ALERTS) { AlertsScreen(nav) }
+            composable(Routes.RELIABILITY) { pt.carril.app.ui.lists.ReliabilityScreen(nav) }
         }
     }
 }

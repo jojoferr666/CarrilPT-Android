@@ -1,6 +1,27 @@
 package pt.carril.app.ui.navigation
 
 import android.net.Uri
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Pedido para mostrar um separador do ecrã principal (e, no mapa, focar um comboio). */
+data class TabRequest(val tab: Int, val train: Int?, val focus: Pair<Double, Double>? = null, val id: Long = System.nanoTime())
+
+object MainTabs {
+    private val _request = MutableStateFlow<TabRequest?>(null)
+    val request: StateFlow<TabRequest?> = _request.asStateFlow()
+    fun select(tab: Int, train: Int? = null, focus: Pair<Double, Double>? = null) { _request.value = TabRequest(tab, train, focus) }
+    fun consume(r: TabRequest) { if (_request.value == r) _request.value = null }
+}
+
+/** Pedidos de navegação vindos de notificações e widgets. */
+object DeepLinks {
+    private val _pending = MutableStateFlow<String?>(null)
+    val pending: StateFlow<String?> = _pending.asStateFlow()
+    fun open(route: String) { _pending.value = route }
+    fun consume() { _pending.value = null }
+}
 
 enum class TrainListMode(val title: String) {
     ALL("Comboios"),
@@ -11,6 +32,7 @@ enum class TrainListMode(val title: String) {
 }
 
 object Routes {
+    const val MAIN = "main"
     const val HOME = "home"
     const val MAP = "map?train={train}"
     const val STATIONS = "stations"
@@ -28,6 +50,8 @@ object Routes {
     const val ABOUT = "about"
     const val PRIVACY = "privacy"
     const val CONTACT = "contact"
+    const val ALERTS = "alerts"
+    const val RELIABILITY = "reliability"
 
     fun map(train: Int? = null) = if (train == null) "map" else "map?train=$train"
     fun train(number: Int, date: String? = null) = "train/$number" + (date?.let { "?date=$it" } ?: "")
@@ -42,5 +66,5 @@ object Routes {
         return "contribute" + if (params.isEmpty()) "" else "?" + params.joinToString("&")
     }
 
-    val topLevel = setOf(HOME, MAP, STATIONS, MORE)
+    val topLevel = setOf(MAIN)
 }

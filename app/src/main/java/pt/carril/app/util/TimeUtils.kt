@@ -23,6 +23,21 @@ object TimeUtils {
     fun now(): ZonedDateTime = ZonedDateTime.now(Lisbon)
     fun today(): LocalDate = LocalDate.now(Lisbon)
 
+    /** Data de circulação ("2026-11-25", "20261125", "25-11-2026", "25/11/2026" ou ISO com hora). */
+    fun parseRunDate(text: String?): LocalDate? {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return null
+        Regex("""^(\d{4})-?(\d{2})-?(\d{2})""").find(t)?.let { m ->
+            val (y, mo, d) = m.destructured
+            return runCatching { LocalDate.of(y.toInt(), mo.toInt(), d.toInt()) }.getOrNull()
+        }
+        Regex("""^(\d{2})[-/.](\d{2})[-/.](\d{4})""").find(t)?.let { m ->
+            val (d, mo, y) = m.destructured
+            return runCatching { LocalDate.of(y.toInt(), mo.toInt(), d.toInt()) }.getOrNull()
+        }
+        return null
+    }
+
     fun niceDate(date: LocalDate): String = when (date) {
         today() -> "Hoje"
         today().minusDays(1) -> "Ontem"

@@ -1,0 +1,604 @@
+package pt.carril.app.data.rail
+
+import android.util.JsonReader
+import android.util.JsonToken
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import pt.carril.app.data.remote.Http
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.InputStreamReader
+import java.util.PriorityQueue
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+data class LatLon(val lat: Double, val lon: Double)
+
+/**
+ * Ponto de exploração do OpenStreetMap (estação, apeadeiro ou estação técnica sem passageiros,
+ * ex.: Amieira). [kind] = "station", "halt" ou "service_station".
+ */
+data class OpPoint(val name: String, val lat: Double, val lon: Double, val kind: String) {
+    val passengerless: Boolean get() = kind == "service_station"
+    /** Apeadeiros não têm via de cruzamento. */
+    val canCross: Boolean get() = kind != "halt"
+}
+
+/** Estação que o comboio atravessa sem parar, entre duas paragens. */
+data class PassingStation(
+    val code: String,
+    val name: String,
+    /** Posição no troço (índice do ponto do percurso mais próximo). */
+    val index: Int = -1,
+    val point: LatLon? = null,
+    /** Só do OpenStreetMap (sem serviço de passageiros, ex.: Amieira). */
+    val passengerless: Boolean = false,
+    /** Pode haver cruzamento aqui (falso para apeadeiros). */
+    val canCross: Boolean = true,
+)
+
+/** Percurso de um comboio pela via, troço a troço (entre paragens consecutivas). */
+data class TrainPath(
+    val segments: List<List<LatLon>>,
+    /** passing[i] = estações entre a paragem i e a i+1 onde o comboio passa sem parar. */
+    val passing: Map<Int, List<PassingStation>>,
+    /** Troços desenhados pela via (os restantes são linha reta, por falta de dados). */
+    val routedSegments: Int,
+) {
+    val points: List<LatLon> get() = segments.flatten()
+
+    /** Índice do ponto do troço [segment] mais próximo de [p] (posição do comboio no troço). */
+    fun indexNear(segment: Int, p: LatLon): Int? {
+        val pts = segments.getOrNull(segment) ?: return null
+        if (pts.size < 2) return null
+        var best = -1
+        var bestD = Double.MAX_VALUE
+        pts.forEachIndexed { k, q ->
+            val d = RailGraph.distance(p.lat, p.lon, q.lat, q.lon)
+            if (d < bestD) { bestD = d; best = k }
+        }
+        // Mais de 2 km do troço: posição pouco fiável.
+        return best.takeIf { it >= 0 && bestD < 2_000 }
+    }
+}
+
+/**
+ * Rede ferroviária (via larga e métrica) de Portugal continental, do OpenStreetMap via Overpass.
+ * Descarregada uma vez (~poucos MB), guardada comprimida e usada para:
+ *  - desenhar as linhas no mapa (por cima do mapa base, a qualquer zoom);
+ *  - encaminhar o percurso de um comboio pela via entre as paragens (A*);
+ *  - descobrir as estações onde o comboio passa sem parar.
+ */
+class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
+
+    private val cache = File(dir, "railnet.bin.gz")
+    private val mutex = Mutex()
+    private val _graph = MutableStateFlow<RailGraph?>(null)
+    val graph: StateFlow<RailGraph?> = _graph.asStateFlow()
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    /** Pede o carregamento em segundo plano (cache ou download). */
+    fun ensure() {
+        if (_graph.value != null || _loading.value) return
+        scope.launch { load() }
+    }
+
+    suspend fun load(): RailGraph? = mutex.withLock {
+        _graph.value?.let { return@withLock it }
+        _loading.value = true
+        try {
+            val fresh = cache.exists() && System.currentTimeMillis() - cache.lastModified() < 60L * 24 * 3600 * 1000
+            val data = withContext(Dispatchers.IO) {
+                if (fresh) runCatching { readCache() }.getOrNull() else null
+            } ?: download() ?: withContext(Dispatchers.IO) {
+                // Sem rede: usa a cache mesmo que antiga.
+                if (cache.exists()) runCatching { readCache() }.getOrNull() else null
+            }
+            val g = data?.let { withContext(Dispatchers.Default) { RailGraph.build(it.ways, it.points) } }
+            _graph.value = g
+            g
+        } finally {
+            _loading.value = false
+        }
+    }
+
+    private suspend fun download(): Parsed? {
+        val tmp = File(dir, "railnet.json.tmp")
+        for (endpoint in ENDPOINTS) {
+            val ok = runCatching { Http.download(overpassUrl(endpoint), tmp) }.isSuccess
+            if (!ok || tmp.length() < 10_000) continue
+            val parsed = withContext(Dispatchers.IO) { runCatching { parseOverpass(tmp) }.getOrNull() }
+            tmp.delete()
+            if (parsed != null && parsed.ways.isNotEmpty()) {
+                withContext(Dispatchers.IO) { runCatching { writeCache(parsed) } }
+                return parsed
+            }
+        }
+        tmp.delete()
+        return null
+    }
+
+    private fun overpassUrl(endpoint: String): HttpUrl =
+        endpoint.toHttpUrl().newBuilder().addQueryParameter("data", QUERY).build()
+
+    // ---------- leitura do JSON do Overpass (em streaming) ----------
+
+    /** Troço de via. [maxspeed] em km/h e [tracks] = n.º de vias (0 = desconhecido). */
+    class Way(val ids: LongArray, val lat: FloatArray, val lon: FloatArray, val maxspeed: Int = 0, val tracks: Int = 0)
+
+    class Parsed(val ways: List<Way>, val points: List<OpPoint>)
+
+    private fun leadingInt(s: String?): Int = s?.trim()?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
+
+    private fun parseOverpass(file: File): Parsed {
+        val out = ArrayList<Way>(8000)
+        val points = ArrayList<OpPoint>(1200)
+        JsonReader(InputStreamReader(BufferedInputStream(file.inputStream()), Charsets.UTF_8)).use { r ->
+            r.beginObject()
+            while (r.hasNext()) {
+                if (r.nextName() != "elements") { r.skipValue(); continue }
+                r.beginArray()
+                while (r.hasNext()) {
+                    var type = ""
+                    var ids = LongArray(0)
+                    var nodeLat = Double.NaN
+                    var nodeLon = Double.NaN
+                    val tags = HashMap<String, String>()
+                    val lats = ArrayList<Float>()
+                    val lons = ArrayList<Float>()
+                    r.beginObject()
+                    while (r.hasNext()) {
+                        when (r.nextName()) {
+                            "type" -> type = r.nextString()
+                            "lat" -> nodeLat = r.nextDouble()
+                            "lon" -> nodeLon = r.nextDouble()
+                            "tags" -> {
+                                r.beginObject()
+                                while (r.hasNext()) {
+                                    val k = r.nextName()
+                                    if (r.peek() == JsonToken.STRING) tags[k] = r.nextString() else r.skipValue()
+                                }
+                                r.endObject()
+                            }
+                            "nodes" -> {
+                                val list = ArrayList<Long>()
+                                r.beginArray(); while (r.hasNext()) list.add(r.nextLong()); r.endArray()
+                                ids = list.toLongArray()
+                            }
+                            "geometry" -> {
+                                r.beginArray()
+                                while (r.hasNext()) {
+                                    if (r.peek() == JsonToken.NULL) { r.nextNull(); lats.add(Float.NaN); lons.add(Float.NaN); continue }
+                                    var la = Float.NaN
+                                    var lo = Float.NaN
+                                    r.beginObject()
+                                    while (r.hasNext()) {
+                                        when (r.nextName()) {
+                                            "lat" -> la = r.nextDouble().toFloat()
+                                            "lon" -> lo = r.nextDouble().toFloat()
+                                            else -> r.skipValue()
+                                        }
+                                    }
+                                    r.endObject()
+                                    lats.add(la); lons.add(lo)
+                                }
+                                r.endArray()
+                            }
+                            else -> r.skipValue()
+                        }
+                    }
+                    r.endObject()
+                    if (type == "way" && ids.size >= 2 && ids.size == lats.size && lats.none { it.isNaN() }) {
+                        out.add(Way(ids, lats.toFloatArray(), lons.toFloatArray(), leadingInt(tags["maxspeed"]), leadingInt(tags["tracks"])))
+                    } else if (type == "node" && !nodeLat.isNaN() && !nodeLon.isNaN()) {
+                        val name = tags["name"]
+                        val kind = tags["railway"]
+                        if (!name.isNullOrBlank() && kind != null) points.add(OpPoint(name, nodeLat, nodeLon, kind))
+                    }
+                }
+                r.endArray()
+            }
+            r.endObject()
+        }
+        return Parsed(out, points)
+    }
+
+    // ---------- cache binária ----------
+
+    private fun writeCache(data: Parsed) {
+        val tmp = File(dir, "railnet.bin.gz.tmp")
+        DataOutputStream(BufferedOutputStream(GZIPOutputStream(tmp.outputStream()))).use { o ->
+            o.writeInt(CACHE_VERSION)
+            o.writeInt(data.ways.size)
+            data.ways.forEach { w ->
+                o.writeInt(w.ids.size)
+                o.writeShort(w.maxspeed); o.writeByte(w.tracks)
+                for (i in w.ids.indices) {
+                    o.writeLong(w.ids[i]); o.writeFloat(w.lat[i]); o.writeFloat(w.lon[i])
+                }
+            }
+            o.writeInt(data.points.size)
+            data.points.forEach { p -> o.writeUTF(p.name); o.writeDouble(p.lat); o.writeDouble(p.lon); o.writeUTF(p.kind) }
+        }
+        tmp.renameTo(cache)
+    }
+
+    private fun readCache(): Parsed =
+        DataInputStream(BufferedInputStream(GZIPInputStream(cache.inputStream()))).use { i ->
+            check(i.readInt() == CACHE_VERSION)
+            val n = i.readInt()
+            val ways = List(n) {
+                val m = i.readInt()
+                val maxspeed = i.readShort().toInt()
+                val tracks = i.readByte().toInt()
+                val ids = LongArray(m); val lat = FloatArray(m); val lon = FloatArray(m)
+                for (k in 0 until m) { ids[k] = i.readLong(); lat[k] = i.readFloat(); lon[k] = i.readFloat() }
+                Way(ids, lat, lon, maxspeed, tracks)
+            }
+            val np = i.readInt()
+            val points = List(np) { OpPoint(i.readUTF(), i.readDouble(), i.readDouble(), i.readUTF()) }
+            Parsed(ways, points)
+        }
+
+    companion object {
+        private const val CACHE_VERSION = 2
+
+        /** Via larga e métrica em serviço (sem ramais de serviço, feixes e resguardos). */
+        private val QUERY = """
+            [out:json][timeout:120];
+            (
+              way["railway"="rail"][!"service"](36.8,-9.6,42.35,-6.1);
+              way["railway"="narrow_gauge"][!"service"](36.8,-9.6,42.35,-6.1);
+              node["railway"~"^(station|halt|service_station)$"]["name"]["station"!~"subway|light_rail|monorail|funicular|tram"](36.8,-9.6,42.35,-6.1);
+            );
+            out body geom;
+        """.trimIndent()
+
+        private val ENDPOINTS = listOf(
+            "https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        )
+    }
+}
+
+/** Grafo da rede: nós = pontos OSM, arestas = troços de via (em metros). */
+class RailGraph private constructor(
+    val lat: DoubleArray,
+    val lon: DoubleArray,
+    private val adjStart: IntArray,
+    private val adjTo: IntArray,
+    private val adjW: FloatArray,
+    /** Linhas para desenhar: cada FloatArray = [lat0, lon0, lat1, lon1, …]. */
+    val lines: List<FloatArray>,
+    /** Velocidade máxima (km/h) e n.º de vias de cada linha de [lines] (0 = desconhecido). */
+    val lineMaxspeed: IntArray,
+    val lineTracks: IntArray,
+    /** N.º de vias em cada nó (máximo das vias que lá passam). */
+    private val nodeTracks: IntArray,
+    /** Estações, apeadeiros e estações técnicas (OSM). */
+    val points: List<OpPoint>,
+) {
+    private val grid = HashMap<Long, IntArray>()
+
+    init {
+        val tmp = HashMap<Long, ArrayList<Int>>()
+        for (i in lat.indices) tmp.getOrPut(cell(lat[i], lon[i])) { ArrayList(4) }.add(i)
+        tmp.forEach { (k, v) -> grid[k] = v.toIntArray() }
+    }
+
+    val size: Int get() = lat.size
+
+    /** Nó mais próximo (até [maxMeters]). */
+    fun nearest(p: LatLon, maxMeters: Double = 1_500.0): Int? {
+        val cy = floor(p.lat / CELL).toLong()
+        val cx = floor(p.lon / CELL).toLong()
+        var best = -1
+        var bestD = maxMeters
+        for (dy in -1L..1L) for (dx in -1L..1L) {
+            grid[key(cy + dy, cx + dx)]?.forEach { i ->
+                val d = distance(p.lat, p.lon, lat[i], lon[i])
+                if (d < bestD) { bestD = d; best = i }
+            }
+        }
+        return best.takeIf { it >= 0 }
+    }
+
+    /** Caminho mais curto pela via (A*). */
+    fun path(from: Int, to: Int, maxExpanded: Int = 400_000): IntArray? {
+        if (from == to) return intArrayOf(from)
+        val g = HashMap<Int, Double>()
+        val prev = HashMap<Int, Int>()
+        val open = PriorityQueue<DoubleArray>(compareBy { it[0] })
+        g[from] = 0.0
+        open.add(doubleArrayOf(h(from, to), from.toDouble()))
+        var expanded = 0
+        val closed = HashSet<Int>()
+        while (open.isNotEmpty()) {
+            val cur = open.poll()!![1].toInt()
+            if (cur == to) break
+            if (!closed.add(cur)) continue
+            if (++expanded > maxExpanded) return null
+            val gc = g[cur] ?: continue
+            for (e in adjStart[cur] until adjStart[cur + 1]) {
+                val nb = adjTo[e]
+                val ng = gc + adjW[e]
+                if (ng < (g[nb] ?: Double.MAX_VALUE)) {
+                    g[nb] = ng
+                    prev[nb] = cur
+                    open.add(doubleArrayOf(ng + h(nb, to), nb.toDouble()))
+                }
+            }
+        }
+        if (!prev.containsKey(to)) return null
+        val out = ArrayList<Int>()
+        var c = to
+        out.add(c)
+        while (c != from) { c = prev[c] ?: return null; out.add(c) }
+        out.reverse()
+        return out.toIntArray()
+    }
+
+    /** N.º de vias no ponto da rede mais próximo de [p] (0 = desconhecido). */
+    fun tracksAt(p: LatLon): Int = nearest(p, 400.0)?.let { nodeTracks[it] } ?: 0
+
+    fun pathLength(p: IntArray): Double {
+        var d = 0.0
+        for (i in 1 until p.size) d += distance(lat[p[i - 1]], lon[p[i - 1]], lat[p[i]], lon[p[i]])
+        return d
+    }
+
+    private fun h(a: Int, b: Int) = distance(lat[a], lon[a], lat[b], lon[b])
+
+    companion object {
+        private const val CELL = 0.02
+
+        private fun key(cy: Long, cx: Long) = cy * 100_000L + cx
+        private fun cell(la: Double, lo: Double) = key(floor(la / CELL).toLong(), floor(lo / CELL).toLong())
+
+        fun distance(la1: Double, lo1: Double, la2: Double, lo2: Double): Double {
+            val r = 6_371_000.0
+            val p1 = Math.toRadians(la1)
+            val p2 = Math.toRadians(la2)
+            val dp = p2 - p1
+            val dl = Math.toRadians(lo2 - lo1)
+            val a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+            return 2 * r * asin(sqrt(a.coerceIn(0.0, 1.0)))
+        }
+
+        fun build(ways: List<RailNetwork.Way>, points: List<OpPoint> = emptyList()): RailGraph {
+            val index = HashMap<Long, Int>(ways.sumOf { it.ids.size })
+            val lats = ArrayList<Double>()
+            val lons = ArrayList<Double>()
+            fun idx(id: Long, la: Float, lo: Float): Int = index.getOrPut(id) {
+                lats.add(la.toDouble()); lons.add(lo.toDouble()); lats.size - 1
+            }
+            val edgesA = ArrayList<Int>()
+            val edgesB = ArrayList<Int>()
+            val lines = ArrayList<FloatArray>(ways.size)
+            val nodeTracksList = ArrayList<Int>()
+            ways.forEach { w ->
+                var prevIdx = -1
+                val line = FloatArray(w.ids.size * 2)
+                for (k in w.ids.indices) {
+                    val i = idx(w.ids[k], w.lat[k], w.lon[k])
+                    while (nodeTracksList.size <= i) nodeTracksList.add(0)
+                    if (w.tracks > nodeTracksList[i]) nodeTracksList[i] = w.tracks
+                    if (prevIdx >= 0 && prevIdx != i) { edgesA.add(prevIdx); edgesB.add(i) }
+                    prevIdx = i
+                    line[2 * k] = w.lat[k]; line[2 * k + 1] = w.lon[k]
+                }
+                lines.add(line)
+            }
+            val n = lats.size
+            val lat = lats.toDoubleArray()
+            val lon = lons.toDoubleArray()
+            val deg = IntArray(n + 1)
+            for (e in edgesA.indices) { deg[edgesA[e]]++; deg[edgesB[e]]++ }
+            val start = IntArray(n + 1)
+            for (i in 0 until n) start[i + 1] = start[i] + deg[i]
+            val fill = start.copyOf()
+            val to = IntArray(start[n])
+            val w = FloatArray(start[n])
+            for (e in edgesA.indices) {
+                val a = edgesA[e]; val b = edgesB[e]
+                val d = distance(lat[a], lon[a], lat[b], lon[b]).toFloat()
+                to[fill[a]] = b; w[fill[a]] = d; fill[a]++
+                to[fill[b]] = a; w[fill[b]] = d; fill[b]++
+            }
+            while (nodeTracksList.size < n) nodeTracksList.add(0)
+            return RailGraph(
+                lat, lon, start, to, w, lines,
+                IntArray(ways.size) { ways[it].maxspeed },
+                IntArray(ways.size) { ways[it].tracks },
+                nodeTracksList.toIntArray(),
+                points,
+            )
+        }
+    }
+}
+
+/** Encaminhamento de um comboio pela rede + estações sem paragem. */
+object TrainRouter {
+    /** Paragem do comboio, com as linhas (ids do comboios.live) a que a estação pertence. */
+    data class Stop(val code: String?, val point: LatLon?, val railways: List<String> = emptyList())
+    data class StationPoint(val code: String, val name: String, val point: LatLon, val railways: List<String> = emptyList())
+
+    /** Percurso pela rede OSM (A* entre paragens). */
+    fun route(graph: RailGraph?, stops: List<Stop>, stations: List<StationPoint>): TrainPath {
+        val segments = ArrayList<List<LatLon>>()
+        val passing = HashMap<Int, List<PassingStation>>()
+        var routed = 0
+        val candidates = candidatesWithOsm(stations, graph)
+        val stopCodes = stops.mapNotNull { it.code?.let(::normCode) }.toSet()
+        for (i in 0 until stops.size - 1) {
+            val a = stops[i].point
+            val b = stops[i + 1].point
+            if (a == null || b == null) { segments.add(listOfNotNull(a, b)); continue }
+            val path = graph?.let { g ->
+                val na = g.nearest(a)
+                val nb = g.nearest(b)
+                if (na == null || nb == null) null else g.path(na, nb)?.takeIf { p ->
+                    // Rejeita desvios absurdos (dados incompletos): > 3× a distância em linha reta.
+                    g.pathLength(p) < 3.0 * RailGraph.distance(a.lat, a.lon, b.lat, b.lon) + 2_000
+                }
+            }
+            if (graph != null && path != null && path.size >= 2) {
+                routed++
+                val pts = ArrayList<LatLon>(path.size + 2)
+                pts.add(a)
+                path.forEach { pts.add(LatLon(graph.lat[it], graph.lon[it])) }
+                pts.add(b)
+                segments.add(pts)
+                val between = stationsAlong(pts, candidates, stopCodes, lineFilter(stops[i], stops[i + 1]))
+                if (between.isNotEmpty()) passing[i] = between
+            } else {
+                segments.add(listOf(a, b))
+            }
+        }
+        return TrainPath(segments, passing, routed)
+    }
+
+    /**
+     * Percurso a partir do traçado oficial do GTFS (shape): corta-o em troços entre paragens
+     * consecutivas, avançando sempre (o traçado pode passar duas vezes perto do mesmo sítio).
+     */
+    fun fromShape(shape: List<LatLon>, stops: List<Stop>, stations: List<StationPoint>, graph: RailGraph?): TrainPath? {
+        if (shape.size < 2 || stops.size < 2 || stops.any { it.point == null }) return null
+        val idx = IntArray(stops.size)
+        var from = 0
+        for (i in stops.indices) {
+            val p = stops[i].point!!
+            var best = -1
+            var bestD = Double.MAX_VALUE
+            var k = from
+            while (k < shape.size) {
+                val d = RailGraph.distance(p.lat, p.lon, shape[k].lat, shape[k].lon)
+                if (d < bestD) { bestD = d; best = k }
+                // Primeiro mínimo local suficientemente perto: é esta passagem.
+                if (bestD < 150 && d > bestD + 400) break
+                k++
+            }
+            if (best < 0 || bestD > 1_500) return null
+            idx[i] = best
+            from = best
+        }
+        val candidates = candidatesWithOsm(stations, graph)
+        val stopCodes = stops.mapNotNull { it.code?.let(::normCode) }.toSet()
+        val segments = ArrayList<List<LatLon>>()
+        val passing = HashMap<Int, List<PassingStation>>()
+        for (i in 0 until stops.size - 1) {
+            val pts = ArrayList<LatLon>()
+            pts.add(stops[i].point!!)
+            for (k in idx[i]..idx[i + 1]) pts.add(shape[k])
+            pts.add(stops[i + 1].point!!)
+            segments.add(pts)
+            val between = stationsAlong(pts, candidates, stopCodes, lineFilter(stops[i], stops[i + 1]))
+            if (between.isNotEmpty()) passing[i] = between
+        }
+        return TrainPath(segments, passing, segments.count { it.size > 2 })
+    }
+
+    private class Candidate(
+        val code: String,
+        val name: String,
+        val point: LatLon,
+        val railways: List<String>,
+        /** Tipo segundo o OSM ("station", "halt", "service_station"), se conhecido. */
+        val kind: String?,
+        /** Só existe no OSM (não é uma estação do comboios.live). */
+        val fromOsm: Boolean,
+    )
+
+    /** Estações do comboios.live + pontos do OSM que não estejam já na lista (ex.: estações técnicas). */
+    private fun candidatesWithOsm(stations: List<StationPoint>, graph: RailGraph?): List<Candidate> {
+        val pts = graph?.points.orEmpty()
+        fun nearestKind(p: LatLon): String? =
+            pts.filter { abs(it.lat - p.lat) < 0.005 && abs(it.lon - p.lon) < 0.005 }
+                .minByOrNull { RailGraph.distance(it.lat, it.lon, p.lat, p.lon) }
+                ?.takeIf { RailGraph.distance(it.lat, it.lon, p.lat, p.lon) < 300 }?.kind
+        val base = stations.map { Candidate(it.code, it.name, it.point, it.railways, nearestKind(it.point), false) }
+        val osm = pts.filter { op ->
+            stations.none { abs(it.point.lat - op.lat) < 0.01 && abs(it.point.lon - op.lon) < 0.01 &&
+                RailGraph.distance(it.point.lat, it.point.lon, op.lat, op.lon) < 400 }
+        }.map { Candidate("osm:${it.name}", it.name, LatLon(it.lat, it.lon), emptyList(), it.kind, true) }
+        return base + osm
+    }
+
+    /**
+     * Linhas aceitáveis para uma estação sem paragem entre [a] e [b]: as que as duas paragens têm.
+     * Ex.: entre Espinho (Linha do Norte, "8") e Ovar ("8"), Espinho-Vouga ("16") fica de fora.
+     * Vazio = sem informação (não filtra).
+     */
+    private fun lineFilter(a: Stop, b: Stop): Set<String> {
+        val ra = a.railways.toSet()
+        val rb = b.railways.toSet()
+        return when {
+            ra.isEmpty() && rb.isEmpty() -> emptySet()
+            ra.isEmpty() -> rb
+            rb.isEmpty() -> ra
+            else -> (ra intersect rb).ifEmpty { ra + rb }
+        }
+    }
+
+    private fun normCode(c: String): String {
+        val p = c.split('-')
+        return if (p.size == 2) "${p[0].toLongOrNull() ?: p[0]}-${p[1].toLongOrNull() ?: p[1]}" else c
+    }
+
+    /** Estações perto do percurso (que não são paragens e são da mesma linha), por ordem de passagem. */
+    private fun stationsAlong(
+        pts: List<LatLon>,
+        stations: List<Candidate>,
+        stopCodes: Set<String>,
+        lines: Set<String>,
+    ): List<PassingStation> {
+        if (pts.size < 3) return emptyList()
+        val minLat = pts.minOf { it.lat } - 0.01
+        val maxLat = pts.maxOf { it.lat } + 0.01
+        val minLon = pts.minOf { it.lon } - 0.01
+        val maxLon = pts.maxOf { it.lon } + 0.01
+        val candidates = stations.filter {
+            it.point.lat in minLat..maxLat && it.point.lon in minLon..maxLon && normCode(it.code) !in stopCodes &&
+                (lines.isEmpty() || it.railways.isEmpty() || it.railways.any { r -> r in lines })
+        }
+        val hits = ArrayList<Pair<Int, PassingStation>>()
+        candidates.forEach { s ->
+            var bestI = -1
+            // Pontos do OSM ficam em cima da via: tolerância menor (evita estações de linhas vizinhas).
+            var bestD = if (s.fromOsm) 90.0 else 180.0
+            // Ignora as pontas (estações de partida/chegada do troço).
+            for (k in 1 until pts.size - 1) {
+                val d = RailGraph.distance(s.point.lat, s.point.lon, pts[k].lat, pts[k].lon)
+                if (d < bestD) { bestD = d; bestI = k }
+            }
+            if (bestI > 0) hits.add(
+                bestI to PassingStation(
+                    code = s.code, name = s.name, index = bestI, point = s.point,
+                    passengerless = s.fromOsm && s.kind == "service_station",
+                    canCross = s.kind != "halt",
+                )
+            )
+        }
+        return hits.sortedBy { it.first }.map { it.second }.distinctBy { it.name }
+    }
+}

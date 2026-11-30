@@ -112,6 +112,14 @@ object StationIds {
     }
 
     fun nodeIdToCode(nodeId: Long): String = "${nodeId / 100_000}-${nodeId % 100_000}"
+
+    /** Compara códigos ignorando zeros à esquerda ("94-02006" == "94-2006"). */
+    fun same(a: String?, b: String?): Boolean {
+        if (a == null || b == null) return false
+        if (a == b) return true
+        val na = codeToNodeId(a) ?: return false
+        return na == codeToNodeId(b)
+    }
 }
 
 @Immutable

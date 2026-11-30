@@ -40,6 +40,9 @@ data class UnitSighting(
     val destination: String? = null,
     val source: String = SOURCE_LIVE,
     val seenAt: Long = System.currentTimeMillis(),
+    /** Última vez que a unidade foi vista neste serviço (para a duração da viagem). */
+    val lastSeenAt: Long = seenAt,
+    val agencyId: String = "CP",
 ) {
     companion object {
         const val SOURCE_LIVE = "tempo real"
@@ -118,12 +121,32 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun mergeSightings(existing: List<UnitSighting>, new: List<UnitSighting>): List<UnitSighting> {
-        val keys = existing.map { Triple(it.unit, it.trainNumber, it.date) }.toHashSet()
-        val toAdd = new.filter { keys.add(Triple(it.unit, it.trainNumber, it.date)) }
-        if (toAdd.isEmpty()) return existing
-        // Mantém um histórico razoável (≈ 60 dias ou 8000 registos).
-        val cutoff = TimeUtils.today().minusDays(60).format(TimeUtils.isoDate)
-        return (toAdd + existing).filter { it.date >= cutoff }.take(8000)
+        if (new.isEmpty()) return existing
+        val index = HashMap<Triple<String, Int, String>, Int>()
+        existing.forEachIndexed { i, s -> index[Triple(s.unit, s.trainNumber, s.date)] = i }
+        val updated = existing.toMutableList()
+        val toAdd = ArrayList<UnitSighting>()
+        var changed = false
+        for (n in new) {
+            val key = Triple(n.unit, n.trainNumber, n.date)
+            val i = index[key]
+            if (i == null) {
+                toAdd += n
+                index[key] = -1
+                changed = true
+            } else if (i >= 0 && n.lastSeenAt - updated[i].lastSeenAt > 4 * 60_000) {
+                updated[i] = updated[i].copy(
+                    lastSeenAt = n.lastSeenAt,
+                    origin = updated[i].origin ?: n.origin,
+                    destination = updated[i].destination ?: n.destination,
+                )
+                changed = true
+            }
+        }
+        if (!changed) return existing
+        // Mantém um histórico razoável (≈ 90 dias ou 12000 registos).
+        val cutoff = TimeUtils.today().minusDays(90).format(TimeUtils.isoDate)
+        return (toAdd + updated).filter { it.date >= cutoff }.take(12000)
     }
 
     suspend fun recordTrainSearch(number: Int, label: String) = update { d ->

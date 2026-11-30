@@ -1,21 +1,36 @@
 package pt.carril.app.data.repo
 
+import pt.carril.app.data.model.LiveVehicle
+import pt.carril.app.data.model.stillRunningNextDayAt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import pt.carril.app.data.model.BoardEntry
 import pt.carril.app.data.model.IpStation
 import pt.carril.app.data.model.LiveArrival
+import pt.carril.app.data.model.ServiceCategory
 import pt.carril.app.data.model.StationBoard
 import pt.carril.app.data.model.StationIds
 import pt.carril.app.data.model.TrainSchedule
 import pt.carril.app.data.model.TrainStatusHome
+import pt.carril.app.data.remote.AlertsApi
 import pt.carril.app.data.remote.ComboiosLiveApi
 import pt.carril.app.data.remote.InfraestruturasApi
+import pt.carril.app.data.remote.IpAlert
+import pt.carril.app.data.remote.RailAlert
 import pt.carril.app.data.remote.TrainStatusWeb
 import pt.carril.app.data.remote.userMessage
+import pt.carril.app.util.TimeUtils
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
+import kotlin.math.abs
 
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
@@ -24,6 +39,32 @@ sealed interface Load<out T> {
 }
 
 data class StationResult(val code: String, val name: String, val nodeId: Long?)
+
+/**
+ * Cruzamento ou ultrapassagem: outro comboio que está na mesma estação à mesma hora.
+ * Em linhas de via única (ex.: Linha do Oeste) um comboio pode ter de esperar pelo outro.
+ */
+data class Crossing(
+    val stopIndex: Int,
+    val stationName: String,
+    val otherTrain: Int,
+    val otherTime: String,
+    val otherOrigin: String,
+    val otherDestination: String,
+    val opposite: Boolean,
+    val category: ServiceCategory,
+    val minutesApart: Int,
+    /** Calculado com os atrasos atuais (e não só pelo horário). */
+    val predicted: Boolean = false,
+    /** Estação prevista pelo horário, quando o atraso a muda. */
+    val plannedStation: String? = null,
+    /** N.º de vias no local (0 = desconhecido). Em via dupla não é preciso esperar numa estação. */
+    val tracks: Int = 0,
+    /** Num sítio onde este comboio não para (estação sem paragem ou estação técnica). */
+    val atPassing: Boolean = false,
+    /** Minutos que um dos comboios espera pelo outro (via única). */
+    val waitMinutes: Int? = null,
+)
 
 suspend inline fun <T> loadCatching(block: () -> T): Load<T> = try {
     Load.Ok(block())
@@ -37,33 +78,75 @@ class RailRepository(
     private val ip: InfraestruturasApi,
     private val liveApi: ComboiosLiveApi,
     private val web: TrainStatusWeb,
+    private val alerts: AlertsApi,
     private val live: LiveRepository,
 ) {
     private val homeMutex = Mutex()
     private var homeCache: Pair<Long, TrainStatusHome>? = null
+    private val alertsMutex = Mutex()
+    private var alertsCache: Pair<Long, List<IpAlert>>? = null
+
+    /**
+     * Data de circulação "atual" do comboio [number]. Comboios que partem perto da meia-noite
+     * continuam no dia seguinte: o 529 que saiu ontem às 22:30 e ainda está em viagem à 00:40
+     * é o comboio de ontem, não o de hoje (que só parte esta noite).
+     */
+    suspend fun runningDate(number: Int, live: LiveVehicle?): LocalDate {
+        pt.carril.app.util.TimeUtils.parseRunDate(live?.runDate)?.let { return it }
+        val now = pt.carril.app.util.TimeUtils.now()
+        val today = now.toLocalDate()
+        if (now.hour < 10) {
+            val yesterday = runCatching { train(number, today.minusDays(1)) }.getOrNull()
+            if (yesterday != null && yesterday.stillRunningNextDayAt(now.toLocalTime())) return today.minusDays(1)
+        }
+        return today
+    }
 
     suspend fun train(number: Int, date: LocalDate): TrainSchedule? {
         val schedule = ip.train(number, date) ?: return null
+        live.ensureStations()
         // Usa os nomes (com acentos) do comboios.live quando a estação é conhecida.
-        val names = live.stationsByCode.value
         return schedule.copy(
             stops = schedule.stops.map { stop ->
-                val better = stop.stationCode?.let { names[it]?.name }
+                val better = live.station(stop.nodeId)?.name
                 if (better != null) stop.copy(name = better) else stop
             }
         )
     }
 
-    suspend fun stationBoard(nodeId: Long, from: LocalDateTime, hours: Long): StationBoard {
-        val board = ip.stationBoard(nodeId, from, from.plusHours(hours))
-        val names = live.stationsByCode.value
-        fun fix(id: Long?, fallback: String) = id?.let { names[StationIds.nodeIdToCode(it)]?.name } ?: fallback
-        return board.copy(
-            stationName = names[StationIds.nodeIdToCode(nodeId)]?.name ?: board.stationName,
+    /**
+     * Quadro da estação com passageiros, mercadorias e serviço. Os três pedidos correm em
+     * paralelo; os de mercadorias/serviço são opcionais (se falharem, mostra-se o resto).
+     */
+    suspend fun stationBoard(nodeId: Long, from: LocalDateTime, hours: Long): StationBoard = coroutineScope {
+        val to = from.plusHours(hours)
+        val passengers = async { ip.stationBoard(nodeId, from, to) }
+        val freight = async { firstNonEmpty(InfraestruturasApi.FREIGHT_TYPES) { t -> ip.stationBoard(nodeId, from, to, t) } }
+        val service = async { firstNonEmpty(InfraestruturasApi.SERVICE_TYPES) { t -> ip.stationBoard(nodeId, from, to, t) } }
+        val extra = listOfNotNull(freight.await(), service.await())
+        val p = passengers.await()
+        val board = p.copy(
+            departures = (p.departures + extra.flatMap { it.departures }).distinctBy { it.trainNumber to it.time }.sortedBy { sortKey(it) },
+            arrivals = (p.arrivals + extra.flatMap { it.arrivals }).distinctBy { it.trainNumber to it.time }.sortedBy { sortKey(it) },
+        )
+        live.ensureStations()
+        fun fix(id: Long?, fallback: String) = live.station(id)?.name ?: fallback
+        board.copy(
+            stationName = live.station(nodeId)?.name ?: board.stationName,
             departures = board.departures.map { it.copy(originName = fix(it.originId, it.originName), destinationName = fix(it.destinationId, it.destinationName)) },
             arrivals = board.arrivals.map { it.copy(originName = fix(it.originId, it.originName), destinationName = fix(it.destinationId, it.destinationName)) },
         )
     }
+
+    private suspend fun firstNonEmpty(types: List<String>, fetch: suspend (String) -> StationBoard): StationBoard? {
+        for (t in types) {
+            val b = try { fetch(t) } catch (e: CancellationException) { throw e } catch (_: Throwable) { null }
+            if (b != null && (b.departures.isNotEmpty() || b.arrivals.isNotEmpty())) return b
+        }
+        return null
+    }
+
+    private fun sortKey(e: BoardEntry): String = (e.date.orEmpty().split('-').reversed().joinToString("")) + e.time
 
     suspend fun liveArrivals(code: String): List<LiveArrival> = liveApi.arrivals(code)
 
@@ -73,23 +156,127 @@ class RailRepository(
     suspend fun searchStations(query: String): List<StationResult> {
         val q = normalize(query)
         if (q.length < 2) return emptyList()
-        val local = live.stations.value
+        val local = live.ensureStations()
             .filter { normalize(it.name).contains(q) }
             .sortedWith(compareBy({ !normalize(it.name).startsWith(q) }, { it.name.length }))
             .take(30)
             .map { StationResult(it.code, it.name, it.ipNodeId) }
-        if (local.isNotEmpty()) return local
-        return runCatching { ip.searchStations(query) }.getOrDefault(emptyList<IpStation>())
+        // Também na IP: inclui dependências que o comboios.live não tem (ex.: estações sem passageiros).
+        val remote = runCatching { ip.searchStations(query) }.getOrDefault(emptyList<IpStation>())
             .map { StationResult(StationIds.nodeIdToCode(it.nodeId), it.name, it.nodeId) }
-            .distinctBy { it.code }
+            .filter { r -> local.none { StationIds.same(it.code, r.code) } }
+        return (local + remote).distinctBy { it.code }.take(40)
     }
 
-    suspend fun trainStatusHome(force: Boolean = false): TrainStatusHome = homeMutex.withLock {
-        val cached = homeCache
-        if (!force && cached != null && System.currentTimeMillis() - cached.first < 120_000) return cached.second
-        val fresh = web.home()
-        homeCache = System.currentTimeMillis() to fresh
-        fresh
+    suspend fun trainStatusHome(force: Boolean = false): TrainStatusHome {
+        return homeMutex.withLock {
+            val cached = homeCache
+            if (!force && cached != null && System.currentTimeMillis() - cached.first < 120_000) {
+                cached.second
+            } else {
+                val fresh = web.home()
+                homeCache = System.currentTimeMillis() to fresh
+                fresh
+            }
+        }
+    }
+
+    /** Comunicados da IP (feed RSS "Alertas / Avisos / Condicionamentos"). */
+    suspend fun ipAlerts(force: Boolean = false): List<IpAlert> {
+        return alertsMutex.withLock {
+            val cached = alertsCache
+            if (!force && cached != null && System.currentTimeMillis() - cached.first < 10 * 60_000) {
+                cached.second
+            } else {
+                val fresh = alerts.ipAlerts()
+                alertsCache = System.currentTimeMillis() to fresh
+                fresh
+            }
+        }
+    }
+
+    private var railAlertsCache: Pair<Long, List<RailAlert>>? = null
+
+    /** Alertas ferroviários em servicos.infraestruturasdeportugal.pt/pt-pt/alertas. */
+    suspend fun railAlerts(force: Boolean = false): List<RailAlert> {
+        return alertsMutex.withLock {
+            val cached = railAlertsCache
+            if (!force && cached != null && System.currentTimeMillis() - cached.first < 5 * 60_000) {
+                cached.second
+            } else {
+                val fresh = alerts.railAlerts()
+                railAlertsCache = System.currentTimeMillis() to fresh
+                fresh
+            }
+        }
+    }
+
+    /**
+     * Estima cruzamentos/ultrapassagens nas próximas paragens: para cada paragem consulta o
+     * quadro da IP à volta da hora de passagem e procura comboios na mesma estação a ±[toleranceMin].
+     */
+    suspend fun crossings(
+        s: TrainSchedule,
+        date: LocalDate,
+        fromIndex: Int,
+        toleranceMin: Int = 6,
+    ): List<Crossing> = coroutineScope {
+        val stopIds = s.stops.map { it.nodeId }
+        // Data real de cada paragem (o percurso pode passar a meia-noite).
+        var day = date
+        var prev: LocalTime? = null
+        val stopDateTimes = s.stops.map { stop ->
+            val t = TimeUtils.parseHHmm(stop.scheduled)
+            if (t != null && prev != null && t.isBefore(prev!!.minusHours(6))) day = day.plusDays(1)
+            if (t != null) prev = t
+            t?.let { LocalDateTime.of(day, it) }
+        }
+        val gate = Semaphore(4)
+        val indices = (fromIndex.coerceAtLeast(0)..s.stops.lastIndex).take(40)
+        indices.map { i ->
+            async {
+                val stop = s.stops[i]
+                val node = stop.nodeId ?: return@async emptyList<Crossing>()
+                val at = stopDateTimes[i] ?: return@async emptyList<Crossing>()
+                val board = gate.withPermit {
+                    runCatching { ip.stationBoard(node, at.minusMinutes(toleranceMin + 5L), at.plusMinutes(toleranceMin + 5L)) }.getOrNull()
+                } ?: return@async emptyList<Crossing>()
+                val myTime = at.toLocalTime()
+                (board.departures + board.arrivals)
+                    .distinctBy { it.trainNumber }
+                    .filter { it.trainNumber != s.trainNumber && it.secondNumber != s.trainNumber && !it.suppressed }
+                    .mapNotNull { e -> toCrossing(e, i, stop.name, myTime, stopIds, toleranceMin) }
+            }
+        }.awaitAll().flatten().sortedBy { it.stopIndex }
+    }
+
+    private fun toCrossing(
+        e: BoardEntry,
+        i: Int,
+        stationName: String,
+        myTime: LocalTime,
+        stopIds: List<Long?>,
+        toleranceMin: Int,
+    ): Crossing? {
+        val t = TimeUtils.parseHHmm(e.time) ?: return null
+        val diff = TimeUtils.minutesBetween(myTime, t)
+        if (abs(diff) > toleranceMin) return null
+        val originIdx = stopIds.indexOf(e.originId)
+        val destIdx = stopIds.indexOf(e.destinationId)
+        val opposite = (destIdx in 0 until i) || originIdx > i
+        val sameDirection = (originIdx in 0 until i) || destIdx > i
+        if (!opposite && !sameDirection) return null
+        return Crossing(
+            stopIndex = i,
+            stationName = stationName,
+            otherTrain = e.trainNumber,
+            otherTime = e.time,
+            otherOrigin = live.station(e.originId)?.name ?: e.originName,
+            otherDestination = live.station(e.destinationId)?.name ?: e.destinationName,
+            opposite = opposite,
+            category = e.category,
+            minutesApart = diff,
+        )
     }
 
     companion object {

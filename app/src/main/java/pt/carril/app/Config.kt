@@ -12,6 +12,7 @@ object Config {
     const val TRAINSTATUS_DONATE_URL = "https://trainstatus.pt/donate"
     const val COMBOIOS_LIVE_URL = "https://comboios.live"
     const val COMBOIOS_LIVE_REPO = "https://github.com/joaodcp/cp-rt-ui"
+    const val GTFS_ENHANCED_REPO = "https://github.com/joaodcp/cp-gtfs-enhanced"
     const val IP_URL = "https://www.infraestruturasdeportugal.pt/negocios-e-servicos/horarios"
     const val OPENFREEMAP_URL = "https://openfreemap.org"
     const val OSM_COPYRIGHT_URL = "https://www.openstreetmap.org/copyright"

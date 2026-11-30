@@ -3,6 +3,8 @@ package pt.carril.app.data.remote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -12,7 +14,7 @@ class HttpException(val code: Int, message: String) : IOException(message)
 
 object Http {
     const val USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36 Carril/1.0"
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36 CarrilPT/1.4"
 
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -36,6 +38,41 @@ object Http {
                 body
             }
         }
+
+    /** POST com corpo JSON (usado para as funções do Supabase). */
+    suspend fun postJson(url: HttpUrl, json: String, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .header("Content-Type", "application/json")
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .post(json.toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} em ${url.host}")
+                body
+            }
+        }
+
+    /** Cliente para descargas grandes e lentas (ex.: rede ferroviária do OpenStreetMap). */
+    private val slowClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .readTimeout(150, TimeUnit.SECONDS)
+            .callTimeout(240, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /** Descarrega para um ficheiro (em streaming, sem carregar tudo em memória). */
+    suspend fun download(url: HttpUrl, target: java.io.File) = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).get().build()
+        slowClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} em ${url.host}")
+            val body = response.body ?: throw IOException("Resposta vazia")
+            target.outputStream().use { out -> body.byteStream().copyTo(out) }
+        }
+    }
 }
 
 fun Throwable.userMessage(): String = when (this) {

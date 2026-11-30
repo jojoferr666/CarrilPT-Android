@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 // Paleta plana (sem gradientes). Contrastes verificados para WCAG AA no texto principal.
 
 // Marca
-val Teal700 = Color(0xFF17796A)
+val Teal700 = Color(0xFF0F766E)
 val Teal200 = Color(0xFF6FD3BF)
 val Teal50 = Color(0xFFE3F4F0)
 val Teal900 = Color(0xFF0E3B34)
@@ -27,6 +27,9 @@ val Dark30 = Color(0xFF242928)
 val Dark40 = Color(0xFF323836)
 val Dark70 = Color(0xFFA9B1AE)
 val Dark90 = Color(0xFFECEFEE)
+
+// Âmbar do "ao vivo" (igual à cabeça dos carris do ícone)
+val LiveAmber = Color(0xFFF4B740)
 
 // Semântica de estado (atrasos)
 val OnTime = Color(0xFF1E8E3E)

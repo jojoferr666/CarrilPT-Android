@@ -1,6 +1,13 @@
 package pt.carril.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -133,7 +140,7 @@ fun FlatCard(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(contentPadding), content = content)
+        Column(Modifier.animateContentSize().padding(contentPadding), content = content)
     }
 }
 
@@ -267,7 +274,7 @@ fun Pill(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
 }
 
 @Composable
-fun LiveDot(modifier: Modifier = Modifier, color: Color = OnTime) {
+fun LiveDot(modifier: Modifier = Modifier, color: Color = pt.carril.app.ui.theme.LiveAmber) {
     val transition = rememberInfiniteTransition(label = "live")
     val alpha by transition.animateFloat(
         initialValue = 1f,
@@ -285,9 +292,24 @@ fun LiveDot(modifier: Modifier = Modifier, color: Color = OnTime) {
 }
 
 @Composable
-fun StatTile(value: String, label: String, modifier: Modifier = Modifier, valueColor: Color = MaterialTheme.colorScheme.onSurface) {
-    FlatCard(modifier, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
-        Text(value, style = MaterialTheme.typography.headlineSmall, color = valueColor, maxLines = 1)
+fun StatTile(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: (() -> Unit)? = null,
+) {
+    FlatCard(modifier, onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
+        // O número "rola" quando muda.
+        AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
+            },
+            label = "stat",
+        ) { v ->
+            Text(v, style = MaterialTheme.typography.headlineSmall, color = valueColor, maxLines = 1)
+        }
         Spacer(Modifier.height(2.dp))
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }

@@ -1,8 +1,10 @@
-# Carril 🚆
+<p align="center"><img src="docs/carrilpt-icone-512.png" width="112" alt="Ícone do CarrilPT"></p>
+
+# CarrilPT
 
 App Android (Kotlin + Jetpack Compose) que junta **todas as funcionalidades do [trainstatus.pt](https://trainstatus.pt)** com a **localização dos comboios em tempo real do [comboios.live](https://comboios.live)** ([joaodcp/cp-rt-ui](https://github.com/joaodcp/cp-rt-ui)).
 
-Podes pesquisar um comboio, ver todas as paragens com as horas previstas e, se estiver em circulação, **ver onde está no mapa e acompanhá-lo em tempo real**.
+Podes pesquisar um comboio ou uma estação, ver todas as paragens com as horas previstas e, se estiver em circulação, **ver onde está no mapa, acompanhá-lo em tempo real e receber notificações**.
 
 Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema claro, escuro ou automático, alvos de toque com pelo menos 48 dp, contraste AA e descrições de acessibilidade.
 
@@ -26,7 +28,67 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
-### Novo: tempo real (fusão com o comboios.live)
+### Novidades da versão 1.4
+
+- **Base de dados própria no Supabase** (opcional): horário GTFS da CP de todos os comboios do dia, recolha automática do tempo real a cada minuto e **métricas de fiabilidade** (pontualidade por comboio, por estação e por serviço). Ver "Supabase (passo a passo)".
+- **Tempo real pelo GTFS-RT da CP** (feed não oficial do cp-gtfs-enhanced), com velocidade, ocupação, unidades e Fertagus do comboios.live. Escolhe a fonte em Definições → Tempo real.
+- **Fertagus**: posição assinalada como estimada (a Fertagus não publica GPS).
+- **Suprimidos hoje**: total acumulado do dia (com Supabase); sem Supabase, o cartão passa a dizer "Suprimidos agora".
+- **Estações sem paragem** filtradas pela linha (ex.: Espinho-Vouga deixa de aparecer na Linha do Norte) e **estações técnicas do OpenStreetMap** (ex.: Amieira) no percurso e na pesquisa.
+- **Cruzamentos e ultrapassagens previstos com os atrasos atuais**, incluindo em estações onde o comboio não para; indica a estação pelo horário quando o atraso a muda, a espera estimada e se o local é de via dupla.
+- **Mapa: velocidade máxima e n.º de vias** de cada troço (botão de camadas), dados do OpenStreetMap/OpenRailwayMap.
+- **Estações: serviços** (categorias, linhas, destinos, primeiro e último comboio) e **linha prevista** de cada comboio.
+- **Todos os comboios** do dia (também os que ainda não partiram ou já terminaram), com filtros por serviço, operador e estado.
+- **Paragens**: sem "Próxima paragem" em comboios suprimidos ou que ainda não partiram; "Na estação de partida · parte às HH:mm" quando já há tempo real na origem; **linha (plataforma)** prevista e usada em cada paragem.
+- Percurso do comboio pelo **traçado oficial do GTFS** quando existe.
+
+### Novidades da versão 1.3.2
+
+- Corrigido o fecho da app ao abrir um comboio em andamento (linha "em andamento" usava um layout que não pode ser medido dentro de `IntrinsicSize`).
+- Mapa em tempo real do comboio: sem linhas retas entre paragens; percurso pela via com o troço **percorrido** (linha cheia) e **por percorrer** (tracejado); botões **Comboio** (aproximado) e **Percurso** (todo o trajeto).
+
+### Novidades da versão 1.3.1
+
+- **Comboios que passam a meia-noite**: a página do comboio abre na data de circulação certa (ex.: o 529 que partiu ontem às 22:30 e ainda está em viagem à 00:40 é o de ontem), com tempo real, atraso e seguimento associados a essa data. Usa a data de circulação do comboios.live e, sem ela, o horário da IP do dia anterior.
+- **Paragens**: hora, ponto e nome alinhados; cada estação sem paragem tem a sua linha, com um ponto mais pequeno; o comboio em andamento aparece entre as estações sem paragem que já passou e as que faltam.
+- Linha de Leste: AUT 350.
+
+### Novidades da versão 1.3
+
+- **Material circulante** com os novos desenhos (`res/drawable-nodpi/train_*.png`) e regras por serviço: AP → CPA 4000; IC → LOC 5600 + Sorefame (Beira Alta/Baixa) ou Corail; IR Douro → LOC 1400; IR Figueira–Valença e Celta → LOC 2600 + Arco; Oeste → UDD 0450 azul; Régua–Pocinho → UTD 592; Leste (Badajoz–Entroncamento) → automotora 0350; Azambuja → UQE 3500 CP; Cascais → UQE 3250; Sintra → UQE 2400; Porto → UME 3400; restantes regionais, Algarve e Coimbra → UTE 2240. Mercadorias e serviço não mostram material.
+- **Rede ferroviária real** (OpenStreetMap via Overpass, cache local 60 dias): desenhada por cima das estradas no mapa, usada para traçar o percurso do comboio pela via (e não em linha reta) e para detetar as **estações onde o comboio passa sem parar**.
+- **Fluxo de paragens**: linha "em movimento" entre a última estação passada e a próxima; círculo azul vazio = em aproximação; círculo cheio = parado ou já passou.
+- **Separadores com deslize** (Início, Mapa, Estações, Mais). No Mapa, desliza-se sobre a barra de baixo.
+- **Notificação** curta (ex.: "IC 520 · +4 min" / "Próxima: Aveiro ~14:32") com o logótipo CarrilPT.
+- **Widget do mapa** com estilo próprio, tamanho correto em retrato e marcadores nítidos.
+- **Partilha** com percurso, horas, atraso, próxima paragem e material.
+- Início: "As tuas pesquisas" (comboios e estações mais pesquisados por ti). Removidas as secções que dependiam de dados do trainstatus.
+
+### Novidades da versão 1.2
+
+- Quadro das estações com **comboios de mercadorias e de serviço** (filtros "Todos de Mercadorias" e "Todos de Serviços" da IP).
+- **Alertas ferroviários da IP** (servicos.infraestruturasdeportugal.pt/pt-pt/alertas) no ecrã Avisos e na página inicial.
+- **Desenho animado da composição sempre visível** no ecrã do comboio: unidades em tempo real, contribuição, última vez vista, ou composição típica do serviço.
+- Sem animação entre páginas (o mapa deixava de ficar visível por baixo).
+- Widget do mapa desenhado ao tamanho real do widget (textos com o tamanho certo).
+
+### Novidades da versão 1.1
+
+- **Compatível com páginas de memória de 16 KB** (Android 15+): MapLibre 11.13.5, `graphics-path` 1.1.0 fixada e DataStore removido (as duas bibliotecas nativas antigas que causavam o aviso).
+- **Pesquisa por estação na página inicial** (além do número do comboio).
+- **"Agora na rede" corrigido**: os números são calculados a partir da mesma lista de comboios do mapa (em circulação, atrasados > 5 min, suprimidos, atraso médio e maior atraso).
+- **Composição animada**: desenho de cada unidade (UTD 592, UTE 2240, UQE 2300/2400/3400/3500, Alfa Pendular, locomotivas…) a entrar no ecrã, com o modelo e o número por baixo.
+- **Seguir com notificações**: notificação permanente com o atraso e a próxima paragem, e alertas quando chega/passa numa estação, quando fica imóvel fora de uma estação, quando o atraso aumenta, ou quando chega ao destino.
+- **Widgets**: comboio favorito, estação favorita e mapa ao vivo.
+- **Cruzamentos e ultrapassagens** no percurso (útil em via única, como a Linha do Oeste), com aviso quando o outro comboio vem atrasado.
+- **Histórico de serviços de cada unidade motora**, construído também em segundo plano (a cada 15 min).
+- **Linhas da rede ferroviária no mapa** e **movimento suave** dos comboios entre atualizações.
+- **Avisos**: constrangimentos da IP (feed oficial) e avisos da CP.
+- Janela do quadro de partidas/chegadas configurável (1 a 12 horas).
+- Correção: "próxima: Coimbra-B" depois de passar Coimbra-B (o `lastStation` do comboios.live é a última estação, não a próxima).
+- Novo ícone e nome CarrilPT.
+
+### Tempo real (fusão com o comboios.live)
 
 - **Mapa ao vivo** com todos os comboios CP e Fertagus, atualizado a cada 5/10/30 s.
 - Marcadores com **seta de direção**, coloridos por **serviço** ou por **atraso** (botão de paleta).
@@ -40,6 +102,54 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 
 ---
 
+## Supabase (passo a passo)
+
+Sem Supabase a app funciona como antes (tempo real, horários da IP, mapa, widgets, notificações).
+Com Supabase ganhas: lista completa de comboios do dia, serviços das estações, linhas previstas,
+cruzamentos previstos, suprimidos do dia e métricas de fiabilidade. O plano grátis chega.
+
+1. **Criar o projeto.** Em [supabase.com](https://supabase.com) → *New project*. Região: West EU (Ireland)
+   ou Central EU (Frankfurt). Guarda a palavra-passe da base de dados.
+2. **Criar as tabelas.** No projeto → *SQL Editor* → *New query* → cola o conteúdo de
+   `supabase/01_schema.sql` → *Run*. Depois, numa nova query, `supabase/02_realtime.sql` → *Run*
+   (liga o `pg_cron` e o `pg_net` e agenda a recolha a cada minuto; no fim deve listar 3 agendamentos).
+   Se der erro de extensão: *Database → Extensions* → ativa **pg_cron** e **pg_net** e corre de novo.
+3. **Connection string (para carregar os horários).** Botão *Connect* (no topo) → separador
+   *Connection string* → **Session pooler** → copia o URI e troca `[YOUR-PASSWORD]` pela palavra-passe.
+   (A ligação "Direct" é só IPv6 e não funciona no GitHub Actions.)
+4. **Segredos no GitHub.** No teu repositório → *Settings → Secrets and variables → Actions →
+   New repository secret*:
+   - `SUPABASE_DB_URL` = o URI do passo 3
+   - `SUPABASE_URL` = *Project URL* (ex.: `https://abcdefgh.supabase.co`, em *Connect* ou *Settings → Data API*)
+   - `SUPABASE_ANON_KEY` = a chave pública: *Settings → API Keys* → **Publishable key** (`sb_publishable_…`)
+     ou a antiga `anon`. **Nunca** uses a *secret*/*service_role* na app.
+5. **Primeira carga dos horários.** Separador *Actions* → "Carregar GTFS no Supabase" → *Run workflow*.
+   Demora ~1 min. Depois corre sozinho todos os dias às 03:10 (UTC). Confirma em *Table Editor →
+   gtfs_trips* (~3000 linhas).
+6. **Ligar a app.** Na pasta do projeto (ao lado de `settings.gradle.kts`) abre o ficheiro
+   `local.properties` (o Android Studio cria-o) e acrescenta:
+   ```
+   SUPABASE_URL=https://abcdefgh.supabase.co
+   SUPABASE_ANON_KEY=sb_publishable_xxxxxxxx
+   ```
+   No Android Studio: *Sync* e *Run*. Em *Mais → Definições → Tempo real* deve aparecer
+   "Base de dados (Supabase): ligada".
+7. **Verificar a recolha.** Passados uns minutos, no *SQL Editor*:
+   ```sql
+   select count(*) from rt_stop_events;                       -- deve crescer a cada minuto
+   select * from cron.job_run_details order by start_time desc limit 5;  -- estado dos agendamentos
+   ```
+   As métricas por dia aparecem a partir do dia seguinte (resumo às 04:30 UTC).
+
+**Notas.** O `local.properties` não vai para o GitHub (está no `.gitignore`). O build do GitHub
+Actions usa os segredos `SUPABASE_URL`/`SUPABASE_ANON_KEY`. Os projetos grátis do Supabase podem ser
+pausados após 1 semana sem atividade: se isso acontecer, reativa-o no painel. Os eventos em bruto ficam
+120 dias; o resumo diário fica para sempre (é pequeno).
+
+**Voltar atrás.** Na app: *Definições → Tempo real → Só comboios.live*. Para parar a recolha:
+`select cron.unschedule(jobname) from cron.job where jobname like 'carril-%';`. Para exportar as
+métricas: *Table Editor → rt_train_days / rt_stop_events → Export to CSV*.
+
 ## Abrir no Android Studio
 
 1. Instala o [Android Studio](https://developer.android.com/studio) (Ladybug 2024.2 ou mais recente).
@@ -47,19 +157,41 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 3. Espera pelo *Gradle sync* (descarrega as dependências na primeira vez).
 4. Liga um telemóvel (com depuração USB) ou cria um emulador e carrega em **Run ▶**.
 
-Requisitos: Android 8.0 (API 26) ou superior. JDK 17 (incluído no Android Studio).
+Requisitos: Android 8.0 (API 26) ou superior. Android Studio recente (Narwhal 2025.1.3 ou mais novo, por causa do AGP 8.13). JDK 17 (incluído no Android Studio).
 
 Pela linha de comandos:
 
 ```bash
 ./gradlew assembleDebug
 # APK em app/build/outputs/apk/debug/app-debug.apk
+# Verificar o alinhamento de 16 KB (build-tools 35+):
+# zipalign -c -P 16 -v 4 app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ### GitHub Actions
 
 O workflow `.github/workflows/android.yml` compila um APK a cada *push* para `main`.
 Descarrega-o em **Actions → Build APK → Artifacts**.
+
+### Alterar a versão da app
+
+Em `app/build.gradle.kts`, dentro de `defaultConfig`:
+
+```kotlin
+versionCode = 2        // número inteiro, tem de subir a cada publicação na Play Store
+versionName = "1.1.0"  // texto que aparece em Mais, Definições e Sobre
+```
+
+Depois de alterar, carrega em **Sync Now** e volta a correr a app.
+
+### Widgets
+
+Mantém o dedo no ecrã principal → **Widgets** → **CarrilPT** e escolhe *Comboio*, *Estação* ou *Mapa ao vivo*.
+Os widgets de comboio e de estação pedem para escolher o comboio/estação. Atualizam-se a cada 15 minutos (limite do Android), quando tocas no botão ↻, e — no caso do comboio que estás a seguir — a cada atualização do seguimento.
+
+### Notificações
+
+No ecrã de um comboio em circulação, toca em **Notificar** (ou no sino). A app pede permissão de notificações (Android 13+) e mostra uma notificação permanente até o comboio chegar ao destino ou carregares em **Deixar de seguir**. Os alertas configuram-se em **Definições → Comboio seguido**.
 
 ### Antes de publicar
 
@@ -81,14 +213,18 @@ app/src/main/java/pt/carril/app/
 ├── data/
 │   ├── model/      Models.kt — modelos unificados (IP + comboios.live + trainstatus)
 │   ├── remote/     InfraestruturasApi, ComboiosLiveApi, TrainStatusWeb (Jsoup), Http (OkHttp)
-│   ├── local/      LocalStore (JSON: contribuições, histórico, pesquisas, favoritos), SettingsStore (DataStore)
+│   ├── local/      LocalStore (JSON: contribuições, histórico, pesquisas, favoritos), SettingsStore (SharedPreferences)
 │   └── repo/       LiveRepository (polling só enquanto há ecrãs visíveis), RailRepository
 ├── ui/
 │   ├── theme/      cores planas, tipografia, formas
 │   ├── components/ componentes reutilizáveis (cartões, badges, estados vazio/erro, seletores)
 │   ├── map/        TrainMap (MapLibre + OpenFreeMap) e ecrã do mapa ao vivo
+│   ├── alerts/     avisos da IP e da CP
+│   ├── follow/     botões de seguir com notificações
 │   ├── home/ train/ station/ lists/ more/  ecrãs
 │   └── navigation/ rotas e barra inferior
+├── follow/         FollowService (serviço em primeiro plano + notificações)
+├── widget/         widgets (comboio, estação, mapa), WorkManager e ecrã de configuração
 └── util/           tempo/horas, leitura tolerante de JSON
 ```
 
@@ -104,13 +240,23 @@ app/src/main/java/pt/carril/app/
 | Fonte | Endpoints | Notas |
 |---|---|---|
 | Infraestruturas de Portugal | `negocios-e-servicos/horarios-ncombio/{n}/{data}`, `partidas-chegadas/{nodeId}/{início}/{fim}/{tipos}`, `estacao-nome/{texto}` | Endpoints públicos usados pelo site da IP, **não documentados**. Podem mudar ou bloquear pedidos. A app recorre ao comboios.live quando a IP falha. |
-| comboios.live | `/api/vehicles`, `/api/stations`, `/api/stats`, `/api/stations/{código}/arrivals`, `/api/trips/{n}` | Rotas públicas do projeto open-source. Usa intervalos de atualização razoáveis. |
+| comboios.live | `/api/vehicles`, `/api/stations`, `/api/stations/{código}/arrivals`, `/api/trips/{n}` | Rotas públicas do projeto open-source. Usa intervalos de atualização razoáveis. |
+| IP — alertas | `servicos.infraestruturasdeportugal.pt/pt-pt/alertas` (HTML) | Alertas ferroviários (suspensões, condicionamentos, normalizações). |
+| IP — comunicados | `pt-pt/taxonomy/term/446/feed` (RSS "Alertas / Avisos / Condicionamentos") | Inclui avisos rodoviários; a app filtra os ferroviários. |
+| CP — avisos | `cp.pt/avisos` | O site carrega os avisos por JavaScript; a app mostra a página numa vista web. |
+| Mapa | OpenFreeMap (camada `transportation` do OpenMapTiles) | As linhas ferroviárias vêm dos dados do OpenStreetMap. |
 | trainstatus.pt | página inicial (HTML) | **Não existe API pública.** As ocorrências são lidas da página; as secções carregadas dinamicamente podem não aparecer — nesse caso a app mostra os dados do próprio dispositivo. |
 
 - As **contribuições** e o **login de contribuidor** funcionam localmente (não são enviados ao trainstatus.pt, por não existir API). Se o autor do trainstatus.pt disponibilizar uma API, basta implementá-la em `data/remote/TrainStatusWeb.kt`.
 - Comboios de **mercadorias** só aparecem se a IP os devolver no quadro da estação.
 - O tempo real cobre **CP e Fertagus** (o que o comboios.live disponibiliza).
+- Os **cruzamentos** são uma estimativa: a app procura, em cada paragem, outros comboios na mesma estação a ±6 minutos (no horário da IP). Em via dupla aparecem cruzamentos que não obrigam a esperar.
+- O **histórico de unidades** só inclui o que a app viu (desde que foi instalada) e as contribuições. O histórico completo do trainstatus.pt não é público.
 - **Pede autorização** aos autores do trainstatus.pt e do comboios.live antes de publicar a app numa loja.
+
+### Rede ferroviária (OpenStreetMap)
+
+Na primeira abertura, a app descarrega a rede ferroviária portuguesa a partir da Overpass API (pode demorar 1–2 minutos). Fica guardada em cache comprimida e é renovada a cada 60 dias. Dados © contribuidores do OpenStreetMap, licença ODbL.
 
 ## Licença
 

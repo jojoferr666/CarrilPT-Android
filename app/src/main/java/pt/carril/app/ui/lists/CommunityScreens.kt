@@ -203,8 +203,10 @@ fun RollingStockScreen(nav: AppNav) {
                     }
                 }
                 items(filteredService, key = { "s-${it.first}-${it.second.key}" }) { (unit, v) ->
+                    val fu = pt.carril.app.data.model.FleetCatalog.identify(unit, v.agencyId)
                     ListRow(
-                        title = formatUnit(unit, v.agencyId),
+                        modifier = Modifier.animateItem(),
+                        title = "${fu.model.code} · ${fu.number}",
                         subtitle = "Comboio ${v.trainNumber} · ${v.origin?.name ?: "—"} → ${v.destination?.name ?: "—"}",
                         leading = { Icon(Icons.Outlined.ViewModule, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                         onClick = { nav.unit(unit) },
@@ -215,8 +217,9 @@ fun RollingStockScreen(nav: AppNav) {
                 if (filteredRecent.isNotEmpty()) {
                     item { Header("Vistas recentemente") }
                     items(filteredRecent, key = { "r-${it.first}" }) { (unit, lastDate, trains) ->
+                        val fu = pt.carril.app.data.model.FleetCatalog.identify(unit)
                         ListRow(
-                            title = unit,
+                            title = "${fu.model.code} · ${fu.number}",
                             subtitle = "Última vez: ${runCatching { TimeUtils.niceDate(LocalDate.parse(lastDate)) }.getOrDefault(lastDate)} · $trains comboio(s)",
                             onClick = { nav.unit(unit) },
                         )
@@ -237,11 +240,24 @@ fun UnitScreen(nav: AppNav, unit: String) {
     val key = unitKey(unit)
 
     val current = live.vehicles.filter { v -> v.status.isRunning && v.units.any { unitKey(it) == key } }
-    val history = local.sightings.filter { unitKey(it.unit) == key }.sortedByDescending { it.date }
+    val history = local.sightings.filter { unitKey(it.unit) == key }.sortedWith(compareByDescending<pt.carril.app.data.local.UnitSighting> { it.date }.thenByDescending { it.seenAt })
     val byDate = history.groupBy { it.date }
+    val agency = current.firstOrNull()?.agencyId ?: history.firstOrNull()?.agencyId ?: "CP"
+    val fleet = pt.carril.app.data.model.FleetCatalog.identify(unit, agency)
+    val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+    fun hhmm(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(TimeUtils.Lisbon).toLocalTime().format(timeFmt)
 
-    ScreenScaffold(title = "Unidade $unit", subtitle = "Material circulante", onBack = nav::back) { padding ->
+    ScreenScaffold(title = "${fleet.model.code} · ${fleet.number}", subtitle = fleet.model.description, onBack = nav::back) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            item {
+                FlatCard(Modifier.fillMaxWidth()) {
+                    pt.carril.app.ui.components.TrainComposition(
+                        units = listOf(unit),
+                        agencyId = agency,
+                        accent = current.firstOrNull()?.category?.color ?: MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             item {
                 SectionHeader("Agora", caption = "Segundo os dados em tempo real")
                 if (current.isEmpty()) {
@@ -260,10 +276,14 @@ fun UnitScreen(nav: AppNav, unit: String) {
                 }
             }
             item {
-                SectionHeader("Histórico", caption = "${history.map { it.trainNumber }.distinct().size} comboios em ${byDate.size} dia(s)")
+                SectionHeader(
+                    "Histórico de serviços",
+                    caption = "${history.map { it.trainNumber to it.date }.distinct().size} viagem(ns) em ${byDate.size} dia(s)",
+                )
                 if (history.isEmpty()) {
                     Text(
-                        "Ainda sem histórico. É construído automaticamente quando a app vê esta unidade em tempo real ou através de contribuições.",
+                        "Ainda sem histórico. É construído automaticamente (a cada 15 min, mesmo com a app fechada) " +
+                            "sempre que esta unidade aparece em tempo real, e pelas contribuições.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -273,17 +293,25 @@ fun UnitScreen(nav: AppNav, unit: String) {
                 item(key = "d-$d") {
                     Text(
                         runCatching { TimeUtils.niceDate(LocalDate.parse(d)) }.getOrDefault(d),
-                        Modifier.padding(top = 12.dp, bottom = 6.dp),
+                        Modifier.padding(top = 14.dp, bottom = 6.dp),
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        list.distinctBy { it.trainNumber }.forEach { s ->
-                            Pill(
-                                "${s.trainNumber}" + (s.destination?.let { " · $it" } ?: ""),
-                                icon = Icons.Outlined.Train,
+                    FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                        val trips = list.distinctBy { it.trainNumber }
+                        trips.forEachIndexed { i, s ->
+                            ListRow(
+                                title = "Comboio ${s.trainNumber}" + (s.service?.let { " · $it" } ?: ""),
+                                subtitle = listOfNotNull(
+                                    if (s.origin != null || s.destination != null) "${s.origin ?: "—"} → ${s.destination ?: "—"}" else null,
+                                    if (s.source == pt.carril.app.data.local.UnitSighting.SOURCE_LIVE) {
+                                        if (s.lastSeenAt - s.seenAt > 60_000) "visto ${hhmm(s.seenAt)}–${hhmm(s.lastSeenAt)}" else "visto às ${hhmm(s.seenAt)}"
+                                    } else "contribuição",
+                                ).joinToString(" · "),
+                                leading = { Icon(Icons.Outlined.Train, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = { nav.train(s.trainNumber, s.date) },
                             )
+                            if (i < trips.lastIndex) RowDivider(56.dp)
                         }
                     }
                 }

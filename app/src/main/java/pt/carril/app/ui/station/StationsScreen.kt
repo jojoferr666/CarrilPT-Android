@@ -1,5 +1,9 @@
 package pt.carril.app.ui.station
 
+import androidx.compose.material.icons.outlined.Map
+import kotlinx.coroutines.flow.combine
+import pt.carril.app.data.repo.RailRepository
+import pt.carril.app.data.rail.OpPoint
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,9 +59,24 @@ class StationsViewModel(private val c: AppContainer) : ViewModel() {
     val query: StateFlow<String> = _query.asStateFlow()
 
     val results: StateFlow<List<StationResult>?> = _query
-        .debounce(200)
+        .debounce(250)
         .mapLatest { q -> if (q.trim().length < 2) null else c.rail.searchStations(q) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Pontos do OpenStreetMap (estações técnicas, apeadeiros…) que não aparecem nas outras listas. */
+    val osmResults: StateFlow<List<OpPoint>> = combine(_query.debounce(250), c.railNetwork.graph, results) { q, g, r ->
+        val n = RailRepository.normalize(q)
+        if (n.length < 2 || g == null) emptyList()
+        else {
+            val known = r.orEmpty().map { RailRepository.normalize(it.name) }.toSet()
+            g.points.filter { p ->
+                val pn = RailRepository.normalize(p.name)
+                pn.contains(n) && pn !in known
+            }.distinctBy { RailRepository.normalize(it.name) }.take(10)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init { c.railNetwork.ensure() }
 
     val stations: StateFlow<List<LiveStation>> = c.live.stations
     val local: StateFlow<LocalData> = c.local.data
@@ -70,6 +89,7 @@ fun StationsScreen(nav: AppNav) {
     val vm = appViewModel { StationsViewModel(it) }
     val query by vm.query.collectAsStateWithLifecycle()
     val results by vm.results.collectAsStateWithLifecycle()
+    val osmResults by vm.osmResults.collectAsStateWithLifecycle()
     val stations by vm.stations.collectAsStateWithLifecycle()
     val local by vm.local.collectAsStateWithLifecycle()
     val byCode = stations.associateBy { it.code }
@@ -103,7 +123,7 @@ fun StationsScreen(nav: AppNav) {
             if (query.trim().length >= 2) {
                 if (r == null) {
                     item { LoadingState() }
-                } else if (r.isEmpty()) {
+                } else if (r.isEmpty() && osmResults.isEmpty()) {
                     item { MessageState(Icons.Outlined.Search, "Nenhuma estação encontrada", message = "Tenta outro nome, por exemplo \"Coimbra\" ou \"Oriente\".") }
                 } else {
                     items(r, key = { "r-" + it.code }) { s ->
@@ -113,6 +133,22 @@ fun StationsScreen(nav: AppNav) {
                             onClick = { nav.station(s.code) },
                         )
                         RowDivider(56.dp)
+                    }
+                    if (osmResults.isNotEmpty()) {
+                        item { Header("Outros pontos da rede (OpenStreetMap)") }
+                        items(osmResults, key = { "o-" + it.name + it.lat }) { p ->
+                            ListRow(
+                                title = p.name,
+                                subtitle = when (p.kind) {
+                                    "service_station" -> "Estação técnica, sem passageiros · ver no mapa"
+                                    "halt" -> "Apeadeiro · ver no mapa"
+                                    else -> "Estação · ver no mapa"
+                                },
+                                leading = { Icon(Icons.Outlined.Map, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                onClick = { nav.showOnMap(p.lat, p.lon) },
+                            )
+                            RowDivider(56.dp)
+                        }
                     }
                 }
             } else {

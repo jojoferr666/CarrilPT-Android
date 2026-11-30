@@ -65,6 +65,10 @@ import pt.carril.app.data.model.LiveVehicle
 import pt.carril.app.data.model.StationBoard
 import pt.carril.app.data.model.StationIds
 import pt.carril.app.data.model.TrainGroup
+import pt.carril.app.data.model.StationService
+import pt.carril.app.data.model.ServiceCategory
+import pt.carril.app.data.model.gtfsClock
+import pt.carril.app.ui.components.FlatCard
 import pt.carril.app.data.repo.Load
 import pt.carril.app.data.repo.loadCatching
 import pt.carril.app.ui.appViewModel
@@ -98,7 +102,8 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     val date: StateFlow<LocalDate> = _date.asStateFlow()
     private val _time = MutableStateFlow<LocalTime?>(null) // null = agora
     val time: StateFlow<LocalTime?> = _time.asStateFlow()
-    private val _hours = MutableStateFlow(3L)
+    private val windowHours: Long get() = c.settings.current.boardHours.toLong()
+    private val _hours = MutableStateFlow(c.settings.current.boardHours.toLong())
     val hours: StateFlow<Long> = _hours.asStateFlow()
 
     private val _result = MutableStateFlow<Load<BoardResult>>(Load.Loading)
@@ -113,18 +118,30 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
 
     private var job: Job? = null
 
+    private val _services = MutableStateFlow<List<StationService>?>(null)
+    /** Comboios que param aqui no dia (horário GTFS no Supabase). */
+    val services: StateFlow<List<StationService>?> = _services.asStateFlow()
+
     init {
         viewModelScope.launch { c.local.recordStationSearch(code, name.value) }
         load()
     }
 
-    fun setDate(d: LocalDate) { _date.value = d; _hours.value = 3; load() }
-    fun setTime(t: LocalTime?) { _time.value = t; _hours.value = 3; load() }
-    fun more() { _hours.value = (_hours.value + 3).coerceAtMost(24); load() }
+    private fun loadServices(d: LocalDate) {
+        if (!c.timetable.enabled) return
+        viewModelScope.launch {
+            _services.value = runCatching { c.timetable.stationServices(code, d) }.getOrNull()
+        }
+    }
+
+    fun setDate(d: LocalDate) { _date.value = d; _hours.value = windowHours; load() }
+    fun setTime(t: LocalTime?) { _time.value = t; _hours.value = windowHours; load() }
+    fun more() { _hours.value = (_hours.value + windowHours).coerceAtMost(24); load() }
 
     fun load() {
         job?.cancel()
         _result.value = Load.Loading
+        loadServices(_date.value)
         job = viewModelScope.launch {
             val now = TimeUtils.now().toLocalDateTime()
             val t = _time.value
@@ -159,7 +176,10 @@ fun StationBoardScreen(nav: AppNav, code: String) {
     val date by vm.date.collectAsStateWithLifecycle()
     val time by vm.time.collectAsStateWithLifecycle()
     val result by vm.result.collectAsStateWithLifecycle()
+    val hours by vm.hours.collectAsStateWithLifecycle()
     val liveByNumber by vm.liveByNumber.collectAsStateWithLifecycle()
+    val services by vm.services.collectAsStateWithLifecycle()
+    val platformOf = remember(services) { services.orEmpty().associate { it.train to it.platform } }
 
     var direction by rememberSaveable { mutableStateOf(BoardDirection.DEPARTURES) }
     var groups by rememberSaveable { mutableStateOf(setOf(TrainGroup.PASSENGERS.name, TrainGroup.FREIGHT.name, TrainGroup.SERVICE.name)) }
@@ -168,7 +188,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
 
     ScreenScaffold(
         title = name,
-        subtitle = "${TimeUtils.niceDate(date)} · desde ${time?.format(TimeUtils.hhmm) ?: "agora"}",
+        subtitle = "${TimeUtils.niceDate(date)} · desde ${time?.format(TimeUtils.hhmm) ?: "agora"} · ${hours} h",
         onBack = nav::back,
         actions = {
             IconButton(onClick = { vm.toggleFavorite() }) {
@@ -215,6 +235,9 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     Spacer(Modifier.height(4.dp))
                 }
             }
+            services?.takeIf { it.isNotEmpty() }?.let { list ->
+                item { StationServicesCard(list, TimeUtils.niceDate(date)) }
+            }
 
             when (val r = result) {
                 is Load.Loading -> item { LoadingState(label = "A carregar quadro…") }
@@ -246,6 +269,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                                 isDeparture = isDeparture,
                                 showKind = direction == BoardDirection.ALL,
                                 live = liveByNumber[e.trainNumber],
+                                platform = platformOf[e.trainNumber],
                                 onClick = { nav.train(e.trainNumber, e.date?.let(::ipDateToIso) ?: date.toString()) },
                             )
                             RowDivider()
@@ -253,7 +277,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                         if (entries.isNotEmpty()) {
                             item {
                                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
-                                    OutlinedButton(onClick = { vm.more() }) { Text("Ver mais tarde") }
+                                    OutlinedButton(onClick = { vm.more() }) { Text("Ver mais ${pt.carril.app.ui.LocalSettings.current.boardHours} h") }
                                 }
                             }
                         }
@@ -287,7 +311,7 @@ private fun ipDateToIso(d: String): String? {
 }
 
 @Composable
-private fun BoardRow(e: BoardEntry, isDeparture: Boolean, showKind: Boolean, live: LiveVehicle?, onClick: () -> Unit) {
+private fun BoardRow(e: BoardEntry, isDeparture: Boolean, showKind: Boolean, live: LiveVehicle?, platform: String? = null, onClick: () -> Unit) {
     val dim = e.passed
     val alpha = if (dim) 0.55f else 1f
     Row(
@@ -332,6 +356,7 @@ private fun BoardRow(e: BoardEntry, isDeparture: Boolean, showKind: Boolean, liv
                     if (showKind) (if (isDeparture) "Partida" else "Chegada") else null,
                     "Comboio ${e.trainNumber}" + (e.secondNumber?.let { "/$it" } ?: ""),
                     if (isDeparture) "de ${e.originName}" else "para ${e.destinationName}",
+                    platform?.let { "Linha $it" },
                     e.operator,
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
@@ -359,6 +384,47 @@ private fun BoardRow(e: BoardEntry, isDeparture: Boolean, showKind: Boolean, liv
                 Spacer(Modifier.height(2.dp))
                 DelayChip(live.delaySeconds)
             }
+        }
+    }
+}
+
+/** Serviços da estação no dia: categorias, linhas, destinos e primeiro/último comboio. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StationServicesCard(list: List<StationService>, dayLabel: String) {
+    val byCat = list.groupBy { it.category }.toList().sortedBy { it.first.ordinal }
+    val lines = list.mapNotNull { it.line }.distinct()
+    val destinations = list.mapNotNull { it.destinationName }.groupingBy { it }.eachCount()
+        .entries.sortedByDescending { it.value }.take(6)
+    val times = list.mapNotNull { it.depSeconds ?: it.arrSeconds }.sorted()
+    FlatCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Serviços · ${dayLabel.lowercase()}", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "${list.size} comboios param aqui" + if (times.isNotEmpty()) " · primeiro ${gtfsClock(times.first())}, último ${gtfsClock(times.last())}" else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            byCat.forEach { (cat, l) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ServiceBadge(cat)
+                    Spacer(Modifier.width(4.dp))
+                    Text("${cat.label} · ${l.size}", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+        if (lines.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(lines.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (destinations.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Destinos: " + destinations.joinToString(", ") { "${it.key} (${it.value})" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
