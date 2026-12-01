@@ -20,7 +20,6 @@ class WidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         return try {
             WidgetUpdater.refreshAll(applicationContext)
-            runCatching { (applicationContext as pt.carril.app.CarrilApp).container.archiveTrainStatus() }
             Result.success()
         } catch (e: Throwable) {
             if (runAttemptCount < 2) Result.retry() else Result.failure()

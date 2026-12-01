@@ -116,7 +116,6 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
     val carril: StateFlow<List<pt.carril.app.data.remote.CarrilOccurrence>> = _carril.asStateFlow()
 
     fun refreshCarril() = viewModelScope.launch {
-        runCatching { c.archiveTrainStatus() }
         runCatching { c.contrib.occurrences() }.onSuccess { _carril.value = it }
     }
 
@@ -349,7 +348,6 @@ fun UnitScreen(nav: AppNav, unit: String) {
                                 subtitle = listOfNotNull(
                                     TimeUtils.niceDate(h.date) + (h.dep?.let { ", partida às $it" } ?: ""),
                                     h.units.takeIf { it.size > 1 }?.joinToString(" + "),
-                                    h.note,
                                     h.author,
                                     if (h.fromTrainStatus) "trainstatus.pt" else "CarrilPT",
                                 ).joinToString(" · "),

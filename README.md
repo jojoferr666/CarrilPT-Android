@@ -28,15 +28,16 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
-### Novidades da versão 1.7.1
+### Novidades da versão 1.7.2
 
-> **Atualizar o Supabase:** corre o novo `supabase/04_trainstatus.sql` no SQL Editor (depois do 03). Pode ser corrido de novo sem perder dados.
+> **Atualizar o Supabase:** corre `supabase/04_trainstatus.sql` no SQL Editor (depois do 01, 02 e 03). Substitui a versão da 1.7.1 e pode ser corrido de novo.
 
-- **Arquivo do trainstatus.pt no Supabase:** as ocorrências e as contribuições de unidades que o trainstatus mostra passam a ficar guardadas, com dia e hora de publicação e autor, visíveis para todos.
-  A recolha é feita pela app do contribuidor (com sessão iniciada), de 15 em 15 minutos e sempre que abre as Ocorrências: o trainstatus só devolve estas listas a um browser com sessão.
-- **Ocorrências:** uma só lista (CarrilPT + trainstatus), do mais recente para o mais antigo, com dia e hora. A página de cada comboio mostra as ocorrências desse comboio.
-- **Histórico de unidades:** a página do comboio mostra as unidades que o fizeram, dia a dia; a página da unidade mostra os serviços que fez (CarrilPT e trainstatus).
-- Unidades indicadas no trainstatus contam como "em serviço" no Material circulante enquanto o comboio circula.
+- **Arquivo do trainstatus.pt no Supabase**, só com o que o site mostra sem login (a 1.7.1 tentava ler listas que exigem conta e não guardava nada):
+  - **Ocorrências:** de 10 em 10 minutos o Supabase lê a página inicial do trainstatus e guarda a ocorrência em destaque, com o dia (o site não mostra a hora).
+  - **Unidades:** quando alguém abre um comboio sem unidade guardada, a app pede ao Supabase que veja a página pública desse comboio; o que lá estiver fica guardado para todos. Cada comboio é visto no máximo de 30 em 30 minutos.
+  - É o Supabase que lê o trainstatus, por isso ninguém consegue gravar dados inventados pela chave pública. A app não usa nenhuma conta do trainstatus.
+- **Ocorrências:** uma só lista (CarrilPT + trainstatus), do mais recente para o mais antigo. As da CarrilPT mostram dia e hora; as do trainstatus, o dia.
+- **Histórico de unidades:** a página do comboio mostra as unidades que o fizeram, dia a dia; a página da unidade mostra os serviços que fez.
 
 ### Novidades da versão 1.7
 

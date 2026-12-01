@@ -483,8 +483,9 @@ fun PrivacyScreen(nav: AppNav) {
         )
         Heading("Arquivo do trainstatus.pt")
         Paragraph(
-            "A app do contribuidor guarda na base de dados da CarrilPT as ocorrências e contribuições que o trainstatus.pt " +
-                "mostra publicamente, com o nome do autor, o dia e a hora, para que o histórico não se perca. " +
+            "A base de dados da CarrilPT guarda o que o trainstatus.pt mostra sem login: a ocorrência em destaque na " +
+                "página inicial (com o nome do autor e o dia) e a unidade indicada em cada comboio que alguém abre na app. " +
+                "É o servidor da CarrilPT que lê o site; a app não usa nenhuma conta do trainstatus. " +
                 "Para retirar um registo, usa o Contacto."
         )
         Heading("Localização e notificações")

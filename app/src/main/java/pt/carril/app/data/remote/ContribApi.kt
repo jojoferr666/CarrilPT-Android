@@ -37,8 +37,6 @@ data class UnitContribution(
     val source: String = "carril",
     /** Quando foi indicada (ISO). */
     val reportedIso: String? = null,
-    /** Nota do trainstatus (ex.: "Us", "Isolada"). */
-    val note: String? = null,
 ) {
     val fromTrainStatus: Boolean get() = source == "trainstatus"
 }
@@ -168,7 +166,6 @@ class ContribApi(baseUrl: String, private val key: String) {
                 dep = o.str("dep"),
                 source = o.str("source") ?: "carril",
                 reportedIso = o.str("reported"),
-                note = o.str("note"),
             )
         }
 
@@ -214,39 +211,14 @@ class ContribApi(baseUrl: String, private val key: String) {
         }
     }
 
-    /** Arquiva no Supabase o que o trainstatus mostra (repetidos são ignorados). */
-    suspend fun archiveTrainStatus(token: String, occurrences: List<TsOccurrence>, units: List<TsUnit>) {
-        fun iso(lisbon: String) = java.time.LocalDateTime.parse(lisbon.replace(' ', 'T'))
-            .atZone(pt.carril.app.util.TimeUtils.Lisbon).toOffsetDateTime().toString()
-        val h = headers(token) + ("Prefer" to "resolution=ignore-duplicates,return=minimal")
-        if (occurrences.isNotEmpty()) {
-            val body = buildJsonArray {
-                occurrences.forEach { o ->
-                    add(buildJsonObject {
-                        put("train", o.train); put("service_date", o.serviceDate); put("published", iso(o.published))
-                        put("text", o.text.take(1000)); put("author", o.author)
-                    })
-                }
-            }.toString()
-            val url = "$base/rest/v1/ts_occurrences".toHttpUrl().newBuilder().addQueryParameter("on_conflict", "train,published,author").build()
-            Http.send("POST", url, body, h)
-        }
-        if (units.isNotEmpty()) {
-            val body = buildJsonArray {
-                units.forEach { u ->
-                    add(buildJsonObject {
-                        put("train", u.train); put("service_date", u.serviceDate); put("unit", u.unit)
-                        put("note", u.note); put("published", iso(u.published)); put("author", u.author)
-                    })
-                }
-            }.toString()
-            val url = "$base/rest/v1/ts_units".toHttpUrl().newBuilder().addQueryParameter("on_conflict", "train,service_date,unit,published").build()
-            Http.send("POST", url, body, h)
-        }
+    /** Pede ao Supabase que vá ver a unidade na página pública do comboio no trainstatus (é o servidor que lê o site). */
+    suspend fun checkTrainStatusUnit(train: Int, date: LocalDate) {
+        val body = buildJsonObject { put("p_train", train); put("p_date", date.toString()) }.toString()
+        Http.postJson("$base/rest/v1/rpc/ts_check_unit".toHttpUrl(), body, headers())
     }
 
     private companion object {
-        const val UNIT_COLS = "train,service_date,units,model,author,dep,source,reported,note"
+        const val UNIT_COLS = "train,service_date,units,model,author,dep,source,reported"
     }
 
     suspend fun addOccurrence(token: String, text: String, train: Int?, station: String?) {

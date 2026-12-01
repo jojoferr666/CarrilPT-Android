@@ -234,7 +234,11 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
 
     private fun loadContrib(d: LocalDate, force: Boolean = false) {
         viewModelScope.launch {
-            runCatching { c.contrib.units(number, d, force) }.onSuccess { _carrilUnit.value = d to it }
+            runCatching { c.contrib.units(number, d, force) }.onSuccess {
+                _carrilUnit.value = d to it
+                // Sem unidade guardada: o Supabase vai ver ao trainstatus e guarda para os próximos.
+                if (it == null && !d.isAfter(TimeUtils.today())) runCatching { c.contrib.checkTrainStatusUnit(number, d) }
+            }
         }
         viewModelScope.launch { runCatching { c.contrib.occurrences(number) }.onSuccess { _carrilOcc.value = it.take(10) } }
         viewModelScope.launch { runCatching { c.contrib.trainUnitHistory(number) }.onSuccess { _publicHistory.value = it } }

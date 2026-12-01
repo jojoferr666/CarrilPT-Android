@@ -297,8 +297,9 @@ fun CarrilOccurrenceRow(o: CarrilOccurrence, onClick: (() -> Unit)?, trailing: (
     // Dia e hora em que foi reportada (ex.: "1 dez. 2026, 16:45"), igual para todos os utilizadores.
     val whenText = o.createdIso?.let { iso ->
         runCatching {
+            // O trainstatus não mostra a hora: das ocorrências de lá fica só o dia.
             java.time.OffsetDateTime.parse(iso).atZoneSameInstant(TimeUtils.Lisbon)
-                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.forLanguageTag("pt-PT")))
+                .format(java.time.format.DateTimeFormatter.ofPattern(if (o.fromTrainStatus) "d MMM yyyy" else "d MMM yyyy, HH:mm", java.util.Locale.forLanguageTag("pt-PT")))
         }.getOrNull()
     }
     ListRow(
