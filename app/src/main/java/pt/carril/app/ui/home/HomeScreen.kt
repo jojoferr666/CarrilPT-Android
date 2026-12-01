@@ -107,7 +107,9 @@ fun HomeScreen(nav: AppNav) {
     val webData = (web as? Load.Ok)?.value
     val todayIso = TimeUtils.today().format(TimeUtils.isoDate)
 
+    val listState = pt.carril.app.ui.navigation.rememberScrollToTopOn(0)
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
     ) {

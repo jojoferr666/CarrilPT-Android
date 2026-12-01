@@ -241,7 +241,8 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
 
     suspend fun saveUnits(model: pt.carril.app.data.model.TrainModel?, units: List<String>) {
         val d = _date.value
-        c.contrib.setUnits(number, d, units, model?.name)
+        val dep = ((_schedule.value as? Load.Ok)?.value as? TrainSchedule)?.departure?.take(5)
+        c.contrib.setUnits(number, d, units, model?.name, dep)
         loadContrib(d, force = true)
     }
 
@@ -279,7 +280,6 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
     private var job: Job? = null
 
     init {
-        pt.carril.app.util.CrashLog.lastScreen = "comboio $number"
         c.railNetwork.ensure()
         viewModelScope.launch {
             combine(_schedule, c.railNetwork.graph, c.live.stations, _gtfs) { sch, g, st, gt -> listOf(sch, g, st, gt) }
@@ -293,11 +293,14 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                         // Traçado oficial do GTFS, quando existe (mais fiável); senão, encaminhamento pela rede OSM.
                         val shape = gt?.shapeId?.let { c.timetable.shape(it) }.orEmpty()
                         withContext(Dispatchers.Default) {
+                            fun key(n: String) = java.text.Normalizer.normalize(n.lowercase(), java.text.Normalizer.Form.NFD)
+                                .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+                            val byName = st.filter { it.latitude != null && it.longitude != null }.associateBy { key(it.name) }
                             val stops = schedule.stops.map { stop ->
-                                val station = c.live.station(stop.nodeId)
+                                val station = c.live.station(stop.nodeId) ?: byName[key(stop.name)]
                                 TrainRouter.Stop(
                                     stop.stationCode,
-                                    // Estação de passageiros (comboios.live) ou, para mercadorias/serviço,
+                                    // Estação de passageiros (pelo código ou pelo nome) ou, para mercadorias/serviço,
                                     // o ponto do OSM com o mesmo nome (terminais, bifurcações…).
                                     if (station?.latitude != null && station.longitude != null) LatLon(station.latitude, station.longitude)
                                     else g?.pointNamed(stop.name),
@@ -417,9 +420,10 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
             viewModelScope.launch {
                 val g = c.timetable.trip(number, d)
                 _gtfs.value = g
-                // Sem métricas de fiabilidade para a Fertagus (só a CP é recolhida).
+                // Fiabilidade só para comboios de passageiros da CP: sem Fertagus (não é recolhida)
+                // e sem mercadorias/serviço (não estão no GTFS, ou seja, g == null).
                 val fertagus = g?.category == ServiceCategory.FERTAGUS || c.live.ftTrains.value.containsKey(number)
-                if (_reliability.value == null && !fertagus) {
+                if (_reliability.value == null && !fertagus && g != null && g.category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS) {
                     val r = runCatching { c.timetable.trainReliability(number) }.getOrNull()
                     val s = runCatching { c.timetable.trainStationDelays(number) }.getOrDefault(emptyList())
                     _reliability.value = r to s
@@ -785,7 +789,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
             }
 
             // Fiabilidade (métricas recolhidas no Supabase)
-            reliability?.let { (rel, perStation) ->
+            reliability?.takeIf { category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS }?.let { (rel, perStation) ->
                 item {
                     SectionHeader("Fiabilidade", caption = "Últimos 30 dias · dados recolhidos pelo CarrilPT")
                     ReliabilityCard(rel, perStation)

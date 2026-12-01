@@ -40,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import pt.carril.app.ui.home.HomeScreen
 import pt.carril.app.ui.map.LiveMapScreen
@@ -76,8 +77,11 @@ fun MainPagerScreen(nav: AppNav) {
         val r = request ?: return@LaunchedEffect
         if (r.train != null) mapTrain = r.train
         r.focus?.let { (la, lo) -> mapFocus = org.maplibre.android.geometry.LatLng(la, lo) }
+        // Espera que o pager esteja medido (ao voltar de uma página, o ecrã principal acabou de
+        // ser recomposto e a animação podia ser cancelada, deixando-o no Início). Só depois consome.
+        androidx.compose.runtime.snapshotFlow { pager.layoutInfo.visiblePagesInfo.isNotEmpty() }.first { it }
+        pager.scrollToPage(r.tab)
         MainTabs.consume(r)
-        pager.animateScrollToPage(r.tab)
     }
 
     // Voltar atrás num separador que não é o Início leva ao Início.
@@ -124,7 +128,7 @@ fun MainPagerScreen(nav: AppNav) {
                         val selected = pager.targetPage == i
                         NavigationBarItem(
                             selected = selected,
-                            onClick = { go(i) },
+                            onClick = { if (pager.currentPage == i) TabReselect.emit(i) else go(i) },
                             icon = { Icon(if (selected) tab.selectedIcon else tab.icon, contentDescription = null) },
                             label = { Text(tab.label) },
                             colors = NavigationBarItemDefaults.colors(
@@ -160,4 +164,14 @@ fun MainPagerScreen(nav: AppNav) {
             }
         }
     }
+}
+
+/** Volta ao topo quando se toca no separador [tab] que já está aberto. */
+@androidx.compose.runtime.Composable
+fun rememberScrollToTopOn(tab: Int): androidx.compose.foundation.lazy.LazyListState {
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(state) {
+        TabReselect.events.collect { if (it == tab) state.animateScrollToItem(0) }
+    }
+    return state
 }

@@ -31,6 +31,8 @@ data class UnitContribution(
     val units: List<String>,
     val model: String?,
     val author: String?,
+    /** Hora de partida do serviço ("HH:mm"), quando conhecida. */
+    val dep: String? = null,
 )
 
 /** Ocorrência escrita pelo contribuidor. */
@@ -106,7 +108,7 @@ class ContribApi(baseUrl: String, private val key: String) {
         val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
             .addQueryParameter("train", "eq.$train")
             .addQueryParameter("service_date", "eq.$date")
-            .addQueryParameter("select", "train,service_date,units,model,author")
+            .addQueryParameter("select", "train,service_date,units,model,author,dep")
             .build()
         return parseUnits(Http.get(url, headers())).firstOrNull()
     }
@@ -115,7 +117,7 @@ class ContribApi(baseUrl: String, private val key: String) {
     suspend fun unitsOn(date: LocalDate): List<UnitContribution> {
         val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
             .addQueryParameter("service_date", "eq.$date")
-            .addQueryParameter("select", "train,service_date,units,model,author")
+            .addQueryParameter("select", "train,service_date,units,model,author,dep")
             .build()
         return parseUnits(Http.get(url, headers()))
     }
@@ -124,8 +126,8 @@ class ContribApi(baseUrl: String, private val key: String) {
     suspend fun unitHistory(unit: String, limit: Int = 60): List<UnitContribution> {
         val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
             .addQueryParameter("units", "cs.{$unit}")
-            .addQueryParameter("select", "train,service_date,units,model,author")
-            .addQueryParameter("order", "service_date.desc")
+            .addQueryParameter("select", "train,service_date,units,model,author,dep")
+            .addQueryParameter("order", "service_date.desc,dep.desc.nullslast")
             .addQueryParameter("limit", limit.toString())
             .build()
         return parseUnits(Http.get(url, headers()))
@@ -140,15 +142,17 @@ class ContribApi(baseUrl: String, private val key: String) {
                 units = o["units"].arr()?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
                 model = o.str("model"),
                 author = o.str("author"),
+                dep = o.str("dep"),
             )
         }
 
-    suspend fun setUnits(token: String, train: Int, date: LocalDate, units: List<String>, model: String?) {
+    suspend fun setUnits(token: String, train: Int, date: LocalDate, units: List<String>, model: String?, dep: String?) {
         val body = buildJsonObject {
             put("train", train)
             put("service_date", date.toString())
             put("units", buildJsonArray { units.forEach { add(it) } })
             put("model", model)
+            put("dep", dep)
         }.toString()
         val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder().addQueryParameter("on_conflict", "train,service_date").build()
         Http.send("POST", url, body, headers(token) + ("Prefer" to "resolution=merge-duplicates,return=minimal"))

@@ -15,6 +15,8 @@ import pt.carril.app.data.model.StationDelay
 import pt.carril.app.data.model.StationService
 import pt.carril.app.data.model.TimetableTrip
 import pt.carril.app.data.model.TrainReliability
+import pt.carril.app.data.model.RouteReliability
+import pt.carril.app.data.model.RouteTrain
 import pt.carril.app.data.model.WorstTrain
 import pt.carril.app.data.rail.LatLon
 import pt.carril.app.util.arr
@@ -173,6 +175,37 @@ class SupabaseApi(baseUrl: String, private val key: String) {
             CategoryReliability(
                 category = cat(o.str("category")),
                 trains = o.int("trains") ?: 0,
+                runs = o.int("runs") ?: 0,
+                cancelled = o.int("cancelled") ?: 0,
+                onTimePct = o.double("on_time_pct"),
+                avgFinalDelay = o.int("avg_final_delay"),
+            )
+        }
+
+    suspend fun reliabilityByRoute(days: Int = 30): List<RouteReliability> =
+        rpc("reliability_by_route", buildJsonObject { put("p_days", days) }).mapNotNull { o ->
+            RouteReliability(
+                a = o.str("a") ?: return@mapNotNull null,
+                aName = o.str("a_name") ?: "?",
+                b = o.str("b") ?: return@mapNotNull null,
+                bName = o.str("b_name") ?: "?",
+                categories = o["categories"].arr()?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.let(::cat) }.orEmpty().distinct(),
+                trains = o.int("trains") ?: 0,
+                runs = o.int("runs") ?: 0,
+                cancelled = o.int("cancelled") ?: 0,
+                onTimePct = o.double("on_time_pct"),
+                avgFinalDelay = o.int("avg_final_delay"),
+                p90FinalDelay = o.int("p90_final_delay"),
+            )
+        }
+
+    suspend fun routeTrains(a: String, b: String, days: Int = 30): List<RouteTrain> =
+        rpc("route_trains", buildJsonObject { put("p_a", a); put("p_b", b); put("p_days", days) }).mapNotNull { o ->
+            RouteTrain(
+                train = o.int("train") ?: return@mapNotNull null,
+                category = cat(o.str("category")),
+                originName = o.str("origin_name"),
+                destinationName = o.str("destination_name"),
                 runs = o.int("runs") ?: 0,
                 cancelled = o.int("cancelled") ?: 0,
                 onTimePct = o.double("on_time_pct"),

@@ -312,7 +312,9 @@ fun TrainMap(
     LaunchedEffect(map, focus) {
         val m = map ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect
-        m.animateCamera(CameraUpdateFactory.newLatLngZoom(f, 13.0), 900)
+        // Mantém o zoom se já estiver perto; senão aproxima para ver a estação.
+        val z = m.cameraPosition.zoom.coerceAtLeast(12.0)
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(f, z), 700)
     }
 
     LaunchedEffect(style, showLabels) {

@@ -118,7 +118,7 @@ fun StationsScreen(nav: AppNav) {
             )
         }
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = pt.carril.app.ui.navigation.rememberScrollToTopOn(2), contentPadding = PaddingValues(bottom = 24.dp)) {
             val r = results
             if (query.trim().length >= 2) {
                 if (r == null) {

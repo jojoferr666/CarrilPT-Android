@@ -148,7 +148,7 @@ class FollowService : Service() {
 
                 if (v == null) {
                     if (everSeen && now - lastSeenAt > 10 * 60_000) {
-                        notifyEvent(number, "Comboio $number", "Deixou de haver dados em tempo real. Seguimento terminado.")
+                        notifyEvent(number, "Comboio $number sem tempo real", "Deixou de haver dados há 10 min. O seguimento terminou.", kind = EventKind.ALERT)
                         stopFollowing(); return
                     }
                     updateOngoing(number, null, schedule, "Sem posição em tempo real (ainda não partiu?)")
@@ -162,8 +162,18 @@ class FollowService : Service() {
                     if (v.lastStation != null && v.lastStation != lastStation) {
                         if (lastStation != null && s.notifyEachStation) {
                             val st = name(v.lastStation) ?: v.lastStation
-                            val verb = if (v.status == VehicleStatus.AT_STATION) "Chegou a" else "Passou em"
-                            notifyEvent(number, "${shortName(number, v, schedule)} · $verb $st", delayLine(v.delaySeconds))
+                            val verb = if (v.status == VehicleStatus.AT_STATION) "chegou a" else "passou em"
+                            val nextStop = progressOf(schedule, v).nextIndex?.let { schedule?.stops?.getOrNull(it) }
+                            notifyEvent(
+                                number,
+                                "${shortName(number, v, schedule)} $verb $st",
+                                listOfNotNull(
+                                    delayLine(v.delaySeconds),
+                                    v.platform?.let { "linha $it" },
+                                    nextStop?.let { "a seguir ${it.name} às ${expectedAt(it, v.delaySeconds) ?: "--:--"}" },
+                                ).joinToString(" · ").replaceFirstChar { it.uppercase() },
+                                kind = EventKind.STATION,
+                            )
                         }
                         lastStation = v.lastStation
                     }
@@ -179,7 +189,7 @@ class FollowService : Service() {
                         if (!stillNotified && minutes >= s.stationaryMinutes) {
                             stillNotified = true
                             val near = name(v.lastStation)?.let { " depois de $it" } ?: ""
-                            notifyEvent(number, "${shortName(number, v, schedule)} parado há $minutes min", "Imóvel fora de uma estação$near. ${delayLine(v.delaySeconds)}")
+                            notifyEvent(number, "${shortName(number, v, schedule)} parado há $minutes min", "Fora de uma estação$near · ${delayLine(v.delaySeconds)}", kind = EventKind.ALERT)
                         }
                     } else {
                         stillSince = null
@@ -190,7 +200,7 @@ class FollowService : Service() {
                     // Aumento do atraso
                     if (notifiedDelayMin == Int.MIN_VALUE) notifiedDelayMin = delayMin
                     if (delayMin - notifiedDelayMin >= s.delayAlertMinutes) {
-                        notifyEvent(number, "${shortName(number, v, schedule)} com +$delayMin min", "O atraso aumentou.")
+                        notifyEvent(number, "${shortName(number, v, schedule)} com $delayMin min de atraso", "O atraso aumentou · ${liveStatusText(v, name, schedule)}", kind = EventKind.ALERT)
                         notifiedDelayMin = delayMin
                     } else if (delayMin < notifiedDelayMin) {
                         notifiedDelayMin = delayMin
@@ -198,11 +208,11 @@ class FollowService : Service() {
 
                     when (v.status) {
                         VehicleStatus.COMPLETED -> {
-                            notifyEvent(number, "${shortName(number, v, schedule)} chegou ao destino", "${v.destination?.name ?: ""} · ${delayLine(v.delaySeconds)}")
+                            notifyEvent(number, "${shortName(number, v, schedule)} chegou a ${v.destination?.name ?: "destino"}", delayLine(v.delaySeconds).replaceFirstChar { it.uppercase() }, kind = EventKind.STATION)
                             stopFollowing(); return
                         }
                         VehicleStatus.CANCELLED -> {
-                            notifyEvent(number, "${shortName(number, v, schedule)} suprimido", "O comboio foi suprimido.")
+                            notifyEvent(number, "${shortName(number, v, schedule)} suprimido", "O comboio não vai realizar o resto do percurso.", kind = EventKind.ALERT)
                             stopFollowing(); return
                         }
                         else -> updateOngoing(number, v, schedule, liveStatusText(v, name, schedule))
@@ -220,9 +230,11 @@ class FollowService : Service() {
 
     private fun delayLine(seconds: Int?): String = when {
         seconds == null -> "Sem informação de atraso"
-        seconds <= 60 -> "A horas"
-        else -> "Atraso de ${TimeUtils.formatDelaySeconds(seconds)?.removePrefix("+")}"
+        seconds <= 60 -> "a horas"
+        else -> "${TimeUtils.formatDelaySeconds(seconds)?.removePrefix("+")} de atraso"
     }
+
+    private enum class EventKind { STATION, ALERT }
 
     /** "IC 520" */
     private fun shortName(number: Int, v: LiveVehicle?, schedule: TrainSchedule?): String {
@@ -240,28 +252,39 @@ class FollowService : Service() {
         return t.plusMinutes(d.toLong()).format(TimeUtils.hhmm)
     }
 
+    /**
+     * Notificação permanente de um comboio seguido. Fechada: destino, próxima paragem e atraso numa
+     * linha. Aberta: até três linhas (agora, próxima, destino) e a barra de progresso das paragens.
+     */
     private fun updateOngoing(number: Int, v: LiveVehicle?, schedule: TrainSchedule?, status: String) {
         val delay = v?.delaySeconds
-        val title = buildString {
-            append(shortName(number, v, schedule))
-            if (v != null) {
-                append(" · ")
-                append(if (delay == null || delay <= 60) "a horas" else TimeUtils.formatDelaySeconds(delay) ?: "")
-            }
-        }
+        val dest = v?.destination?.name ?: schedule?.destination
+        val title = shortName(number, v, schedule) + (dest?.let { " → $it" } ?: "")
         val p = progressOf(schedule, v)
         val stops = schedule?.stops.orEmpty()
         val next = p.nextIndex?.let { stops.getOrNull(it) }
-        val here = p.currentIndex?.let { stops.getOrNull(it) }
-        val text = when {
+        val last = stops.lastOrNull()
+        val delayText = when {
+            v == null -> null
+            delay == null || delay <= 60 -> "a horas"
+            else -> TimeUtils.formatDelaySeconds(delay)
+        }
+        val nextLine = next?.let { "Próxima: ${it.name} às ${expectedAt(it, delay) ?: "--:--"}" }
+        val collapsed = when {
             v == null -> status
-            next != null && here != null -> "Em ${here.name} · próxima: ${next.name} ~${expectedAt(next, delay) ?: "--:--"}"
-            next != null -> "Próxima: ${next.name} · chegada ~${expectedAt(next, delay) ?: "--:--"}"
+            nextLine != null -> listOfNotNull(nextLine, delayText).joinToString(" · ")
             else -> status
         }
+        val lines = listOfNotNull(
+            if (v != null) status + (v.speedKmh?.takeIf { it >= 1 }?.let { " · ${it.toInt()} km/h" } ?: "") else status,
+            nextLine,
+            last?.takeIf { it != next }?.let { "Chegada a ${it.name} às ${expectedAt(it, delay) ?: "--:--"}" },
+        ).distinct().take(3)
         val builder = baseBuilder(number)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(collapsed)
+            .setSubText(delayText)
+            .setStyle(NotificationCompat.InboxStyle().also { st -> lines.forEach { st.addLine(it) } })
         if (stops.size >= 2) {
             val done = (p.currentIndex ?: p.lastIndex ?: -1) + 1
             builder.setProgress(stops.size, done.coerceIn(0, stops.size), false)
@@ -294,7 +317,7 @@ class FollowService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
     }
 
-    private fun notifyEvent(number: Int, title: String, text: String) {
+    private fun notifyEvent(number: Int, title: String, text: String, kind: EventKind = EventKind.ALERT) {
         val open = PendingIntent.getActivity(
             this, 10_000 + number,
             Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_TRAIN, number),
@@ -304,12 +327,20 @@ class FollowService : Service() {
             .setSmallIcon(R.drawable.ic_stat_carril)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .setColor(0xFF0F766E.toInt())
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setGroup("train-$number")
+            .setTimeoutAfter(if (kind == EventKind.STATION) 30 * 60_000L else 0L)
+            .setPriority(if (kind == EventKind.ALERT) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(open)
             .build()
-        notify(EVENT_BASE_ID + (System.currentTimeMillis() % 1000).toInt(), n)
+        // Passagens em estações substituem a anterior (uma só por comboio); alertas ficam até serem vistos.
+        val id = when (kind) {
+            EventKind.STATION -> EVENT_BASE_ID + number % 1000
+            EventKind.ALERT -> EVENT_BASE_ID + 1000 + (System.currentTimeMillis() % 1000).toInt()
+        }
+        notify(id, n)
     }
 
     private fun notify(id: Int, n: Notification) {

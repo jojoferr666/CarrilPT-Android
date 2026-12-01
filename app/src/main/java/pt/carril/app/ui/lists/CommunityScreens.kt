@@ -340,7 +340,7 @@ fun UnitScreen(nav: AppNav, unit: String) {
                             ListRow(
                                 title = "Comboio ${h.train}",
                                 subtitle = listOfNotNull(
-                                    TimeUtils.niceDate(h.date),
+                                    TimeUtils.niceDate(h.date) + (h.dep?.let { ", partida às $it" } ?: ""),
                                     h.units.takeIf { it.size > 1 }?.joinToString(" + "),
                                     h.author,
                                 ).joinToString(" · "),

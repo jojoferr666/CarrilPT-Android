@@ -121,4 +121,10 @@ class TimetableRepository(private val api: SupabaseApi) {
 
     suspend fun worst(days: Int = 30): List<WorstTrain> =
         if (!enabled) emptyList() else api.worstTrains(days)
+
+    suspend fun reliabilityByRoute(days: Int): List<pt.carril.app.data.model.RouteReliability> =
+        if (!enabled) emptyList() else api.reliabilityByRoute(days)
+
+    suspend fun routeTrains(a: String, b: String, days: Int): List<pt.carril.app.data.model.RouteTrain> =
+        if (!enabled) emptyList() else api.routeTrains(a, b, days)
 }

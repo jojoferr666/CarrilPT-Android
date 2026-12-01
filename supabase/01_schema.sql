@@ -350,12 +350,12 @@ begin
   insert into rt_train_days (service_date, train, category, stops_observed, stops_planned,
                              final_delay, max_delay, avg_delay, completed, cancelled)
   select d, ev.train,
-         (select t.category from gtfs_trips t where t.train = ev.train limit 1),
+         (select t.category from gtfs_trips t where t.train = ev.train and t.agency = 'CP' limit 1),
          ev.n,
          (select t.n_stops from gtfs_trips t join gtfs_services_on(d) s(service_id) on s.service_id = t.service_id
-           where t.train = ev.train limit 1),
+           where t.train = ev.train and t.agency = 'CP' limit 1),
          ev.final_delay, ev.max_delay, ev.avg_delay,
-         ev.max_seq + 1 >= coalesce((select t.n_stops from gtfs_trips t where t.train = ev.train limit 1), 999),
+         ev.max_seq + 1 >= coalesce((select t.n_stops from gtfs_trips t where t.train = ev.train and t.agency = 'CP' limit 1), 999),
          false
     from (
       select e.train, count(*)::int n, max(e.seq) max_seq,
@@ -449,10 +449,67 @@ language sql stable as $$
    order by 5 desc nulls last limit p_limit
 $$;
 
+-- Fiabilidade por rota (as duas direções juntas, ex.: Caldas da Rainha – Torres Vedras).
+-- A rota de cada comboio vem do horário GTFS atual (origem e destino mais longos desse número).
+create or replace function reliability_by_route(p_days int default 30)
+returns table (a text, a_name text, b text, b_name text, categories text[], trains int, runs int,
+               cancelled int, on_time_pct numeric, avg_final_delay int, p90_final_delay int)
+language sql stable as $$
+  with tr as (
+    select distinct on (train) train, origin, destination, category
+      from gtfs_trips where agency = 'CP'
+     order by train, n_stops desc
+  ), d as (
+    select r.train, r.cancelled, r.final_delay, coalesce(r.category, tr.category) cat,
+           least(tr.origin, tr.destination) ka, greatest(tr.origin, tr.destination) kb
+      from rt_train_days r join tr on tr.train = r.train
+     where r.service_date >= lisbon_today() - p_days and r.service_date < lisbon_today()
+  )
+  select replace(d.ka, '_', '-'), coalesce(sa.name, d.ka), replace(d.kb, '_', '-'), coalesce(sb.name, d.kb),
+         array_agg(distinct d.cat), count(distinct d.train)::int,
+         count(*) filter (where not d.cancelled)::int, count(*) filter (where d.cancelled)::int,
+         round(100.0 * count(*) filter (where not d.cancelled and coalesce(d.final_delay, 0) <= 300)
+               / nullif(count(*) filter (where not d.cancelled), 0), 1),
+         avg(d.final_delay) filter (where not d.cancelled)::int,
+         (percentile_cont(0.9) within group (order by d.final_delay) filter (where not d.cancelled))::int
+    from d
+    left join gtfs_stations sa on sa.station_id = d.ka
+    left join gtfs_stations sb on sb.station_id = d.kb
+   group by d.ka, sa.name, d.kb, sb.name
+   order by count(*) desc
+$$;
+
+-- Comboios de uma rota, com a pontualidade de cada um.
+create or replace function route_trains(p_a text, p_b text, p_days int default 30)
+returns table (train int, category text, origin_name text, destination_name text, runs int, cancelled int,
+               on_time_pct numeric, avg_final_delay int)
+language sql stable as $$
+  with tr as (
+    select distinct on (train) train, origin, destination, category
+      from gtfs_trips where agency = 'CP'
+     order by train, n_stops desc
+  )
+  select r.train, max(coalesce(r.category, tr.category)), max(so.name), max(sd.name),
+         count(*) filter (where not r.cancelled)::int, count(*) filter (where r.cancelled)::int,
+         round(100.0 * count(*) filter (where not r.cancelled and coalesce(r.final_delay, 0) <= 300)
+               / nullif(count(*) filter (where not r.cancelled), 0), 1),
+         avg(r.final_delay) filter (where not r.cancelled)::int
+    from rt_train_days r
+    join tr on tr.train = r.train
+    left join gtfs_stations so on so.station_id = tr.origin
+    left join gtfs_stations sd on sd.station_id = tr.destination
+   where least(tr.origin, tr.destination) = replace(p_a, '-', '_')
+     and greatest(tr.origin, tr.destination) = replace(p_b, '-', '_')
+     and r.service_date >= lisbon_today() - p_days and r.service_date < lisbon_today()
+   group by r.train
+   order by 7 nulls last, r.train
+$$;
+
 -- A app (anon) pode chamar só as funções de leitura.
 revoke execute on function carril_ingest_feed(jsonb), carril_ingest_live(jsonb), carril_ingest(), carril_summarize(date), carril_nightly()
   from public, anon, authenticated;
 grant execute on function lisbon_today(), gtfs_services_on(date), trips_on(date), trip_stops(int, date),
   station_services(text, date), crossing_candidates(int, date), cancelled_on(date),
-  train_reliability(int, int), train_station_delays(int, int), reliability_overview(int), worst_trains(int, int)
+  train_reliability(int, int), train_station_delays(int, int), reliability_overview(int), worst_trains(int, int),
+  reliability_by_route(int), route_trains(text, text, int)
   to anon, authenticated;

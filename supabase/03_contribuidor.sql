@@ -88,3 +88,6 @@ revoke execute on function carril_set_author() from public, anon, authenticated;
 -- insert into carril_contributors (user_id, name)
 -- values ('00000000-0000-0000-0000-000000000000', 'O teu nome')
 -- on conflict (user_id) do update set name = excluded.name;
+
+-- 1.7: hora de partida do serviço (para o histórico "que dia e hora fez que serviço").
+alter table carril_units add column if not exists dep text;

@@ -167,6 +167,9 @@ fun LiveMapScreen(
         }
     }
     var notFound by remember { mutableStateOf<Int?>(null) }
+    // Ponto onde centrar o mapa: vem de fora (pesquisa de estações) ou de tocar numa estação.
+    var camFocus by remember { mutableStateOf<LatLng?>(null) }
+    LaunchedEffect(focus) { if (focus != null) camFocus = focus }
     var recenterTick by remember { mutableStateOf(0) }
 
     val visible = remember(live.vehicles, filter) {
@@ -210,6 +213,8 @@ fun LiveMapScreen(
         selectedStationCode = s.code
         selectedKey = null
         follow = false
+        // Centrar na estação, como acontece ao escolher um comboio.
+        if (s.latitude != null && s.longitude != null) camFocus = LatLng(s.latitude, s.longitude)
         vm.loadArrivals(s.code)
     }
 
@@ -229,7 +234,7 @@ fun LiveMapScreen(
             railMaxspeed = railGraph?.lineMaxspeed,
             railTracks = railGraph?.lineTracks,
             infraMode = settings.infraMode,
-            focus = focus,
+            focus = camFocus,
             onVehicleClick = { selectVehicle(it) },
             onStationClick = { selectStation(it) },
             onMapClick = {

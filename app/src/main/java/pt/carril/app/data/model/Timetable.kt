@@ -117,6 +117,33 @@ data class CategoryReliability(
 )
 
 @Immutable
+data class RouteReliability(
+    val a: String,
+    val aName: String,
+    val b: String,
+    val bName: String,
+    val categories: List<ServiceCategory>,
+    val trains: Int,
+    val runs: Int,
+    val cancelled: Int,
+    val onTimePct: Double?,
+    val avgFinalDelay: Int?,
+    val p90FinalDelay: Int?,
+)
+
+@Immutable
+data class RouteTrain(
+    val train: Int,
+    val category: ServiceCategory,
+    val originName: String?,
+    val destinationName: String?,
+    val runs: Int,
+    val cancelled: Int,
+    val onTimePct: Double?,
+    val avgFinalDelay: Int?,
+)
+
+@Immutable
 data class WorstTrain(val train: Int, val category: ServiceCategory, val runs: Int, val onTimePct: Double?, val avgFinalDelay: Int?)
 
 @Immutable

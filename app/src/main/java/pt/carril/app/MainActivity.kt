@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            CarrilTheme(darkTheme = dark) {
+            CarrilTheme(darkTheme = dark, accent = settings.accent) {
                 CompositionLocalProvider(
                     LocalAppContainer provides container,
                     LocalSettings provides settings,

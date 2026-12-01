@@ -158,6 +158,23 @@ fun CarrilNavHost() {
             composable(Routes.CONTACT) { ContactScreen(nav) }
             composable(Routes.ALERTS) { AlertsScreen(nav) }
             composable(Routes.RELIABILITY) { pt.carril.app.ui.lists.ReliabilityScreen(nav) }
+            composable(Routes.RELIABILITY_ROUTES) { pt.carril.app.ui.lists.RouteReliabilityScreen(nav) }
+            composable(
+                Routes.RELIABILITY_ROUTE,
+                arguments = listOf(
+                    navArgument("a") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("b") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("name") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                val args = entry.arguments
+                pt.carril.app.ui.lists.RouteTrainsScreen(
+                    nav,
+                    a = args?.getString("a").orEmpty(),
+                    b = args?.getString("b").orEmpty(),
+                    name = args?.getString("name").orEmpty(),
+                )
+            }
         }
     }
 }

@@ -6,6 +6,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -94,7 +99,8 @@ fun MoreScreen(nav: AppNav) {
     val settings = LocalSettings.current
     var showLogin by rememberSaveable { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    val listState = pt.carril.app.ui.navigation.rememberScrollToTopOn(3)
+    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Text("Mais", Modifier.padding(start = 20.dp, top = 12.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineMedium)
         }
@@ -107,9 +113,9 @@ fun MoreScreen(nav: AppNav) {
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Block, "Comboios suprimidos") { nav.trains(TrainListMode.CANCELED) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.Insights, "Fiabilidade", "Pontualidade por serviço e comboios mais atrasados") { nav.go(Routes.RELIABILITY) }
+                MoreRow(Icons.Outlined.Insights, "Fiabilidade", "Por serviço, por rota e comboios mais atrasados") { nav.go(Routes.RELIABILITY) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.WarningAmber, "Ocorrências", "Reportadas pela comunidade") { nav.go(Routes.OCCURRENCES) }
+                MoreRow(Icons.Outlined.WarningAmber, "Ocorrências", "CarrilPT e trainstatus.pt, com dia e hora") { nav.go(Routes.OCCURRENCES) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Campaign, "Avisos", "Constrangimentos da IP e avisos da CP") { nav.go(Routes.ALERTS) }
                 RowDivider(56.dp)
@@ -130,13 +136,13 @@ fun MoreScreen(nav: AppNav) {
         item { Group("App") }
         item {
             GroupCard {
-                MoreRow(Icons.Outlined.Settings, "Definições", "Tema, atualização e mapa") { nav.go(Routes.SETTINGS) }
+                MoreRow(Icons.Outlined.Settings, "Definições", "Tema, cor dos botões, tempo real e mapa") { nav.go(Routes.SETTINGS) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.Info, "Sobre") { nav.go(Routes.ABOUT) }
+                MoreRow(Icons.Outlined.Info, "Sobre", "Fontes de dados e como se calcula a fiabilidade") { nav.go(Routes.ABOUT) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.Policy, "Privacidade") { nav.go(Routes.PRIVACY) }
+                MoreRow(Icons.Outlined.Policy, "Privacidade", "O que fica no telemóvel e o que é pedido à internet") { nav.go(Routes.PRIVACY) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.ContactMail, "Contacto") { nav.go(Routes.CONTACT) }
+                MoreRow(Icons.Outlined.ContactMail, "Contacto", "Erros e sugestões") { nav.go(Routes.CONTACT) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.VolunteerActivism, "Apoiar o trainstatus.pt", external = true) { openUrl(context, Config.TRAINSTATUS_DONATE_URL) }
                 RowDivider(56.dp)
@@ -225,6 +231,38 @@ fun SettingsScreen(nav: AppNav) {
                 }
             }
 
+            Label("Cor dos botões")
+            FlatCard(Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    pt.carril.app.data.local.AccentColor.entries.forEach { a ->
+                        val color = when (a) {
+                            pt.carril.app.data.local.AccentColor.TEAL -> if (pt.carril.app.ui.LocalDarkTheme.current) Color(0xFF6FD3BF) else Color(0xFF0F766E)
+                            pt.carril.app.data.local.AccentColor.BLUE -> if (pt.carril.app.ui.LocalDarkTheme.current) Color(0xFF9CC3FF) else Color(0xFF1E5AA8)
+                            pt.carril.app.data.local.AccentColor.VIOLET -> if (pt.carril.app.ui.LocalDarkTheme.current) Color(0xFFCFBDFE) else Color(0xFF5E4AAE)
+                            pt.carril.app.data.local.AccentColor.ROSE -> if (pt.carril.app.ui.LocalDarkTheme.current) Color(0xFFFFB0CF) else Color(0xFF9C2F63)
+                        }
+                        val selected = settings.accent == a
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .selectable(selected = selected, role = Role.RadioButton) { store.setAccent(a) }
+                                .padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .border(if (selected) 3.dp else 0.dp, MaterialTheme.colorScheme.onSurface, androidx.compose.foundation.shape.CircleShape)
+                                    .padding(if (selected) 5.dp else 0.dp)
+                                    .background(color, androidx.compose.foundation.shape.CircleShape),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(a.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
             Label("Tempo real")
             FlatCard(Modifier.fillMaxWidth()) {
                 Text("Atualizar posições a cada", style = MaterialTheme.typography.bodyLarge)
@@ -296,45 +334,6 @@ fun SettingsScreen(nav: AppNav) {
                 OutlinedButton(onClick = { scope.launch { container.local.clearHistory() } }) { Text("Limpar histórico") }
             }
 
-            Label("Último erro")
-            FlatCard(Modifier.fillMaxWidth()) {
-                val ctx = androidx.compose.ui.platform.LocalContext.current
-                var crash by remember { mutableStateOf(pt.carril.app.util.CrashLog.read(ctx)) }
-                if (crash == null) {
-                    Text("Nenhum erro registado.", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Se a app fechar inesperadamente, o detalhe técnico fica aqui (só neste dispositivo) para o poderes copiar e reportar.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Text(
-                        crash!!.lineSequence().take(8).joinToString("\n"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 8,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Erro CarrilPT", crash))
-                            android.widget.Toast.makeText(ctx, "Copiado", android.widget.Toast.LENGTH_SHORT).show()
-                        }) { Text("Copiar") }
-                        OutlinedButton(onClick = { pt.carril.app.util.CrashLog.clear(ctx); crash = null }) { Text("Apagar") }
-                    }
-                }
-            }
-
-            Label("Sobre esta versão")
-            FlatCard(Modifier.fillMaxWidth()) {
-                Text("CarrilPT ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "A versão define-se em app/build.gradle.kts (versionName e versionCode).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -411,44 +410,49 @@ fun AboutScreen(nav: AppNav) {
     val context = LocalContext.current
     TextPage(nav, "Sobre") {
         Paragraph(
-            "O CarrilPT junta numa só app o estado da ferrovia portuguesa em tempo real: horários, partidas e chegadas, " +
-                "comboios suprimidos, ocorrências e material circulante — e a posição de cada comboio num mapa."
+            "O CarrilPT junta numa só app os comboios da CP e da Fertagus: onde estão agora, se vêm a horas, " +
+                "de que linha partem, os comboios de mercadorias e de serviço e quão pontual cada comboio tem sido."
+        )
+        Heading("O que faz")
+        Paragraph(
+            "• Página de cada comboio: paragens com hora prevista e linha, percurso no mapa, cruzamentos previstos, material circulante e fiabilidade.\n" +
+                "• Estações: serviços do dia, partidas, chegadas ou todos (também em vista de painel), mercadorias e serviço, e equipamentos da estação.\n" +
+                "• Mapa em tempo real com filtros por serviço, velocidade máxima e n.º de vias da rede.\n" +
+                "• Seguir um comboio com notificações, e widgets no ecrã inicial.\n" +
+                "• Suprimidos, atrasados, ocorrências e avisos da IP.\n" +
+                "• Fiabilidade por serviço, por rota e por comboio, recolhida pela própria app."
         )
         Heading("De onde vêm os dados")
         FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-            ListRow("Infraestruturas de Portugal", subtitle = "Horários, percursos, partidas e chegadas", onClick = { openUrl(context, Config.IP_URL) })
+            ListRow("Infraestruturas de Portugal", subtitle = "Horários, partidas e chegadas, mercadorias e serviço, avisos e equipamentos das estações", onClick = { openUrl(context, Config.IP_URL) })
             RowDivider()
-            ListRow("GTFS-RT da CP (cp-gtfs-enhanced)", subtitle = "Posições, horas reais e linha de cada paragem (feed não oficial)", onClick = { openUrl(context, Config.GTFS_ENHANCED_REPO) })
+            ListRow("GTFS da CP (cp-gtfs-enhanced)", subtitle = "Horário do dia, linhas previstas e traçados; tempo real para a fiabilidade", onClick = { openUrl(context, Config.GTFS_ENHANCED_REPO) })
             RowDivider()
-            ListRow("GTFS da CP (cp-gtfs-enhanced)", subtitle = "Horário de todos os comboios do dia, linhas previstas e traçados", onClick = { openUrl(context, Config.GTFS_ENHANCED_REPO) })
+            ListRow("GTFS da Fertagus", subtitle = "Horários da Fertagus", onClick = { openUrl(context, "https://www.fertagus.pt") })
             RowDivider()
-            ListRow("comboios.live", subtitle = "Velocidade, ocupação, material circulante e Fertagus (posição estimada)", onClick = { openUrl(context, Config.COMBOIOS_LIVE_URL) })
+            ListRow("comboios.live", subtitle = "Posição, velocidade e ocupação dos comboios da CP", onClick = { openUrl(context, Config.COMBOIOS_LIVE_URL) })
             RowDivider()
-            ListRow("trainstatus.pt", subtitle = "Ocorrências e contribuições da comunidade", onClick = { openUrl(context, Config.TRAINSTATUS_URL) })
+            ListRow("LiveTagus", subtitle = "Fertagus em tempo real: posição, atrasos, composição e ocupação prevista", onClick = { openUrl(context, "https://livetagus.pt") })
             RowDivider()
-            ListRow("OpenFreeMap · © OpenStreetMap", subtitle = "Mapa base", onClick = { openUrl(context, Config.OSM_COPYRIGHT_URL) })
+            ListRow("trainstatus.pt", subtitle = "Ocorrências e unidade indicada em cada comboio", onClick = { openUrl(context, Config.TRAINSTATUS_URL) })
             RowDivider()
-            ListRow("OpenStreetMap / OpenRailwayMap", subtitle = "Rede ferroviária, velocidades, n.º de vias e estações técnicas (ODbL)", onClick = { openUrl(context, Config.OSM_COPYRIGHT_URL) })
+            ListRow("OpenStreetMap · OpenFreeMap", subtitle = "Mapa base e rede ferroviária (ODbL)", onClick = { openUrl(context, Config.OSM_COPYRIGHT_URL) })
         }
+        Heading("Como se calcula a fiabilidade")
         Paragraph(
-            "A informação de horários é da exclusiva responsabilidade da Infraestruturas de Portugal. " +
-                "As posições são estimadas a partir de dados públicos e podem ter atraso ou imprecisões."
-        )
-        Heading("Funcionalidades")
-        Paragraph(
-            "• Estado de um comboio por número e data, com todas as paragens e horas previstas.\n" +
-                "• Partidas, chegadas ou ambas numa estação, a partir da hora que escolheres.\n" +
-                "• Mapa em tempo real de todos os comboios, com modo \"seguir\" para acompanhar um comboio.\n" +
-                "• Comboios suprimidos, especiais e atrasados.\n" +
-                "• Ocorrências recentes (CarrilPT e trainstatus.pt).\n" +
-                "• Histórico do material circulante por comboio e por unidade.\n" +
-                "• Tema claro, escuro ou automático."
+            "A cada minuto o CarrilPT guarda as horas reais de passagem dos comboios de passageiros da CP. De madrugada, " +
+                "resume cada comboio de cada dia: atraso à chegada ao destino, atraso máximo e se foi suprimido. Um comboio " +
+                "conta como pontual quando chega com 5 minutos de atraso ou menos. A Fertagus e os comboios de mercadorias " +
+                "e de serviço não entram."
         )
         Heading("Contribuidor")
         Paragraph(
-            "O contribuidor da CarrilPT inicia sessão com a conta criada no Supabase do projeto e pode indicar a unidade " +
-                "que fez cada serviço num dia e escrever ocorrências. Toda a gente vê essas contribuições na app. " +
-                "Unidades de três dígitos levam um zero à esquerda (ex.: 0457)."
+            "O contribuidor da CarrilPT indica a unidade que fez cada serviço e escreve ocorrências. Toda a gente vê essas " +
+                "contribuições, com o dia e a hora."
+        )
+        Paragraph(
+            "As horas, linhas e posições vêm de fontes públicas e podem ter atraso ou erros. Os horários oficiais são da " +
+                "responsabilidade da Infraestruturas de Portugal, da CP e da Fertagus."
         )
         Spacer(Modifier.height(4.dp))
         OutlinedButton(onClick = { openUrl(context, Config.REPO_URL) }) { Text("Código-fonte no GitHub") }
@@ -460,20 +464,27 @@ fun AboutScreen(nav: AppNav) {
 @Composable
 fun PrivacyScreen(nav: AppNav) {
     TextPage(nav, "Privacidade") {
-        Paragraph("O CarrilPT não tem publicidade nem ferramentas de análise. A única conta é a do contribuidor da CarrilPT.")
-        Heading("O que fica no teu dispositivo")
+        Paragraph("O CarrilPT não tem publicidade nem ferramentas de análise, e não precisas de conta para o usar.")
+        Heading("No teu telemóvel")
         Paragraph(
-            "Favoritos, pesquisas recentes, histórico de material circulante e definições são guardados " +
-                "apenas localmente e são apagados se desinstalares a app."
+            "Favoritos, pesquisas recentes, comboios que segues, definições e o histórico de material circulante ficam só " +
+                "no teu telemóvel e são apagados se desinstalares a app."
         )
         Heading("Pedidos à internet")
         Paragraph(
-            "Para mostrar informação, a app faz pedidos diretos a infraestruturasdeportugal.pt, comboios.live, livetagus.pt, " +
-                "trainstatus.pt, cp.pt, openstreetmap.org, tiles.openfreemap.org e à base de dados Supabase do projeto. " +
-                "Estes serviços podem registar o teu endereço IP como qualquer site."
+            "Para mostrar a informação, a app faz pedidos diretos a infraestruturasdeportugal.pt, comboios.live, livetagus.pt, " +
+                "trainstatus.pt, openstreetmap.org, tiles.openfreemap.org e à base de dados Supabase do projeto. Como qualquer " +
+                "site, estes serviços podem registar o teu endereço IP."
         )
-        Heading("Localização")
-        Paragraph("A app não pede nem usa a tua localização.")
+        Heading("Contribuidor")
+        Paragraph(
+            "Só o contribuidor da CarrilPT tem conta. A palavra-passe não fica guardada no telemóvel, só a sessão. As unidades " +
+                "e ocorrências que publica ficam visíveis para todos, com o nome indicado, o dia e a hora."
+        )
+        Heading("Localização e notificações")
+        Paragraph(
+            "A app não pede nem usa a tua localização. As notificações só aparecem para os comboios que escolhes seguir."
+        )
         Spacer(Modifier.height(24.dp))
     }
 }

@@ -294,10 +294,11 @@ fun OccurrenceDialog(
 /** Linha de uma ocorrência da CarrilPT. */
 @Composable
 fun CarrilOccurrenceRow(o: CarrilOccurrence, onClick: (() -> Unit)?, trailing: (@Composable () -> Unit)? = null) {
+    // Dia e hora em que foi reportada (ex.: "1 dez. 2026, 16:45"), igual para todos os utilizadores.
     val whenText = o.createdIso?.let { iso ->
         runCatching {
-            val t = java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
-            TimeUtils.relative(t)
+            java.time.OffsetDateTime.parse(iso).atZoneSameInstant(TimeUtils.Lisbon)
+                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.forLanguageTag("pt-PT")))
         }.getOrNull()
     }
     ListRow(

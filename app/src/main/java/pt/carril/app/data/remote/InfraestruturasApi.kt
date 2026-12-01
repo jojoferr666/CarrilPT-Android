@@ -214,6 +214,60 @@ data class StationFacilities(
     fun yes(key: String): Boolean = items[key]?.equals("Sim", true) == true
     fun value(key: String): String? = items[key]?.takeIf { it.isNotBlank() && !it.equals("Não", true) && !it.equals("Sim", true) }
 
+    enum class Kind { TICKETS, ACCESS, WC, WAITING, PARKING, LINKS, SHOPS, OTHER }
+
+    /** Um equipamento agrupado para mostrar: ícone (pelo tipo), título e detalhe. */
+    data class Item(val kind: Kind, val title: String, val detail: String?)
+
+    private fun hours(raw: String?): String? = raw?.let {
+        Regex("""(\d{1,2})h(\d{2})m?""").replace(it) { m -> "%02d:%s".format(m.groupValues[1].toInt(), m.groupValues[2]) }
+    }
+
+    private fun count(key: String): Int? = items[key]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+
+    /** Equipamentos agrupados como no cartão "Na estação" (dois por linha). */
+    val grouped: List<Item>
+        get() = buildList {
+            val office = yes("Bilheteira")
+            val machines = yes("Máquinas de venda automática de bilhetes")
+            when {
+                office -> add(Item(Kind.TICKETS, "Bilheteira", listOfNotNull(hours(value("Horário de funcionamento")), if (machines) "e máquinas" else null).joinToString(" ").ifBlank { null }))
+                machines -> add(Item(Kind.TICKETS, "Máquinas de bilhetes", null))
+            }
+            when {
+                reducedMobility.equals("Sim", true) -> add(Item(Kind.ACCESS, "Mobilidade reduzida", "Acesso sem barreiras"))
+                reducedMobility.equals("Não", true) -> add(Item(Kind.ACCESS, "Mobilidade reduzida", "Sem acesso adaptado"))
+            }
+            val wc = yes("Instalações sanitárias >> Instalações sanitárias")
+            val wcA = (count("Instalações sanitárias >> N.º de cabines de deficientes") ?: 0) > 0
+            if (wc || wcA) add(Item(Kind.WC, if (wcA) "WC e WC adaptado" else "WC", if (yes("Instalações sanitárias >> Fraldários")) "Com fraldário" else null))
+            if (yes("Sala de Espera >> Sala de espera")) add(Item(Kind.WAITING, "Sala de espera", count("Sala de Espera >> Número de lugares da sala de espera")?.let { "$it lugares" }))
+            val park = yes("Parque de estacionamento")
+            val bikes = yes("Zona de estacionamento de velocípedes >> Existe")
+            val bikeN = count("Zona de estacionamento de velocípedes >> N.º de lugares")
+            when {
+                park -> add(Item(Kind.PARKING, "Estacionamento", if (bikes) (bikeN?.let { "e $it lugares de bicicleta" } ?: "e bicicletas") else null))
+                bikes -> add(Item(Kind.PARKING, "Parque de bicicletas", bikeN?.let { "$it lugares" }))
+            }
+            val links = listOfNotNull(
+                if (yes("Autocarros/Eléctricos")) "autocarros" else null,
+                if (yes("Taxis >> Existem")) "táxis" else null,
+                if (yes("Metropolitano")) "metro" else null,
+                if (yes("Barcos")) "barcos" else null,
+            )
+            if (links.isNotEmpty()) add(Item(Kind.LINKS, "Ligações", joinPt(links).replaceFirstChar { it.uppercase() }))
+            val shops = listOfNotNull(if (yes("ATM")) "multibanco" else null, if (yes("Lojas/Zona Comercial")) "lojas" else null)
+            if (shops.isNotEmpty()) add(Item(Kind.SHOPS, "Comércio", joinPt(shops).replaceFirstChar { it.uppercase() }))
+            val other = listOfNotNull(
+                if (yes("Posto de perdidos e achados")) "perdidos e achados" else null,
+                if (yes("Depósito automático de bagagem")) "cacifos" else null,
+                if (yes("Possibilidade de acesso à internet")) "internet" else null,
+            )
+            if (other.isNotEmpty()) add(Item(Kind.OTHER, "Outros", joinPt(other).replaceFirstChar { it.uppercase() }))
+        }
+
+    private fun joinPt(l: List<String>): String = if (l.size <= 1) l.joinToString() else l.dropLast(1).joinToString(", ") + " e " + l.last()
+
     /** Serviços disponíveis, já com nomes curtos, pela ordem em que interessam a quem viaja. */
     val highlights: List<String>
         get() = buildList {

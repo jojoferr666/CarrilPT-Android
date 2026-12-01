@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode(val label: String) { SYSTEM("Automático"), LIGHT("Claro"), DARK("Escuro") }
 
+/** Cor dos botões e destaques (a primeira é a de sempre). */
+enum class AccentColor(val label: String) { TEAL("Verde-azulado"), BLUE("Azul"), VIOLET("Violeta"), ROSE("Rosa") }
+
 /** Fonte das posições em tempo real. */
 enum class RealtimeSource(val label: String, val description: String) {
     GTFS_RT("GTFS-RT + comboios.live", "Posições e atrasos do feed GTFS-RT da CP; ocupação, velocidade e Fertagus do comboios.live"),
@@ -19,6 +22,7 @@ enum class InfraMode(val label: String) { LINES("Linhas"), SPEED("Velocidade má
 
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accent: AccentColor = AccentColor.TEAL,
     val includeFertagus: Boolean = true,
     val refreshSeconds: Int = 10,
     /** Nome do contribuidor CarrilPT com sessão iniciada (null = sem sessão). */
@@ -54,6 +58,7 @@ class SettingsStore(context: Context) {
 
     private fun read(): Settings = Settings(
         themeMode = prefs.getString(K_THEME, null)?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+        accent = prefs.getString(K_ACCENT, null)?.let { runCatching { AccentColor.valueOf(it) }.getOrNull() } ?: AccentColor.TEAL,
         includeFertagus = prefs.getBoolean(K_FERTAGUS, true),
         refreshSeconds = prefs.getInt(K_REFRESH, 10).coerceIn(5, 60),
         contributorName = prefs.getString(K_NAME, null)?.takeIf { prefs.getString(K_TOKEN_REFRESH, null) != null },
@@ -75,6 +80,7 @@ class SettingsStore(context: Context) {
     }
 
     fun setTheme(mode: ThemeMode) = edit { putString(K_THEME, mode.name) }
+    fun setAccent(accent: AccentColor) = edit { putString(K_ACCENT, accent.name) }
     fun setIncludeFertagus(v: Boolean) = edit { putBoolean(K_FERTAGUS, v) }
     fun setRefreshSeconds(v: Int) = edit { putInt(K_REFRESH, v.coerceIn(5, 60)) }
     fun setShowTrainLabels(v: Boolean) = edit { putBoolean(K_LABELS, v) }
@@ -109,6 +115,7 @@ class SettingsStore(context: Context) {
 
     private companion object {
         const val K_THEME = "theme"
+        const val K_ACCENT = "accent"
         const val K_FERTAGUS = "fertagus"
         const val K_REFRESH = "refresh"
         const val K_CODE = "contributor_code"

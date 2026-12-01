@@ -15,6 +15,13 @@ object MainTabs {
     fun consume(r: TabRequest) { if (_request.value == r) _request.value = null }
 }
 
+/** Tocar no separador que já está aberto: o ecrã volta ao topo. */
+object TabReselect {
+    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val events: kotlinx.coroutines.flow.SharedFlow<Int> = _events
+    fun emit(tab: Int) { _events.tryEmit(tab) }
+}
+
 /** Pedidos de navegação vindos de notificações e widgets. */
 object DeepLinks {
     private val _pending = MutableStateFlow<String?>(null)
@@ -51,6 +58,8 @@ object Routes {
     const val CONTACT = "contact"
     const val ALERTS = "alerts"
     const val RELIABILITY = "reliability"
+    const val RELIABILITY_ROUTES = "reliability/routes"
+    const val RELIABILITY_ROUTE = "reliability/route?a={a}&b={b}&name={name}"
 
     fun map(train: Int? = null) = if (train == null) "map" else "map?train=$train"
     fun train(number: Int, date: String? = null) = "train/$number" + (date?.let { "?date=$it" } ?: "")

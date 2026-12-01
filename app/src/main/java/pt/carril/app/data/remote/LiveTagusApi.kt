@@ -160,7 +160,14 @@ class LiveTagusApi {
                     if (d < -12 * 3600) d += 86_400
                     d
                 } else 0
-                if (delay <= 0) delay = (o.int("AtrasoCalculado") ?: 0) * 60
+                // Sem diferença nas horas dos nós: "Circula com atraso de N min." e, por fim,
+                // AtrasoCalculado, que vem em SEGUNDOS (469 = 7 min 49 s; lido como minutos dava +7 h 49).
+                if (delay <= 0) {
+                    val fromText = situation?.let { Regex("""atraso de (\d+) ?min""", RegexOption.IGNORE_CASE).find(it) }
+                        ?.groupValues?.get(1)?.toIntOrNull()?.times(60)
+                    delay = fromText ?: (o.int("AtrasoCalculado") ?: 0)
+                }
+                if (delay > 3 * 3600) delay = 0 // valor sem sentido para a Fertagus: ignora
                 // "01/12/2026 00:03"
                 val origin = o.str("DataHoraOrigem")?.let { raw ->
                     runCatching {

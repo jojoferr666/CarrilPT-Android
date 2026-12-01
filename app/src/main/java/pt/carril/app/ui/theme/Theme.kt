@@ -9,6 +9,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import pt.carril.app.data.local.AccentColor
 import pt.carril.app.data.local.ThemeMode
 
 private val LightColors = lightColorScheme(
@@ -80,13 +81,29 @@ fun isAppInDarkTheme(mode: ThemeMode): Boolean = when (mode) {
     ThemeMode.DARK -> true
 }
 
+/** Tons de cada cor de destaque: (primary, onPrimary, primaryContainer, onPrimaryContainer). */
+private data class AccentTones(val p: Color, val onP: Color, val pc: Color, val onPc: Color)
+
+private fun accentTones(accent: AccentColor, dark: Boolean): AccentTones? = when (accent) {
+    AccentColor.TEAL -> null // a de sempre (LightColors/DarkColors)
+    AccentColor.BLUE -> if (dark) AccentTones(Color(0xFF9CC3FF), Color(0xFF0B2A57), Color(0xFF1C3D6E), Color(0xFFD7E5FF))
+        else AccentTones(Color(0xFF1E5AA8), Color(0xFFFFFFFF), Color(0xFFDCE7FA), Color(0xFF0B2A57))
+    AccentColor.VIOLET -> if (dark) AccentTones(Color(0xFFCFBDFE), Color(0xFF35246E), Color(0xFF4B3A86), Color(0xFFEADDFF))
+        else AccentTones(Color(0xFF5E4AAE), Color(0xFFFFFFFF), Color(0xFFE9E1FC), Color(0xFF241458))
+    AccentColor.ROSE -> if (dark) AccentTones(Color(0xFFFFB0CF), Color(0xFF5A1036), Color(0xFF74284E), Color(0xFFFFD9E6))
+        else AccentTones(Color(0xFF9C2F63), Color(0xFFFFFFFF), Color(0xFFFBE0EA), Color(0xFF3E0423))
+}
+
 @Composable
 fun CarrilTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    accent: AccentColor = AccentColor.TEAL,
     content: @Composable () -> Unit,
 ) {
+    val base = if (darkTheme) DarkColors else LightColors
+    val t = accentTones(accent, darkTheme)
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = if (t == null) base else base.copy(primary = t.p, onPrimary = t.onP, primaryContainer = t.pc, onPrimaryContainer = t.onPc),
         typography = AppTypography,
         shapes = AppShapes,
         content = content,

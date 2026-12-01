@@ -67,8 +67,8 @@ class ContribRepository(private val api: ContribApi, private val settings: Setti
 
     suspend fun unitHistory(unit: String): List<UnitContribution> = if (enabled) api.unitHistory(unit) else emptyList()
 
-    suspend fun setUnits(train: Int, date: LocalDate, units: List<String>, model: String?) {
-        api.setUnits(token(), train, date, units, model)
+    suspend fun setUnits(train: Int, date: LocalDate, units: List<String>, model: String?, dep: String? = null) {
+        api.setUnits(token(), train, date, units, model, dep)
         synchronized(unitCache) { unitCache.remove(train to date) }
     }
 

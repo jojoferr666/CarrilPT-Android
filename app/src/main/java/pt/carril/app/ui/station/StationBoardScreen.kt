@@ -1,5 +1,7 @@
 package pt.carril.app.ui.station
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.async
 import pt.carril.app.data.model.VehicleStatus
 import pt.carril.app.data.repo.GtfsBoard
@@ -20,6 +22,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dvr
+import androidx.compose.material.icons.outlined.ViewList
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.DirectionsBus
+import androidx.compose.material.icons.outlined.LocalParking
+import androidx.compose.material.icons.outlined.EventSeat
+import androidx.compose.material.icons.outlined.Wc
+import androidx.compose.material.icons.outlined.Accessible
+import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Info
@@ -313,6 +325,8 @@ fun StationBoardScreen(nav: AppNav, code: String) {
 
     var direction by rememberSaveable { mutableStateOf(BoardDirection.DEPARTURES) }
     var servicesTab by rememberSaveable { mutableStateOf(false) }
+    // Vista de painel (como os painéis de partidas da IP), lembrada entre estações nesta sessão.
+    var panelView by rememberSaveable { mutableStateOf(false) }
     val facilities by vm.facilities.collectAsStateWithLifecycle()
     val freightDay by vm.freightDay.collectAsStateWithLifecycle()
     LaunchedEffect(servicesTab, date) { if (servicesTab) vm.loadServicesTab() }
@@ -330,6 +344,12 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                     contentDescription = if (favorite) "Remover dos favoritos" else "Adicionar aos favoritos",
                     tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (!servicesTab) IconButton(onClick = { panelView = !panelView }) {
+                Icon(
+                    if (panelView) Icons.Outlined.ViewList else Icons.Outlined.Dvr,
+                    contentDescription = if (panelView) "Vista de lista" else "Vista de painel",
                 )
             }
             IconButton(onClick = { vm.load() }) { Icon(Icons.Outlined.Refresh, "Atualizar") }
@@ -414,7 +434,15 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                                 )
                             }
                         }
-                        items(entries) { (e, isDeparture, arrivesAt) ->
+                        if (panelView && entries.isNotEmpty()) item {
+                            IpPanel(
+                                entries = entries,
+                                departures = direction != BoardDirection.ARRIVALS,
+                                platformOf = { e -> e.platform ?: platformOf[e.trainNumber] },
+                                onClick = { e -> nav.train(e.trainNumber, e.date?.let(::ipDateToIso) ?: date.toString()) },
+                            )
+                        }
+                        if (!panelView) items(entries) { (e, isDeparture, arrivesAt) ->
                             BoardRow(
                                 e = e,
                                 isDeparture = isDeparture,
@@ -482,18 +510,27 @@ private fun BoardRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.width(62.dp)) {
-            Text(
-                e.time,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
-                textDecoration = if (e.suppressed || (e.delayMinutes ?: 0) > 0) TextDecoration.LineThrough else null,
-            )
-            e.expectedTime?.takeIf { it != e.time }?.let {
+            // Atrasado: a hora prevista (com o atraso) em destaque; a do horário pequena e riscada.
+            val expected = e.expectedTime?.takeIf { it != e.time && !e.suppressed }
+            if (expected != null) {
                 Text(
-                    it,
-                    style = MaterialTheme.typography.labelMedium,
+                    expected,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = if ((e.delayMinutes ?: 0) > 5) BigDelay else SmallDelay,
+                    color = (if ((e.delayMinutes ?: 0) > 5) BigDelay else SmallDelay).copy(alpha = alpha),
+                )
+                Text(
+                    e.time,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+                    textDecoration = TextDecoration.LineThrough,
+                )
+            } else {
+                Text(
+                    e.time,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+                    textDecoration = if (e.suppressed) TextDecoration.LineThrough else null,
                 )
             }
         }
@@ -638,30 +675,142 @@ private fun mergeArrivalsDepartures(departures: List<BoardEntry>, arrivals: List
 @Composable
 private fun StationFacilitiesCard(state: Load<pt.carril.app.data.remote.StationFacilities?>?) {
     FlatCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Na estação", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
+        Text("Na estação", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(12.dp))
         when (state) {
             null, is Load.Loading -> Text("A carregar…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             is Load.Error -> Text("Informação indisponível de momento.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             is Load.Ok -> {
-                val f = state.value
-                val list = f?.highlights.orEmpty()
-                if (f == null || list.isEmpty()) {
+                val list = state.value?.grouped.orEmpty()
+                if (list.isEmpty()) {
                     Text("A IP não tem informação de serviços para esta estação.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        list.forEach { Pill(it) }
+                    // Dois por linha: ícone, título e detalhe (ex.: "Bilheteira" / "05:45 às 21:25").
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        list.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                pair.forEach { item -> FacilityCell(item, Modifier.weight(1f)) }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
-                    if (f.reducedMobility.equals("Não", true)) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("Sem acesso para pessoas com mobilidade reduzida.", style = MaterialTheme.typography.bodySmall, color = BigDelay)
-                    }
-                    val extra = listOfNotNull(f.openingHours?.let { "Estação: $it" }, f.line, f.address)
-                    if (extra.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(extra.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text("Fonte: Infraestruturas de Portugal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 6.dp))
+                    Text(
+                        "Fonte: Infraestruturas de Portugal",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FacilityCell(item: pt.carril.app.data.remote.StationFacilities.Item, modifier: Modifier = Modifier) {
+    val icon = when (item.kind) {
+        pt.carril.app.data.remote.StationFacilities.Kind.TICKETS -> Icons.Outlined.ConfirmationNumber
+        pt.carril.app.data.remote.StationFacilities.Kind.ACCESS -> Icons.Outlined.Accessible
+        pt.carril.app.data.remote.StationFacilities.Kind.WC -> Icons.Outlined.Wc
+        pt.carril.app.data.remote.StationFacilities.Kind.WAITING -> Icons.Outlined.EventSeat
+        pt.carril.app.data.remote.StationFacilities.Kind.PARKING -> Icons.Outlined.LocalParking
+        pt.carril.app.data.remote.StationFacilities.Kind.LINKS -> Icons.Outlined.DirectionsBus
+        pt.carril.app.data.remote.StationFacilities.Kind.SHOPS -> Icons.Outlined.Storefront
+        pt.carril.app.data.remote.StationFacilities.Kind.OTHER -> Icons.Outlined.MoreHoriz
+    }
+    Row(modifier, verticalAlignment = Alignment.Top) {
+        Icon(icon, null, Modifier.size(20.dp).padding(top = 1.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            item.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+}
+
+
+private val PanelBg = Color(0xFF0B0B0C)
+private val PanelRow = Color(0xFF17140D)
+private val PanelAmber = Color(0xFFFFB238)
+private val PanelHead = Color(0xFFF2F2F2)
+
+/** Nome do serviço como nos painéis da IP. */
+private fun panelService(c: ServiceCategory): String = when (c) {
+    ServiceCategory.ALFA -> "ALFA"
+    ServiceCategory.IC -> "IC"
+    ServiceCategory.IR -> "IR"
+    ServiceCategory.REGIONAL -> "REGIONAL"
+    ServiceCategory.URBANO -> "SUBURB"
+    ServiceCategory.FERTAGUS -> "FERTAGUS"
+    else -> c.label.uppercase()
+}
+
+/**
+ * Vista de painel: imita os painéis de partidas e chegadas da IP (fundo preto, letras âmbar,
+ * maiúsculas). Uma linha por comboio com hora, destino e linha; por baixo o serviço, o número
+ * e as observações ("NOVA HORA", "SUPRIMIDO").
+ */
+@Composable
+private fun IpPanel(
+    entries: List<BoardItem>,
+    departures: Boolean,
+    platformOf: (BoardEntry) -> String?,
+    onClick: (BoardEntry) -> Unit,
+) {
+    val mono = androidx.compose.ui.text.font.FontFamily.Monospace
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .background(PanelBg, MaterialTheme.shapes.small)
+            .padding(vertical = 10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Text("HORA", Modifier.width(56.dp), color = PanelHead, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+            Text(if (departures) "DESTINO" else "ORIGEM", Modifier.weight(1f), color = PanelHead, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+            Text("LINHA", color = PanelHead, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+        }
+        entries.forEach { (e, isDep, _) ->
+            val expected = e.expectedTime?.takeIf { it != e.time && !e.suppressed }
+            val obs = when {
+                e.suppressed -> "SUPRIMIDO"
+                expected != null -> "NOVA HORA: $expected"
+                e.passed -> if (isDep) "PARTIU" else "CHEGOU"
+                else -> null
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .background(PanelRow, MaterialTheme.shapes.extraSmall)
+                    .clickable { onClick(e) }
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(e.time, Modifier.width(56.dp), color = PanelAmber, fontFamily = mono, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        (if (isDep) e.destinationName else e.originName).uppercase(),
+                        Modifier.weight(1f),
+                        color = PanelAmber,
+                        fontFamily = mono,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(platformOf(e) ?: "", color = PanelAmber, fontFamily = mono, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(56.dp))
+                    Text(
+                        "${panelService(e.category)} ${e.trainNumber}",
+                        Modifier.weight(1f),
+                        color = PanelAmber.copy(alpha = 0.75f),
+                        fontFamily = mono,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                    obs?.let { Text(it, color = PanelAmber, fontFamily = mono, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium) }
                 }
             }
         }

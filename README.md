@@ -28,6 +28,22 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.7
+
+> **Atualizar o Supabase:** volta a correr `supabase/01_schema.sql` (fiabilidade por rota, só CP) e `supabase/03_contribuidor.sql` (hora de partida nas unidades) no SQL Editor. Ambos podem ser corridos de novo sem perder dados.
+
+- **Fiabilidade por rota:** nova página em Fiabilidade → "Por rota", com pesquisa, 7/30/90 dias, filtro por tipo de serviço e ordenação; cada rota abre a lista de comboios com a pontualidade de cada um.
+- Fiabilidade só para comboios de passageiros da CP (sem mercadorias, serviço nem Fertagus).
+- **Contribuições públicas:** ocorrências mostram dia e hora; o histórico de unidades mostra o dia e a hora de partida de cada serviço, do mais recente para o mais antigo.
+- **Estação:** vista de painel ao estilo dos painéis da IP (botão no topo); a hora atualizada aparece em grande e a hora base riscada; nova secção "Na estação" com os serviços em grelha.
+- **Mapa:** selecionar uma estação centra o mapa nela; tocar no mini-mapa de um comboio abre sempre o separador Mapa.
+- Mapa de percurso também para comboios de mercadorias e serviço.
+- Tocar no separador já aberto (Início, Estações, Mais) volta ao topo.
+- **Notificações** redesenhadas: título com destino, próxima paragem e hora, até três linhas quando abertas; passagens em estações substituem a anterior.
+- **Cor dos botões:** escolhe entre verde-azulado (predefinida), azul, violeta ou rosa em Definições.
+- Corrigidos atrasos errados nos comboios Fertagus (ex.: "+7 h 49 min").
+- Novas páginas Sobre e Privacidade; removidos "Último erro" e "Sobre esta versão".
+
 ### Novidades da versão 1.6.2
 
 - Fertagus: composição (curta, 4 carruagens; longa, 8) e ocupação prevista, como no LiveTagus; ao fim de semana e feriados, 4 carruagens e sem ocupação prevista. Posição por GPS quando o LiveTagus a tem, e o aviso "posição estimada" só aparece quando não tem.

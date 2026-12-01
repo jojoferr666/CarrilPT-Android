@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -106,8 +107,18 @@ fun ReliabilityScreen(nav: AppNav) {
                             )
                         }
                     } else {
+                        item {
+                            ListRow(
+                                title = "Por rota",
+                                subtitle = "Pesquisa por estação, filtra por serviço e vê cada comboio da rota",
+                                leading = { Icon(Icons.Outlined.Insights, null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = { nav.go(pt.carril.app.ui.navigation.Routes.RELIABILITY_ROUTES) },
+                            )
+                            RowDivider(72.dp)
+                        }
                         item { SectionHeader("Por serviço", modifier = Modifier.padding(horizontal = 16.dp)) }
-                        items(cats, key = { it.category.name }) { c ->
+                        // Mercadorias e serviço não entram (não são recolhidos).
+                        items(cats.filter { it.category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS }, key = { it.category.name }) { c ->
                             ListRow(
                                 title = c.category.label,
                                 subtitle = "${c.runs} viagens · ${c.trains} comboios" +
