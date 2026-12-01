@@ -170,7 +170,7 @@ fun LiveMapScreen(
     var recenterTick by remember { mutableStateOf(0) }
 
     val visible = remember(live.vehicles, filter) {
-        live.vehicles.filter { filter == null || it.category.name == filter }
+        live.vehicles.filter { filter == null || mapFilterOf(it).key == filter }
     }
     val selected = live.vehicles.firstOrNull { it.key == selectedKey }
     val selectedStation = stations.firstOrNull { it.code == selectedStationCode }
@@ -276,15 +276,15 @@ fun LiveMapScreen(
             }
             Spacer(Modifier.height(8.dp))
             val categories = remember(live.vehicles) {
-                live.vehicles.filter { it.hasPosition && it.status.isRunning }.map { it.category }.distinct().sortedBy { it.ordinal }
+                live.vehicles.filter { it.hasPosition && it.status.isRunning }.map { mapFilterOf(it) }.distinct().sortedBy { it.order }
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     MapChip("Todos", selected = filter == null) { filter = null }
                 }
-                items(categories, key = { it.name }) { cat ->
-                    MapChip(cat.label, selected = filter == cat.name, dot = cat.color) {
-                        filter = if (filter == cat.name) null else cat.name
+                items(categories, key = { it.key }) { cat ->
+                    MapChip(cat.label, selected = filter == cat.key, dot = cat.color) {
+                        filter = if (filter == cat.key) null else cat.key
                     }
                 }
             }
@@ -764,4 +764,20 @@ private fun InfraLegend(mode: InfraMode) {
             Text("Dados do OpenStreetMap (OpenRailwayMap); podem estar incompletos.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+
+/** Filtro do mapa: a categoria do serviço, com os urbanos separados por área (Porto, Coimbra, Lisboa). */
+private data class MapFilter(val key: String, val label: String, val color: androidx.compose.ui.graphics.Color, val order: Int)
+
+private fun mapFilterOf(v: pt.carril.app.data.model.LiveVehicle): MapFilter {
+    val cat = v.category
+    if (cat != pt.carril.app.data.model.ServiceCategory.URBANO) return MapFilter(cat.name, cat.label, cat.color, cat.ordinal * 10)
+    val lat = v.latitude ?: 0.0
+    val (key, label, sub) = when {
+        lat >= 40.75 -> Triple("URBANO_PORTO", "Urbanos Porto", 0)
+        lat >= 39.75 -> Triple("URBANO_COIMBRA", "Urbanos Coimbra", 1)
+        else -> Triple("URBANO_LISBOA", "Urbanos Lisboa", 2)
+    }
+    return MapFilter(key, label, cat.color, cat.ordinal * 10 + sub)
 }

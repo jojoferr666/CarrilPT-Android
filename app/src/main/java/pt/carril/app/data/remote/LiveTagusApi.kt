@@ -1,0 +1,215 @@
+package pt.carril.app.data.remote
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import pt.carril.app.data.model.Entity
+import pt.carril.app.data.model.LiveVehicle
+import pt.carril.app.data.model.StationIds
+import pt.carril.app.data.model.VehicleStatus
+import pt.carril.app.data.rail.LatLon
+import pt.carril.app.util.TimeUtils
+import pt.carril.app.util.arr
+import pt.carril.app.util.bool
+import pt.carril.app.util.double
+import pt.carril.app.util.int
+import pt.carril.app.util.long
+import pt.carril.app.util.obj
+import pt.carril.app.util.parseJson
+import pt.carril.app.util.str
+import java.time.LocalDate
+import java.time.LocalDateTime
+import kotlin.math.atan2
+import kotlin.math.cos
+
+/** Passagem de um comboio Fertagus numa estação (formato da IP, via LiveTagus). */
+data class LtNode(
+    val code: String?,
+    val name: String,
+    /** "HH:mm" */
+    val scheduled: String?,
+    val expected: String?,
+    val passed: Boolean,
+)
+
+/** Comboio Fertagus em circulação segundo o LiveTagus. */
+data class LtTrain(
+    val number: Int,
+    val origin: String,
+    val destination: String,
+    val nodes: List<LtNode>,
+    val situation: String?,
+    val suppressed: Boolean,
+    val occupancy: Int?,
+    val delaySeconds: Int,
+    /** Dia da partida (DataHoraOrigem). */
+    val runDate: LocalDate,
+    /** Hora da partida em segundos desde a meia-noite de [runDate]. */
+    val originSec: Int,
+)
+
+/**
+ * Fertagus em tempo real pelo LiveTagus (livetagus.pt): horas previstas, atrasos e supressões
+ * (/fertagus) e posições reais quando o feed da TML as tem (/mapa). Sem posição real, a
+ * posição é estimada entre a última estação passada e a próxima, pelo horário previsto.
+ */
+class LiveTagusApi {
+    private val headers = mapOf("x-api-key" to API_KEY, "Accept" to "application/json")
+
+    suspend fun snapshot(): Pair<List<LtTrain>, Map<Int, LatLon>> = coroutineScope {
+        val trains = async { parseTrains(Http.get("$BASE/fertagus".toHttpUrl(), headers)) }
+        val pos = async { runCatching { parsePositions(Http.get("$BASE/mapa".toHttpUrl(), headers)) }.getOrDefault(emptyMap()) }
+        trains.await() to pos.await()
+    }
+
+    companion object {
+        const val BASE = "https://api.livetagus.pt"
+        /** Chave pública usada pela própria página livetagus.pt/mapa. */
+        const val API_KEY = "KoKi30rVWuwkF9lqKL6j4mb0VMg3dIXWs6QDHZ3de0G8lC5qvu"
+
+        /** Códigos IP da Fertagus que o resto da app conhece com outro código (CP). */
+        private val ALIASES = mapOf("94-67033" to "94-60004") // Campolide
+
+        fun codeOf(id: Long?): String? = id?.let { StationIds.nodeIdToCode(it) }?.let { ALIASES[it] ?: it }
+
+        private fun hhmm(s: String?): String? = s?.takeIf { it.length >= 5 && it[0].isDigit() }?.take(5)
+
+        fun operationalDate(now: LocalDateTime = TimeUtils.now().toLocalDateTime()): LocalDate =
+            if (now.hour < 5) now.toLocalDate().minusDays(1) else now.toLocalDate()
+
+        fun parseTrains(text: String): List<LtTrain> {
+            val root = parseJson(text).obj() ?: return emptyList()
+            val fallbackDay = operationalDate()
+            val objs = ArrayList<JsonObject>()
+            root.values.forEach { it.obj()?.let(objs::add) }
+            root["extratrains"].obj()?.values?.forEach { it.obj()?.let(objs::add) }
+            return objs.mapNotNull { o ->
+                val number = o.str("id-comboio")?.toIntOrNull() ?: return@mapNotNull null
+                val nodes = o["NodesPassagemComboio"].arr()?.mapNotNull { el ->
+                    val n = el.obj() ?: return@mapNotNull null
+                    LtNode(
+                        code = codeOf(n.long("EstacaoID")),
+                        name = n.str("NomeEstacao").orEmpty(),
+                        scheduled = hhmm(n.str("HoraProgramada")),
+                        expected = hhmm(n.str("HoraPrevista")),
+                        passed = n.bool("ComboioPassou") ?: false,
+                    )
+                } ?: return@mapNotNull null
+                if (nodes.isEmpty()) return@mapNotNull null
+                val situation = o.str("SituacaoComboio")
+                // Atraso: diferença entre a hora prevista e a programada na próxima estação.
+                val next = nodes.firstOrNull { !it.passed } ?: nodes.last()
+                val sch = TimeUtils.parseHHmm(next.scheduled)
+                val exp = TimeUtils.parseHHmm(next.expected)
+                var delay = if (sch != null && exp != null) {
+                    var d = exp.toSecondOfDay() - sch.toSecondOfDay()
+                    if (d < -12 * 3600) d += 86_400
+                    d
+                } else 0
+                if (delay <= 0) delay = (o.int("AtrasoCalculado") ?: 0) * 60
+                // "01/12/2026 00:03"
+                val origin = o.str("DataHoraOrigem")?.let { raw ->
+                    runCatching {
+                        LocalDateTime.parse(raw.trim(), java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+                    }.getOrNull()
+                }
+                val day = origin?.toLocalDate() ?: fallbackDay
+                val originSec = origin?.toLocalTime()?.toSecondOfDay()
+                    ?: TimeUtils.parseHHmm(nodes.first().scheduled)?.toSecondOfDay() ?: 0
+                LtTrain(
+                    number = number,
+                    origin = o.str("Origem") ?: nodes.first().name,
+                    destination = o.str("Destino") ?: nodes.last().name,
+                    nodes = nodes,
+                    situation = situation,
+                    suppressed = situation?.contains("suprim", true) == true,
+                    occupancy = o.int("Ocupacao")?.takeIf { it in 1..3 },
+                    delaySeconds = delay.coerceAtLeast(0),
+                    runDate = day,
+                    originSec = originSec,
+                )
+            }.distinctBy { it.number }
+        }
+
+        fun parsePositions(text: String): Map<Int, LatLon> {
+            val root = parseJson(text).obj() ?: return emptyMap()
+            if (root.str("erro") != null) return emptyMap()
+            return root.mapNotNull { (k, v) ->
+                val o = v.obj() ?: return@mapNotNull null
+                val la = o.double("latitude") ?: return@mapNotNull null
+                val lo = o.double("longitude") ?: return@mapNotNull null
+                (k.toIntOrNull() ?: return@mapNotNull null) to LatLon(la, lo)
+            }.toMap()
+        }
+
+        /** Converte para o modelo comum, com posição real ou estimada. */
+        fun toVehicles(
+            trains: List<LtTrain>,
+            positions: Map<Int, LatLon>,
+            stationPoint: (String) -> LatLon?,
+            now: LocalDateTime = TimeUtils.now().toLocalDateTime(),
+        ): List<LiveVehicle> = trains.map { t ->
+            val days = java.time.temporal.ChronoUnit.DAYS.between(t.runDate, now.toLocalDate()).toInt()
+            val nowSec = now.toLocalTime().toSecondOfDay() + days * 86_400
+            fun sec(n: LtNode): Int? {
+                val tm = TimeUtils.parseHHmm(n.expected ?: n.scheduled) ?: return null
+                var s = tm.toSecondOfDay()
+                // Passou a meia-noite depois de partir.
+                if (s < t.originSec - 12 * 3600) s += 86_400
+                return s
+            }
+            val lastIdx = t.nodes.indexOfLast { it.passed }
+            val last = t.nodes.getOrNull(lastIdx)
+            val next = t.nodes.getOrNull(lastIdx + 1)
+            val status = when {
+                t.suppressed -> VehicleStatus.CANCELLED
+                lastIdx == t.nodes.lastIndex -> VehicleStatus.COMPLETED
+                lastIdx < 0 -> {
+                    val first = sec(t.nodes.first())
+                    if (first != null && nowSec < first - 60) VehicleStatus.NOT_STARTED else VehicleStatus.AT_ORIGIN
+                }
+                next != null && sec(next)?.let { it - nowSec in 0..60 } == true -> VehicleStatus.NEAR_NEXT
+                else -> VehicleStatus.IN_TRANSIT
+            }
+            // Posição: real (TML) ou estimada entre a última estação passada e a próxima.
+            var pos: LatLon? = positions[t.number]
+            var bearing: Double? = null
+            val a = (last ?: t.nodes.first()).code?.let(stationPoint)
+            val b = (next ?: last)?.code?.let(stationPoint)
+            if (a != null && b != null && (a.lat != b.lat || a.lon != b.lon)) {
+                val dx = (b.lon - a.lon) * cos(Math.toRadians(a.lat))
+                val dy = b.lat - a.lat
+                bearing = (Math.toDegrees(atan2(dx, dy)) + 360) % 360
+            }
+            if (pos == null && status.isRunning && a != null) {
+                val ta = last?.let(::sec)
+                val tb = next?.let(::sec)
+                pos = if (b != null && ta != null && tb != null && tb > ta) {
+                    val f = ((nowSec - ta).toDouble() / (tb - ta)).coerceIn(0.0, 1.0)
+                    LatLon(a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f)
+                } else a
+            }
+            LiveVehicle(
+                agencyId = "FT",
+                trainNumber = t.number,
+                runDate = t.runDate.toString(),
+                delaySeconds = t.delaySeconds,
+                speedKmh = null,
+                occupancy = t.occupancy,
+                lastStation = last?.code ?: if (status == VehicleStatus.AT_ORIGIN) t.nodes.first().code else null,
+                latitude = pos?.lat,
+                longitude = pos?.lon,
+                status = status,
+                timestamp = System.currentTimeMillis(),
+                hasDisruptions = t.suppressed,
+                units = emptyList(),
+                service = Entity("FT", "Fertagus"),
+                origin = Entity(t.nodes.first().code ?: t.origin, t.nodes.first().name.ifBlank { t.origin }),
+                destination = Entity(t.nodes.last().code ?: t.destination, t.nodes.last().name.ifBlank { t.destination }),
+                bearing = bearing,
+                platform = null,
+            )
+        }
+    }
+}

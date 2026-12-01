@@ -1,5 +1,8 @@
 package pt.carril.app.data.repo
 
+import pt.carril.app.data.rail.LatLon
+import pt.carril.app.data.remote.LtTrain
+import pt.carril.app.data.remote.LiveTagusApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -151,7 +154,34 @@ class LiveRepository(
     }
 
     /** Posições em tempo real: comboios.live (o feed GTFS-RT fica só para a recolha no Supabase). */
-    private suspend fun fetchVehicles(includeFertagus: Boolean): List<LiveVehicle> = api.vehicles(includeFertagus)
+    private val liveTagus = LiveTagusApi()
+    private val _ftTrains = MutableStateFlow<Map<Int, LtTrain>>(emptyMap())
+    /** Comboios Fertagus do LiveTagus (horas previstas por estação), por número. */
+    val ftTrains: StateFlow<Map<Int, LtTrain>> = _ftTrains.asStateFlow()
+
+    /**
+     * Posições em tempo real: CP pelo comboios.live; Fertagus pelo LiveTagus (não pelo comboios.live).
+     * O feed GTFS-RT da CP fica só para a recolha no Supabase.
+     */
+    private suspend fun fetchVehicles(includeFertagus: Boolean): List<LiveVehicle> = coroutineScope {
+        val cp = async { api.vehicles(false) }
+        val ft = if (includeFertagus) async { runCatching { liveTagus.snapshot() }.getOrNull() } else null
+        val cpList = cp.await()
+        val snap = ft?.await()
+        if (snap == null) return@coroutineScope cpList
+        _ftTrains.value = snap.first.associateBy { it.number }
+        ensureStations()
+        fun point(code: String): LatLon? = station(code)?.let { st ->
+            if (st.latitude != null && st.longitude != null) LatLon(st.latitude, st.longitude) else null
+        }
+        val ftList = LiveTagusApi.toVehicles(snap.first, snap.second, ::point).map { v ->
+            v.copy(
+                origin = v.origin?.let { o -> o.copy(name = stationName(o.code) ?: o.name) },
+                destination = v.destination?.let { d -> d.copy(name = stationName(d.code) ?: d.name) },
+            )
+        }
+        cpList.filter { !it.agencyId.equals("FT", true) } + ftList
+    }
 
     private suspend fun fetchOnce(includeFertagus: Boolean, withStats: Boolean) {
         try {
