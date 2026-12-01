@@ -28,20 +28,6 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
-### Novidades da versão 1.5
-
-- **Fertagus pelo LiveTagus**: posições (GPS real da TML quando existe, senão estimadas), atrasos, horas previstas e supressões vêm de `api.livetagus.pt` (os mesmos pedidos da página livetagus.pt/mapa). O comboios.live deixou de ser usado para a Fertagus. A Fertagus **não tem métricas de fiabilidade**.
-- **Horários da Fertagus no Supabase**: o workflow diário carrega também o GTFS oficial da Fertagus. Os números dos comboios (ex.: 14000) vêm dos horários públicos do LiveTagus.
-- **Unidade do TrainStatus**: a página do comboio mostra a unidade contribuída pela comunidade no trainstatus.pt (ex.: "0457" no 6412), com imagem. Leitura da página pública, sem sessão iniciada.
-- Página do comboio: a **linha** (plataforma) fica alinhada à direita, na linha do nome da estação; deixou de aparecer "Passou" (basta o cinzento e a linha preenchida); **ocupação** atualizada a cada minuto e mostrada mesmo sem posição em tempo real; subestações e pontos técnicos deixaram de aparecer nas estações sem paragem.
-- **Percurso percorrido / por percorrer** num traço contínuo sobre o traçado do GTFS, cortado na posição do comboio (sem falhas entre troços).
-- Mapa: filtros **Urbanos Porto**, **Urbanos Coimbra** e **Urbanos Lisboa**.
-- Quadro "Ambos": um comboio que chega e parte da estação (ex.: IC/AP em Aveiro) aparece **numa só linha** ("Chega 10:12 · parte 10:14").
-- Rede ferroviária **só de Portugal** (cortada na fronteira; já não continua para Tui nem Badajoz) e estimativa do **n.º de vias** revista (entre-eixos ≤ 14 m, ignora resguardos curtos, mais amostras). A cache da rede é renovada automaticamente.
-- **Definições → Último erro**: se a app fechar, o detalhe técnico fica guardado no telemóvel para o copiares e reportares.
-
-**Para atualizar a partir da 1.4.1:** volta a correr `supabase/01_schema.sql` no SQL Editor do Supabase (acrescenta a coluna `agency` e atualiza funções), depois corre o workflow **GTFS → Supabase** em GitHub → Actions → "Run workflow" (não é preciso mudar segredos). O `02_realtime.sql` não mudou.
-
 ### Novidades da versão 1.4.1
 
 - **Tempo real só do comboios.live**; o feed GTFS-RT (worker) passa a ser usado apenas pela recolha no Supabase (fiabilidade e suprimidos).
@@ -270,16 +256,14 @@ app/src/main/java/pt/carril/app/
 | IP — comunicados | `pt-pt/taxonomy/term/446/feed` (RSS "Alertas / Avisos / Condicionamentos") | Inclui avisos rodoviários; a app filtra os ferroviários. |
 | CP — avisos | `cp.pt/avisos` | O site carrega os avisos por JavaScript; a app mostra a página numa vista web. |
 | Mapa | OpenFreeMap (camada `transportation` do OpenMapTiles) | As linhas ferroviárias vêm dos dados do OpenStreetMap. |
-| trainstatus.pt | página inicial e `train/{n}?date=` (HTML) | **Não existe API pública.** As ocorrências e a unidade contribuída de cada comboio são lidas das páginas públicas (cache de 15 min). |
-| LiveTagus | `api.livetagus.pt/fertagus`, `/mapa`; `livetagus.pt/json/fertagus_sentido_*.json` | Tempo real e números dos comboios da Fertagus. A chave `x-api-key` é a pública usada pela página do LiveTagus — pede autorização ao autor antes de publicar. |
-| Fertagus | `fertagus.pt/GTFSTMLzip/Fertagus_GTFS.zip` | Horários (GTFS oficial), carregados diariamente no Supabase. |
+| trainstatus.pt | página inicial (HTML) | **Não existe API pública.** As ocorrências são lidas da página; as secções carregadas dinamicamente podem não aparecer — nesse caso a app mostra os dados do próprio dispositivo. |
 
 - As **contribuições** e o **login de contribuidor** funcionam localmente (não são enviados ao trainstatus.pt, por não existir API). Se o autor do trainstatus.pt disponibilizar uma API, basta implementá-la em `data/remote/TrainStatusWeb.kt`.
 - Comboios de **mercadorias** só aparecem se a IP os devolver no quadro da estação.
-- O tempo real cobre a **CP** (comboios.live) e a **Fertagus** (LiveTagus).
+- O tempo real cobre **CP e Fertagus** (o que o comboios.live disponibiliza).
 - Os **cruzamentos** são uma estimativa: a app procura, em cada paragem, outros comboios na mesma estação a ±6 minutos (no horário da IP). Em via dupla aparecem cruzamentos que não obrigam a esperar.
 - O **histórico de unidades** só inclui o que a app viu (desde que foi instalada) e as contribuições. O histórico completo do trainstatus.pt não é público.
-- **Pede autorização** aos autores do trainstatus.pt, do comboios.live e do LiveTagus antes de publicar a app numa loja.
+- **Pede autorização** aos autores do trainstatus.pt e do comboios.live antes de publicar a app numa loja.
 
 ### Rede ferroviária (OpenStreetMap)
 

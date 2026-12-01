@@ -501,12 +501,6 @@ private fun installLayers(context: Context, style: Style, colors: ColorScheme, d
             Expression.all(
                 Expression.eq(Expression.get("class"), Expression.literal("rail")),
                 Expression.not(Expression.has("service")),
-                // Só a infraestrutura portuguesa (o mapa base tem a rede de toda a Europa).
-                Expression.within(
-                    org.maplibre.geojson.Polygon.fromLngLats(
-                        listOf(pt.carril.app.data.rail.Portugal.OUTLINE.map { (la, lo) -> Point.fromLngLat(lo, la) })
-                    )
-                ),
             )
         )
         // Por cima de todas as camadas do mapa base (estradas, nomes…).

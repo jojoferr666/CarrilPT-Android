@@ -67,7 +67,6 @@ class SupabaseApi(baseUrl: String, private val key: String) {
                 arrSeconds = o.int("arr"),
                 nStops = o.int("n_stops") ?: 0,
                 shapeId = o.str("shape_id"),
-                agencyId = o.str("agency") ?: "CP",
             )
         }
 

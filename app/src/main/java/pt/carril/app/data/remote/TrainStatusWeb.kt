@@ -35,20 +35,6 @@ class TrainStatusWeb(private val baseUrl: String = BASE_URL) {
         )
     }
 
-    /**
-     * Unidade que fez um serviço, segundo as contribuições da comunidade TrainStatus
-     * (página pública trainstatus.pt/train/{n}; não precisa de sessão iniciada).
-     * Devolve null se ninguém contribuiu (a página mostra então o material típico, ex. "UTD 592").
-     */
-    suspend fun contributedUnit(train: Int, date: java.time.LocalDate): String? {
-        val url = baseUrl.toHttpUrl().newBuilder()
-            .addPathSegment("train").addPathSegment(train.toString())
-            .addQueryParameter("date", date.toString())
-            .build()
-        val html = Http.get(url, mapOf("Accept" to "text/html,application/xhtml+xml"))
-        return parseContributedUnit(html)
-    }
-
     /** Texto entre o título de uma secção e o título seguinte. */
     private fun slice(text: String, titles: List<String>): String? {
         val lower = text.lowercase()
@@ -86,16 +72,6 @@ class TrainStatusWeb(private val baseUrl: String = BASE_URL) {
 
     companion object {
         const val BASE_URL = "https://trainstatus.pt/"
-
-        /** Primeiro ícone "tram" seguido do texto da unidade: "0457" (contribuída) ou "UTD 592" (típica). */
-        private val UNIT = Regex(""">\s*tram\s*</span>\s*([^<]{1,30})<""")
-
-        fun parseContributedUnit(html: String): String? {
-            val raw = UNIT.find(html)?.groupValues?.get(1)?.trim()?.replace("&nbsp;", " ")?.trim() ?: return null
-            // Só números de unidade (ex.: "0457", "2296", "592.2xx"); modelos genéricos ficam de fora.
-            val digits = raw.filter { it.isDigit() }
-            return raw.takeIf { digits.length >= 3 && raw.none { it.isLetter() } }
-        }
 
         private val OCCURRENCES = listOf("recent occurrences", "ocorrências recentes", "ocorrencias recentes")
         private val CONTRIBUTIONS = listOf("recent contributions", "contribuições recentes", "contribuicoes recentes")

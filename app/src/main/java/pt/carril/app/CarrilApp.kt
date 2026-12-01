@@ -11,7 +11,6 @@ class CarrilApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        pt.carril.app.util.CrashLog.install(this, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         MapLibre.getInstance(this)
         container = AppContainer(this)
         FollowService.ensureChannels(this)

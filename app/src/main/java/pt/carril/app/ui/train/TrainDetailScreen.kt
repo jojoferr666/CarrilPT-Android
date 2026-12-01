@@ -224,10 +224,6 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
         viewModelScope.launch { _candidates.value = loadCatching { c.timetable.crossingCandidates(number, d) } }
     }
 
-    private val _tsUnit = MutableStateFlow<Pair<LocalDate, String?>?>(null)
-    /** Unidade contribuída no TrainStatus para a data escolhida. */
-    val tsUnit: StateFlow<Pair<LocalDate, String?>?> = _tsUnit.asStateFlow()
-
     private val _occupancy = MutableStateFlow<Int?>(null)
     val occupancy: StateFlow<Int?> = _occupancy.asStateFlow()
 
@@ -242,7 +238,6 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
     private var job: Job? = null
 
     init {
-        pt.carril.app.util.CrashLog.lastScreen = "comboio $number"
         c.railNetwork.ensure()
         viewModelScope.launch {
             combine(_schedule, c.railNetwork.graph, c.live.stations, _gtfs) { sch, g, st, gt -> listOf(sch, g, st, gt) }
@@ -332,16 +327,7 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                 }
             }
         }
-        // Ocupação (comboios.live /api/trips): só existe enquanto o comboio circula, por isso é
-        // pedida de novo a cada minuto; mantém-se o último valor conhecido.
-        viewModelScope.launch {
-            while (isActive) {
-                if (_date.value == _runningDate.value || _date.value == TimeUtils.today()) {
-                    runCatching { c.rail.tripOccupancy(number) }.getOrNull()?.let { _occupancy.value = it }
-                }
-                delay(60_000)
-            }
-        }
+        viewModelScope.launch { _occupancy.value = c.rail.tripOccupancy(number) }
         // Atualiza o horário (atrasos previstos) a cada minuto enquanto o ecrã está aberto.
         viewModelScope.launch {
             while (isActive) {
@@ -367,24 +353,16 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
             val result = loadCatching { c.rail.train(number, d) }
             if (!(silent && result is Load.Error)) _schedule.value = result
         }
-        if (!silent && _tsUnit.value?.first != d) viewModelScope.launch {
-            _tsUnit.value = d to c.rail.contributedUnit(number, d)
-        }
         if (!silent && c.timetable.enabled) {
             _gtfs.value = null
             _candidates.value = null
-            viewModelScope.launch {
-                val g = c.timetable.trip(number, d)
-                _gtfs.value = g
-                // Sem métricas de fiabilidade para a Fertagus (só a CP é recolhida).
-                val fertagus = g?.category == ServiceCategory.FERTAGUS || c.live.ftTrains.value.containsKey(number)
-                if (_reliability.value == null && !fertagus) {
-                    val r = runCatching { c.timetable.trainReliability(number) }.getOrNull()
-                    val s = runCatching { c.timetable.trainStationDelays(number) }.getOrDefault(emptyList())
-                    _reliability.value = r to s
-                }
-            }
+            viewModelScope.launch { _gtfs.value = c.timetable.trip(number, d) }
             loadCandidates(force = true)
+            if (_reliability.value == null) viewModelScope.launch {
+                val r = runCatching { c.timetable.trainReliability(number) }.getOrNull()
+                val s = runCatching { c.timetable.trainStationDelays(number) }.getOrDefault(emptyList())
+                _reliability.value = r to s
+            }
         }
         c.live.refresh()
     }
@@ -411,7 +389,6 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val allLive by vm.allVehicles.collectAsStateWithLifecycle()
     val notify = pt.carril.app.ui.follow.rememberFollowController()
     val occupancy by vm.occupancy.collectAsStateWithLifecycle()
-    val tsUnit by vm.tsUnit.collectAsStateWithLifecycle()
     val local by vm.local.collectAsStateWithLifecycle()
     val settings = LocalSettings.current
     val context = LocalContext.current
@@ -512,13 +489,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
             // Cabeçalho
             item {
                 when {
-                    sched != null -> {
-                        ScheduleHeader(sched, category)
-                        if (liveVehicle == null) occupancyLabel(occupancy)?.let { (label, color) ->
-                            Spacer(Modifier.height(8.dp))
-                            Pill(label, color = color)
-                        }
-                    }
+                    sched != null -> ScheduleHeader(sched, category)
                     liveVehicle != null -> LiveOnlyHeader(liveVehicle)
                     schedule is Load.Loading -> LoadingState(label = "A obter horário…")
                     schedule is Load.Error -> {
@@ -544,10 +515,8 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     val lastDate = local.history.firstOrNull()?.date
                     val lastUnits = lastDate?.let { d -> local.history.filter { it.date == d }.map { it.unit }.distinct() }.orEmpty()
                     val liveUnits = liveVehicle?.units.orEmpty()
-                    val tsU = tsUnit?.takeIf { it.first == date }?.second
                     val choice: Pair<List<FleetUnit>, String>? = when {
                         liveUnits.isNotEmpty() -> ids(liveUnits) to "Em tempo real · comboios.live"
-                        tsU != null -> ids(listOf(tsU)) to "Contribuição da comunidade · TrainStatus"
                         contrib != null -> ids(contrib.units) to "Contribuição"
                         seenToday.isNotEmpty() -> ids(seenToday) to "Visto hoje em tempo real"
                         lastDate != null && lastUnits.isNotEmpty() ->
@@ -571,7 +540,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
             if (liveVehicle != null) {
                 item {
                     SectionHeader("Em tempo real", caption = liveState.updatedAt?.let {
-                        "Atualizado ${TimeUtils.relative(it)} · " + if (liveVehicle.agencyId.equals("FT", true)) "Fertagus · LiveTagus" else "CP · comboios.live"
+                        "Atualizado ${TimeUtils.relative(it)} · " + if (liveVehicle.agencyId.equals("FT", true)) "posição estimada (comboios.live)" else "CP (GTFS-RT) e comboios.live"
                     })
                     val split = remember(path, progress, liveVehicle.latitude, liveVehicle.longitude) {
                         runCatching { splitRoute(path, progress, liveVehicle) }.getOrNull()
@@ -696,8 +665,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     }
                     if (i == sched.stops.lastIndex) return@forEachIndexed
                     // Troço i → i+1: estações onde passa sem parar e, se for o caso, o comboio em andamento.
-                    // Subestações e pontos técnicos (sem passageiros) não aparecem; ficam só para os cruzamentos.
-                    val passing = path?.passing?.get(i).orEmpty().filter { !it.passengerless }
+                    val passing = path?.passing?.get(i).orEmpty()
                     val segmentDone = sched.stops[i + 1].passed ||
                         (isToday && liveVehicle != null && (i + 1 <= lastDone || (stoppedAt != null && i < stoppedAt)))
                     val nextName = sched.stops[i + 1].name
@@ -716,7 +684,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             PassRow(
                                 name = ps.name,
                                 passed = k < passedCount,
-                                note = "sem paragem",
+                                note = if (ps.passengerless) "sem passageiros" else "sem paragem",
                                 onClick = if (ps.code.startsWith("osm:")) null else ({ nav.station(ps.code) }),
                             )
                         }
@@ -1062,7 +1030,7 @@ private fun StopRow(
         val sch = TimeUtils.parseHHmm(stop.scheduled) ?: return@run null
         TimeUtils.minutesBetween(sch, exp)
     }
-    val dim = state == StopState.PASSED || state == StopState.LAST_PASSED
+    val dim = state == StopState.PASSED
     val textAlpha = if (dim) 0.6f else 1f
     val pulse = rememberInfiniteTransition(label = "stop")
     val pulseAlpha by pulse.animateFloat(
@@ -1147,40 +1115,22 @@ private fun StopRow(
             }
         }
         // Estação
-        Column(Modifier.weight(1f).padding(top = topPad, bottom = 10.dp, end = 12.dp)) {
-            // Nome à esquerda e linha (plataforma) alinhada à direita, na mesma linha.
-            Row(Modifier.fillMaxWidth().height(lineH), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stop.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isFirst || isLast || state == StopState.NEXT || state == StopState.APPROACHING || state == StopState.STOPPED_HERE || state == StopState.AT_ORIGIN) FontWeight.SemiBold else FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = textAlpha),
-                    textDecoration = if (stop.suppressed) TextDecoration.LineThrough else null,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (platform != null) {
-                    Text(
-                        "Linha $platform",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = when {
-                            platformChanged -> SmallDelay
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = textAlpha)
-                        },
-                        fontWeight = if (platformChanged) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 12.dp),
-                    )
-                }
-            }
+        Column(Modifier.weight(1f).padding(top = topPad, bottom = 10.dp)) {
+            Text(
+                stop.name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (isFirst || isLast || state == StopState.NEXT || state == StopState.APPROACHING || state == StopState.STOPPED_HERE || state == StopState.AT_ORIGIN) FontWeight.SemiBold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = textAlpha),
+                textDecoration = if (stop.suppressed) TextDecoration.LineThrough else null,
+            )
             val note = when {
                 stop.suppressed -> "Paragem suprimida"
                 state == StopState.AT_ORIGIN -> "Na estação de partida" + (departsAt?.let { " · parte às $it" } ?: "")
                 state == StopState.STOPPED_HERE -> "Parado nesta estação"
                 state == StopState.APPROACHING -> "A aproximar-se"
                 state == StopState.NEXT -> "Próxima paragem"
-                platformChanged -> "Mudança de linha (prevista $plannedPlatform)"
+                state == StopState.LAST_PASSED -> "Passou"
+                state == StopState.PASSED -> "Passou"
                 else -> null
             }
             if (note != null) {
@@ -1195,6 +1145,14 @@ private fun StopRow(
                     },
                 )
             }
+            if (platform != null) {
+                Text(
+                    if (platformChanged) "Linha $platform (prevista $plannedPlatform)" else "Linha $platform",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (platformChanged) SmallDelay else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (platformChanged) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
             crossings.forEach { cr ->
                 CrossingLine(cr, liveDelayOf(cr.otherTrain), myDelaySeconds, onClick = { onTrain(cr.otherTrain) })
             }
@@ -1205,55 +1163,37 @@ private fun StopRow(
 /** Percurso pela via dividido em já percorrido e por percorrer (sem linhas retas entre paragens). */
 data class SplitRoute(val done: List<List<LatLng>>, val ahead: List<List<LatLng>>, val all: List<LatLng>)
 
-/**
- * Divide o percurso (traçado do GTFS ou rede OSM) num único traço contínuo "já percorrido" e
- * noutro "por percorrer", cortado na posição do comboio projetada sobre o traçado.
- * Os troços sem via conhecida são ligados em linha reta para não deixar falhas.
- */
 private fun splitRoute(path: TrainPath?, progress: TrainProgress, v: LiveVehicle?): SplitRoute? {
     val p = path ?: return null
     if (p.routedSegments == 0) return null
-    val all = ArrayList<LatLng>()
-    val start = IntArray(p.segments.size)
-    p.segments.forEachIndexed { i, seg ->
-        val pts = seg.map { LatLng(it.lat, it.lon) }
-        val first = pts.firstOrNull()
-        start[i] = if (first != null && all.isNotEmpty() && all.last() == first) all.lastIndex else all.size
-        pts.forEach { if (all.lastOrNull() != it) all += it }
-    }
-    if (all.size < 2) return null
-    fun end(i: Int) = if (i + 1 < start.size) start[i + 1] else all.lastIndex
-    val pos = v?.takeIf { it.hasPosition }?.let { LatLng(it.latitude!!, it.longitude!!) }
+    val done = ArrayList<List<LatLng>>()
+    val ahead = ArrayList<List<LatLng>>()
     val cur = progress.currentIndex
     val last = progress.lastIndex
-    var here: LatLng? = null
-    val cut: Int = when {
-        cur != null -> if (cur < start.size) start[cur] else all.lastIndex
-        last != null && last >= start.size -> all.lastIndex
-        last != null -> {
-            val a = start[last]
-            val b = end(last).coerceAtLeast(a)
-            if (pos == null) a else {
-                var best = a
-                var bestD = Double.MAX_VALUE
-                for (k in a..b) {
-                    val d = RailGraph.distance(pos.latitude, pos.longitude, all[k].latitude, all[k].longitude)
-                    if (d < bestD) { bestD = d; best = k }
+    val pos = v?.takeIf { it.hasPosition }?.let { LatLon(it.latitude!!, it.longitude!!) }
+    p.segments.forEachIndexed { i, seg ->
+        // Troço sem via conhecida (só as duas pontas): não se desenha a linha reta.
+        if (seg.size <= 2) return@forEachIndexed
+        val pts = seg.map { LatLng(it.lat, it.lon) }
+        when {
+            cur != null -> if (i < cur) done += pts else ahead += pts
+            last != null && i < last -> done += pts
+            last != null && i == last -> {
+                val k = pos?.let { p.indexNear(i, it) }
+                if (k == null || pos == null) ahead += pts
+                else {
+                    val here = LatLng(pos.lat, pos.lon)
+                    done += pts.subList(0, k + 1) + here
+                    ahead += listOf(here) + pts.subList((k + 1).coerceAtMost(pts.size), pts.size)
                 }
-                if (bestD < 2_000) here = pos
-                best
             }
+            else -> ahead += pts
         }
-        else -> 0
     }
-    val c = cut.coerceIn(0, all.lastIndex)
-    val done = all.subList(0, c + 1).toMutableList().apply { here?.let { add(it) } }
-    val ahead = (listOfNotNull(here) + all.subList(c, all.size))
-    return SplitRoute(
-        listOf(done).filter { it.size >= 2 },
-        listOf(ahead).filter { it.size >= 2 },
-        all,
-    )
+    // Enquadramento: todo o percurso pela via (estável entre atualizações de posição).
+    val all = p.segments.filter { it.size > 2 }.flatten().map { LatLng(it.lat, it.lon) }
+    if (all.size < 2) return null
+    return SplitRoute(done.filter { it.size >= 2 }, ahead.filter { it.size >= 2 }, all)
 }
 
 @Composable

@@ -209,20 +209,8 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
                     }
                     r.endObject()
                     if (type == "way" && ids.size >= 2 && ids.size == lats.size && lats.none { it.isNaN() }) {
-                        // Corta a via na fronteira: só fica a parte em Portugal (ex.: pontes de Valença e do Caia).
-                        val ms = leadingInt(tags["maxspeed"]); val tr = leadingInt(tags["tracks"])
-                        var from = -1
-                        for (k in 0..ids.size) {
-                            val inside = k < ids.size && Portugal.contains(lats[k].toDouble(), lons[k].toDouble())
-                            if (inside && from < 0) from = k
-                            if (!inside && from >= 0) {
-                                if (k - from >= 2) out.add(
-                                    Way(ids.copyOfRange(from, k), lats.subList(from, k).toFloatArray(), lons.subList(from, k).toFloatArray(), ms, tr)
-                                )
-                                from = -1
-                            }
-                        }
-                    } else if (type == "node" && !nodeLat.isNaN() && !nodeLon.isNaN() && Portugal.contains(nodeLat.toDouble(), nodeLon.toDouble())) {
+                        out.add(Way(ids, lats.toFloatArray(), lons.toFloatArray(), leadingInt(tags["maxspeed"]), leadingInt(tags["tracks"])))
+                    } else if (type == "node" && !nodeLat.isNaN() && !nodeLon.isNaN()) {
                         val name = tags["name"]
                         val kind = tags["railway"]
                         if (!name.isNullOrBlank() && kind != null) points.add(OpPoint(name, nodeLat, nodeLon, kind))
@@ -273,19 +261,15 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
         }
 
     companion object {
-        private const val CACHE_VERSION = 3
+        private const val CACHE_VERSION = 2
 
-        /**
-         * Via larga e métrica em serviço (sem ramais de serviço, feixes e resguardos), só dentro de
-         * Portugal continental: a área administrativa de Portugal exclui Espanha (Tui, Badajoz…).
-         */
+        /** Via larga e métrica em serviço (sem ramais de serviço, feixes e resguardos). */
         private val QUERY = """
-            [out:json][timeout:150];
-            area["ISO3166-1"="PT"]["admin_level"="2"]->.pt;
+            [out:json][timeout:120];
             (
-              way["railway"="rail"][!"service"](area.pt)(36.8,-9.6,42.2,-6.15);
-              way["railway"="narrow_gauge"][!"service"](area.pt)(36.8,-9.6,42.2,-6.15);
-              node["railway"~"^(station|halt|service_station)$"]["name"]["station"!~"subway|light_rail|monorail|funicular|tram"](area.pt)(36.8,-9.6,42.2,-6.15);
+              way["railway"="rail"][!"service"](36.8,-9.6,42.35,-6.1);
+              way["railway"="narrow_gauge"][!"service"](36.8,-9.6,42.35,-6.1);
+              node["railway"~"^(station|halt|service_station)$"]["name"]["station"!~"subway|light_rail|monorail|funicular|tram"](36.8,-9.6,42.35,-6.1);
             );
             out body geom;
         """.trimIndent()
@@ -432,19 +416,11 @@ class RailGraph private constructor(
             }
             val mLat = 110_540.0
             fun mLon(la: Double) = 111_320.0 * cos(Math.toRadians(la))
-            // Comprimento de cada via: as muito curtas são quase sempre resguardos/linhas de estação
-            // e não devem transformar uma via única em dupla.
-            val wayLen = DoubleArray(ways.size) { wi ->
-                val w = ways[wi]
-                var l = 0.0
-                for (k in 0 until w.ids.size - 1) l += distance(w.lat[k].toDouble(), w.lon[k].toDouble(), w.lat[k + 1].toDouble(), w.lon[k + 1].toDouble())
-                l
-            }
             val out = IntArray(ways.size)
             ways.forEachIndexed { wi, w ->
                 val nSeg = w.ids.size - 1
                 if (nSeg < 1) { out[wi] = w.tracks; return@forEachIndexed }
-                val samples = (0 until 12).map { (it * nSeg) / 12 }.distinct()
+                val samples = (0 until 6).map { (it * nSeg) / 6 }.distinct()
                 val counts = ArrayList<Int>()
                 for (k in samples) {
                     val la1 = w.lat[k].toDouble(); val lo1 = w.lon[k].toDouble()
@@ -462,7 +438,6 @@ class RailGraph private constructor(
                             val ow = segWay[s]
                             if (ow == wi || ow in others) return@forEach
                             val o = ways[ow]; val ok = segK[s]
-                            if (wayLen[ow] < 600 && o.tracks <= 1) return@forEach
                             val ax = (o.lon[ok] - plo) * ml; val ay = (o.lat[ok] - pla) * mLat
                             val bx = (o.lon[ok + 1] - plo) * ml; val by = (o.lat[ok + 1] - pla) * mLat
                             val sx = bx - ax; val sy = by - ay
@@ -472,16 +447,14 @@ class RailGraph private constructor(
                             var dAng = abs(atan2(sy, sx) - ang) % Math.PI
                             if (dAng > Math.PI / 2) dAng = Math.PI - dAng
                             if (dAng > Math.toRadians(20.0)) return@forEach
-                            // Projeção dentro do segmento (exclui a continuação da mesma via) e a < 14 m
-                            // (entre-eixos típico 4–6 m; linhas vizinhas diferentes ficam mais afastadas).
+                            // Projeção dentro do segmento (exclui a continuação da mesma via) e a < 22 m
                             val t = (-(ax * sx + ay * sy)) / l2
                             if (t <= 0.02 || t >= 0.98) return@forEach
                             val px = ax + t * sx; val py = ay + t * sy
-                            if (px * px + py * py < 14.0 * 14.0) others.add(ow)
+                            if (px * px + py * py < 22.0 * 22.0) others.add(ow)
                         }
                     }
-                    // Uma via paralela com "tracks=2" conta como duas.
-                    counts.add(1 + others.sumOf { ways[it].tracks.coerceAtLeast(1) })
+                    counts.add(others.size + 1)
                 }
                 val geo = if (counts.isEmpty()) 0 else counts.sorted()[counts.size / 2]
                 out[wi] = maxOf(geo, w.tracks).coerceAtMost(8)
@@ -588,14 +561,11 @@ object TrainRouter {
      * consecutivas, avançando sempre (o traçado pode passar duas vezes perto do mesmo sítio).
      */
     fun fromShape(shape: List<LatLon>, stops: List<Stop>, stations: List<StationPoint>, graph: RailGraph?): TrainPath? {
-        if (shape.size < 2 || stops.size < 2) return null
-        if (stops.first().point == null || stops.last().point == null) return null
+        if (shape.size < 2 || stops.size < 2 || stops.any { it.point == null }) return null
         val idx = IntArray(stops.size)
         var from = 0
-        var located = 0
         for (i in stops.indices) {
-            // Paragem sem coordenadas: fica no mesmo ponto do traçado que a anterior.
-            val p = stops[i].point ?: run { idx[i] = from; null } ?: continue
+            val p = stops[i].point!!
             var best = -1
             var bestD = Double.MAX_VALUE
             var k = from
@@ -606,18 +576,19 @@ object TrainRouter {
                 if (bestD < 150 && d > bestD + 400) break
                 k++
             }
-            if (best >= 0 && bestD <= 3_000) { idx[i] = best; from = best; located++ } else idx[i] = from
+            if (best < 0 || bestD > 1_500) return null
+            idx[i] = best
+            from = best
         }
-        if (located < stops.size / 2 + 1) return null
         val candidates = candidatesWithOsm(stations, graph)
         val stopCodes = stops.mapNotNull { it.code?.let(::normCode) }.toSet()
         val segments = ArrayList<List<LatLon>>()
         val passing = HashMap<Int, List<PassingStation>>()
         for (i in 0 until stops.size - 1) {
             val pts = ArrayList<LatLon>()
-            stops[i].point?.let(pts::add)
+            pts.add(stops[i].point!!)
             for (k in idx[i]..idx[i + 1]) pts.add(shape[k])
-            stops[i + 1].point?.let(pts::add)
+            pts.add(stops[i + 1].point!!)
             segments.add(pts)
             val between = stationsAlong(pts, candidates, stopCodes, lineFilter(stops[i], stops[i + 1]))
             if (between.isNotEmpty()) passing[i] = between
@@ -707,30 +678,5 @@ object TrainRouter {
             )
         }
         return hits.sortedBy { it.first }.map { it.second }.distinctBy { it.name }
-    }
-}
-
-
-/** Contorno simplificado de Portugal continental (lat, lon), para recortar a rede ferroviária. */
-object Portugal {
-    val OUTLINE: List<Pair<Double, Double>> = listOf(
-        41.87 to -8.90, 42.04 to -8.66, 42.10 to -8.40, 42.15 to -8.20, 41.90 to -8.08, 41.86 to -7.92,
-        41.95 to -7.40, 41.93 to -6.95, 41.99 to -6.55, 41.68 to -6.30, 41.57 to -6.20, 41.03 to -6.78,
-        40.60 to -6.835, 40.25 to -6.86, 39.85 to -6.98, 39.66 to -7.53, 39.46 to -7.29, 39.20 to -7.20,
-        38.95 to -7.04, 38.85 to -7.035, 38.60 to -7.27, 38.20 to -6.98, 37.90 to -7.27, 37.55 to -7.52,
-        37.17 to -7.40, 36.90 to -7.90, 36.95 to -9.05, 38.00 to -9.10, 38.70 to -9.60, 39.70 to -9.20,
-        40.80 to -8.75, 41.87 to -8.90,
-    )
-
-    fun contains(lat: Double, lon: Double): Boolean {
-        var inside = false
-        var j = OUTLINE.size - 1
-        for (i in OUTLINE.indices) {
-            val (yi, xi) = OUTLINE[i]
-            val (yj, xj) = OUTLINE[j]
-            if ((yi > lat) != (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside
-            j = i
-        }
-        return inside
     }
 }
