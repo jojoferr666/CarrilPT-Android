@@ -47,6 +47,7 @@ data class UnitSighting(
     companion object {
         const val SOURCE_LIVE = "tempo real"
         const val SOURCE_CONTRIBUTION = "contribuição"
+        const val SOURCE_TRAINSTATUS = "trainstatus.pt"
     }
 }
 

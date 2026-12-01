@@ -434,7 +434,7 @@ fun AboutScreen(nav: AppNav) {
             RowDivider()
             ListRow("LiveTagus", subtitle = "Fertagus em tempo real: posição, atrasos, composição e ocupação prevista", onClick = { openUrl(context, "https://livetagus.pt") })
             RowDivider()
-            ListRow("trainstatus.pt", subtitle = "Ocorrências e unidade indicada em cada comboio", onClick = { openUrl(context, Config.TRAINSTATUS_URL) })
+            ListRow("trainstatus.pt", subtitle = "Ocorrências e unidades indicadas pela comunidade (arquivadas pela CarrilPT)", onClick = { openUrl(context, Config.TRAINSTATUS_URL) })
             RowDivider()
             ListRow("OpenStreetMap · OpenFreeMap", subtitle = "Mapa base e rede ferroviária (ODbL)", onClick = { openUrl(context, Config.OSM_COPYRIGHT_URL) })
         }
@@ -480,6 +480,12 @@ fun PrivacyScreen(nav: AppNav) {
         Paragraph(
             "Só o contribuidor da CarrilPT tem conta. A palavra-passe não fica guardada no telemóvel, só a sessão. As unidades " +
                 "e ocorrências que publica ficam visíveis para todos, com o nome indicado, o dia e a hora."
+        )
+        Heading("Arquivo do trainstatus.pt")
+        Paragraph(
+            "A app do contribuidor guarda na base de dados da CarrilPT as ocorrências e contribuições que o trainstatus.pt " +
+                "mostra publicamente, com o nome do autor, o dia e a hora, para que o histórico não se perca. " +
+                "Para retirar um registo, usa o Contacto."
         )
         Heading("Localização e notificações")
         Paragraph(

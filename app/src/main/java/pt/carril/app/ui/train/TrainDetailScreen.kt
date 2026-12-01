@@ -237,7 +237,12 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
             runCatching { c.contrib.units(number, d, force) }.onSuccess { _carrilUnit.value = d to it }
         }
         viewModelScope.launch { runCatching { c.contrib.occurrences(number) }.onSuccess { _carrilOcc.value = it.take(10) } }
+        viewModelScope.launch { runCatching { c.contrib.trainUnitHistory(number) }.onSuccess { _publicHistory.value = it } }
     }
+
+    private val _publicHistory = MutableStateFlow<List<pt.carril.app.data.remote.UnitContribution>>(emptyList())
+    /** Unidades que fizeram este comboio, guardadas no Supabase (CarrilPT e trainstatus). */
+    val publicHistory: StateFlow<List<pt.carril.app.data.remote.UnitContribution>> = _publicHistory.asStateFlow()
 
     suspend fun saveUnits(model: pt.carril.app.data.model.TrainModel?, units: List<String>) {
         val d = _date.value
@@ -411,7 +416,21 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
             if (!(silent && result is Load.Error)) _schedule.value = result
         }
         if (!silent && _tsUnit.value?.first != d) viewModelScope.launch {
-            _tsUnit.value = d to c.rail.contributedUnit(number, d)
+            val u = c.rail.contributedUnit(number, d)
+            _tsUnit.value = d to u
+            // Guarda a unidade do trainstatus no histórico local, para aparecer em Material circulante.
+            if (u != null && !d.isAfter(TimeUtils.today())) {
+                val s = ((_schedule.value as? Load.Ok)?.value as? TrainSchedule)
+                c.local.recordSightings(listOf(UnitSighting(
+                    unit = pt.carril.app.data.local.LocalStore.normalizeUnit(u),
+                    trainNumber = number,
+                    date = d.toString(),
+                    service = s?.category?.label,
+                    origin = s?.origin,
+                    destination = s?.destination,
+                    source = UnitSighting.SOURCE_TRAINSTATUS,
+                )))
+            }
         }
         if (!silent) loadContrib(d)
         if (!silent && c.timetable.enabled) {
@@ -459,6 +478,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val tsUnit by vm.tsUnit.collectAsStateWithLifecycle()
     val carrilUnit by vm.carrilUnit.collectAsStateWithLifecycle()
     val carrilOcc by vm.carrilOcc.collectAsStateWithLifecycle()
+    val publicHistory by vm.publicHistory.collectAsStateWithLifecycle()
     var editingUnit by rememberSaveable { mutableStateOf(false) }
     var writingOcc by rememberSaveable { mutableStateOf(false) }
     val local by vm.local.collectAsStateWithLifecycle()
@@ -600,7 +620,9 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     val tsU = tsUnit?.takeIf { it.first == date }?.second
                     val choice: Pair<List<FleetUnit>, String>? = when {
                         liveUnits.isNotEmpty() -> ids(liveUnits) to "Em tempo real · comboios.live"
-                        carril != null -> carrilIds(carril) to "Indicado por ${carril.author ?: "CarrilPT"} · CarrilPT"
+                        carril != null -> carrilIds(carril) to
+                            if (carril.fromTrainStatus) "Indicado por ${carril.author ?: "?"} · trainstatus.pt"
+                            else "Indicado por ${carril.author ?: "CarrilPT"} · CarrilPT"
                         tsU != null -> ids(listOf(tsU)) to "Indicado no trainstatus.pt"
                         seenToday.isNotEmpty() -> ids(seenToday) to "Visto hoje em tempo real"
                         lastDate != null && lastUnits.isNotEmpty() ->
@@ -801,7 +823,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 item {
                     SectionHeader(
                         "Ocorrências",
-                        caption = "Escritas pelo contribuidor da CarrilPT",
+                        caption = "CarrilPT e trainstatus.pt",
                         actionLabel = if (settings.isContributor) "Escrever" else null,
                         onAction = { writingOcc = true },
                     )
@@ -817,7 +839,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                                 pt.carril.app.ui.contrib.CarrilOccurrenceRow(
                                     o,
                                     onClick = null,
-                                    trailing = if (settings.isContributor) ({
+                                    trailing = if (settings.isContributor && !o.fromTrainStatus) ({
                                         IconButton(onClick = { vm.deleteOccurrence(o.id) }) {
                                             Icon(Icons.Outlined.DeleteOutline, "Apagar")
                                         }
@@ -833,7 +855,11 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
             // Histórico de material circulante
             item {
                 SectionHeader("Histórico", caption = "Material circulante que fez este comboio")
-                val byDate = local.history.groupBy { it.date }.entries.take(14)
+                // Registos públicos (Supabase) + o que este telemóvel viu em tempo real, por dia.
+                val byDate = (publicHistory.flatMap { h -> h.units.map { h.date.toString() to it } } +
+                    local.history.map { it.date to it.unit })
+                    .groupBy({ it.first }, { it.second })
+                    .entries.sortedByDescending { it.key }.take(30)
                 if (byDate.isEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -855,7 +881,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    list.map { it.unit }.distinct().forEach { u -> Pill(u, onClick = { nav.unit(u) }) }
+                                    list.distinctBy { pt.carril.app.ui.lists.unitKey(it) }.forEach { u -> Pill(u, onClick = { nav.unit(u) }) }
                                 }
                             }
                             if (i < byDate.lastIndex) RowDivider()

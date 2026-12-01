@@ -67,6 +67,15 @@ class ContribRepository(private val api: ContribApi, private val settings: Setti
 
     suspend fun unitHistory(unit: String): List<UnitContribution> = if (enabled) api.unitHistory(unit) else emptyList()
 
+    suspend fun trainUnitHistory(train: Int): List<UnitContribution> = if (enabled) api.trainUnitHistory(train) else emptyList()
+
+    /** Só a app do contribuidor arquiva o trainstatus no Supabase (é a única que pode escrever). */
+    suspend fun archiveTrainStatus(web: pt.carril.app.data.remote.TrainStatusWeb) {
+        if (!enabled || !settings.current.isContributor) return
+        val (occ, units) = web.recentActivity()
+        if (occ.isNotEmpty() || units.isNotEmpty()) api.archiveTrainStatus(token(), occ, units)
+    }
+
     suspend fun setUnits(train: Int, date: LocalDate, units: List<String>, model: String?, dep: String? = null) {
         api.setUnits(token(), train, date, units, model, dep)
         synchronized(unitCache) { unitCache.remove(train to date) }

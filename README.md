@@ -28,6 +28,16 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.7.1
+
+> **Atualizar o Supabase:** corre o novo `supabase/04_trainstatus.sql` no SQL Editor (depois do 03). Pode ser corrido de novo sem perder dados.
+
+- **Arquivo do trainstatus.pt no Supabase:** as ocorrências e as contribuições de unidades que o trainstatus mostra passam a ficar guardadas, com dia e hora de publicação e autor, visíveis para todos.
+  A recolha é feita pela app do contribuidor (com sessão iniciada), de 15 em 15 minutos e sempre que abre as Ocorrências: o trainstatus só devolve estas listas a um browser com sessão.
+- **Ocorrências:** uma só lista (CarrilPT + trainstatus), do mais recente para o mais antigo, com dia e hora. A página de cada comboio mostra as ocorrências desse comboio.
+- **Histórico de unidades:** a página do comboio mostra as unidades que o fizeram, dia a dia; a página da unidade mostra os serviços que fez (CarrilPT e trainstatus).
+- Unidades indicadas no trainstatus contam como "em serviço" no Material circulante enquanto o comboio circula.
+
 ### Novidades da versão 1.7
 
 > **Atualizar o Supabase:** volta a correr `supabase/01_schema.sql` (fiabilidade por rota, só CP) e `supabase/03_contribuidor.sql` (hora de partida nas unidades) no SQL Editor. Ambos podem ser corridos de novo sem perder dados.
@@ -250,6 +260,12 @@ Pela linha de comandos:
 
 O workflow `.github/workflows/android.yml` compila um APK a cada *push* para `main`.
 Descarrega-o em **Actions → Build APK → Artifacts**.
+
+**O "Carregar GTFS no Supabase" não correu sozinho?** Não precisas de o correr à mão todos os dias. Confirma:
+- a pasta `.github` está na **raiz** do repositório (não dentro de uma subpasta como `carrilpt-android/`); se não estiver, o GitHub ignora os workflows agendados;
+- o ficheiro está no ramo principal (`main`); os agendamentos só correm a partir desse ramo;
+- em *Actions*, o workflow não aparece como "disabled" (o GitHub desativa agendamentos ao fim de 60 dias sem atividade no repositório).
+Os agendamentos do GitHub podem atrasar 10–60 minutos; o das 03:10 UTC aparece normalmente até às ~04:00.
 
 ### Alterar a versão da app
 

@@ -303,7 +303,10 @@ fun CarrilOccurrenceRow(o: CarrilOccurrence, onClick: (() -> Unit)?, trailing: (
     }
     ListRow(
         title = o.text,
-        subtitle = listOfNotNull(o.train?.let { "Comboio $it" }, o.station, o.author, whenText).joinToString(" · ").ifBlank { null },
+        subtitle = listOfNotNull(
+            o.train?.let { "Comboio $it" }, o.station, o.author, whenText,
+            if (o.fromTrainStatus) "trainstatus.pt" else "CarrilPT",
+        ).joinToString(" · ").ifBlank { null },
         leading = { Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.primary) },
         trailing = trailing,
         onClick = onClick,

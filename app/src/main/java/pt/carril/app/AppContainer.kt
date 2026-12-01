@@ -33,6 +33,9 @@ class AppContainer(val context: Context) {
     private val ipApi = InfraestruturasApi()
     private val web = TrainStatusWeb()
 
+    /** Arquiva as ocorrências e contribuições recentes do trainstatus (só com sessão de contribuidor). */
+    suspend fun archiveTrainStatus() = contrib.archiveTrainStatus(web)
+
     val live = LiveRepository(liveApi, timetable, local, settings, context.cacheDir, appScope)
     val rail = RailRepository(ipApi, liveApi, web, AlertsApi(), live, timetable)
     val railNetwork = RailNetwork(context.filesDir, appScope)

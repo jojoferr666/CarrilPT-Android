@@ -116,6 +116,7 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
     val carril: StateFlow<List<pt.carril.app.data.remote.CarrilOccurrence>> = _carril.asStateFlow()
 
     fun refreshCarril() = viewModelScope.launch {
+        runCatching { c.archiveTrainStatus() }
         runCatching { c.contrib.occurrences() }.onSuccess { _carril.value = it }
     }
 
@@ -157,25 +158,23 @@ fun OccurrencesScreen(nav: AppNav) {
     ) { padding ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize().padding(padding)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                if (carril.isNotEmpty()) {
-                    item { Header("CarrilPT") }
-                    items(carril, key = { "c-${it.id}" }) { o ->
-                        pt.carril.app.ui.contrib.CarrilOccurrenceRow(
-                            o,
-                            onClick = o.train?.let { n -> { nav.train(n) } },
-                            trailing = if (settings.isContributor) ({
-                                IconButton(onClick = { vm.deleteOccurrence(o.id) }) { Icon(Icons.Outlined.DeleteOutline, "Apagar") }
-                            }) else null,
-                        )
-                        RowDivider(56.dp)
-                    }
-                    item { Header("trainstatus.pt") }
+                // Arquivo público (CarrilPT + trainstatus), com dia e hora, do mais recente para o mais antigo.
+                items(carril, key = { "c-${it.id}" }) { o ->
+                    pt.carril.app.ui.contrib.CarrilOccurrenceRow(
+                        o,
+                        onClick = o.train?.let { n -> { nav.train(n) } },
+                        trailing = if (settings.isContributor && !o.fromTrainStatus) ({
+                            IconButton(onClick = { vm.deleteOccurrence(o.id) }) { Icon(Icons.Outlined.DeleteOutline, "Apagar") }
+                        }) else null,
+                    )
+                    RowDivider(56.dp)
                 }
-                when (val w = web) {
+                // Enquanto o arquivo não tem nada do trainstatus, mostra o que o site tem agora (sem hora).
+                if (carril.none { it.fromTrainStatus }) when (val w = web) {
                     is Load.Loading -> item { LoadingState() }
                     is Load.Error -> item { ErrorState(w.message, onRetry = { vm.refresh() }) }
                     is Load.Ok -> {
-                        if (w.value.occurrences.isEmpty()) {
+                        if (w.value.occurrences.isEmpty() && carril.isEmpty()) {
                             item { MessageState(Icons.Outlined.WarningAmber, "Sem ocorrências", message = "Não há ocorrências registadas de momento.") }
                         }
                         items(w.value.occurrences) { o ->
@@ -197,6 +196,12 @@ fun OccurrencesScreen(nav: AppNav) {
 
 // ---------- Material circulante ----------
 
+/** Unidades indicadas hoje (trainstatus ou contribuições) por comboio, para quando o tempo real não as tem (ex.: Alfa Pendular). */
+private fun unitsToday(sightings: List<pt.carril.app.data.local.UnitSighting>): Map<Int, List<String>> {
+    val today = TimeUtils.today().toString()
+    return sightings.filter { it.date == today }.groupBy({ it.trainNumber }, { it.unit })
+}
+
 /** Chave de comparação: "0365" == "365", "592-123" == "592123", "UQE 3501" == "3501". */
 fun unitKey(raw: String): String =
     raw.uppercase().replace("UQE", "").filter { it.isLetterOrDigit() }.trimStart('0')
@@ -209,9 +214,10 @@ fun RollingStockScreen(nav: AppNav) {
     var query by rememberSaveable { mutableStateOf("") }
     val key = unitKey(query)
 
-    val inService = remember(live.vehicles) {
+    val inService = remember(live.vehicles, local.sightings) {
+        val known = unitsToday(local.sightings)
         live.vehicles.filter { it.status.isRunning }
-            .flatMap { v -> v.units.distinct().map { u -> u to v } }
+            .flatMap { v -> v.units.ifEmpty { known[v.trainNumber].orEmpty() }.distinct().map { u -> u to v } }
             .sortedBy { it.first }
     }
     val recent = remember(local.sightings) {
@@ -292,7 +298,8 @@ fun UnitScreen(nav: AppNav, unit: String) {
     val local by vm.local.collectAsStateWithLifecycle()
     val key = unitKey(unit)
 
-    val current = live.vehicles.filter { v -> v.status.isRunning && v.units.any { unitKey(it) == key } }
+    val known = unitsToday(local.sightings)
+    val current = live.vehicles.filter { v -> v.status.isRunning && v.units.ifEmpty { known[v.trainNumber].orEmpty() }.any { unitKey(it) == key } }
     val history = local.sightings.filter { unitKey(it.unit) == key }.sortedWith(compareByDescending<pt.carril.app.data.local.UnitSighting> { it.date }.thenByDescending { it.seenAt })
     val byDate = history.groupBy { it.date }
     val agency = current.firstOrNull()?.agencyId ?: history.firstOrNull()?.agencyId ?: "CP"
@@ -334,7 +341,7 @@ fun UnitScreen(nav: AppNav, unit: String) {
             }
             if (carrilHistory.isNotEmpty()) {
                 item {
-                    SectionHeader("Indicado pelo contribuidor", caption = "Serviços desta unidade registados na CarrilPT")
+                    SectionHeader("Registos públicos", caption = "Serviços desta unidade indicados na CarrilPT e no trainstatus.pt")
                     FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                         carrilHistory.forEachIndexed { i, h ->
                             ListRow(
@@ -342,7 +349,9 @@ fun UnitScreen(nav: AppNav, unit: String) {
                                 subtitle = listOfNotNull(
                                     TimeUtils.niceDate(h.date) + (h.dep?.let { ", partida às $it" } ?: ""),
                                     h.units.takeIf { it.size > 1 }?.joinToString(" + "),
+                                    h.note,
                                     h.author,
+                                    if (h.fromTrainStatus) "trainstatus.pt" else "CarrilPT",
                                 ).joinToString(" · "),
                                 leading = { Icon(Icons.Outlined.Train, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = { nav.train(h.train, h.date.toString()) },
@@ -383,7 +392,7 @@ fun UnitScreen(nav: AppNav, unit: String) {
                                     if (s.origin != null || s.destination != null) "${s.origin ?: "—"} → ${s.destination ?: "—"}" else null,
                                     if (s.source == pt.carril.app.data.local.UnitSighting.SOURCE_LIVE) {
                                         if (s.lastSeenAt - s.seenAt > 60_000) "visto ${hhmm(s.seenAt)}–${hhmm(s.lastSeenAt)}" else "visto às ${hhmm(s.seenAt)}"
-                                    } else "contribuição",
+                                    } else s.source,
                                 ).joinToString(" · "),
                                 leading = { Icon(Icons.Outlined.Train, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = { nav.train(s.trainNumber, s.date) },

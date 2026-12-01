@@ -33,7 +33,15 @@ data class UnitContribution(
     val author: String?,
     /** Hora de partida do serviço ("HH:mm"), quando conhecida. */
     val dep: String? = null,
-)
+    /** "carril" (contribuidor da CarrilPT) ou "trainstatus" (arquivado do trainstatus.pt). */
+    val source: String = "carril",
+    /** Quando foi indicada (ISO). */
+    val reportedIso: String? = null,
+    /** Nota do trainstatus (ex.: "Us", "Isolada"). */
+    val note: String? = null,
+) {
+    val fromTrainStatus: Boolean get() = source == "trainstatus"
+}
 
 /** Ocorrência escrita pelo contribuidor. */
 data class CarrilOccurrence(
@@ -43,7 +51,10 @@ data class CarrilOccurrence(
     val station: String?,
     val text: String,
     val author: String?,
-)
+    val source: String = "carril",
+) {
+    val fromTrainStatus: Boolean get() = source == "trainstatus"
+}
 
 class AuthException(message: String) : Exception(message)
 
@@ -105,29 +116,41 @@ class ContribApi(baseUrl: String, private val key: String) {
     // ---------- Unidades ----------
 
     suspend fun units(train: Int, date: LocalDate): UnitContribution? {
-        val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
+        val url = "$base/rest/v1/public_units".toHttpUrl().newBuilder()
             .addQueryParameter("train", "eq.$train")
             .addQueryParameter("service_date", "eq.$date")
-            .addQueryParameter("select", "train,service_date,units,model,author,dep")
+            .addQueryParameter("select", UNIT_COLS)
+            .addQueryParameter("order", "source.asc")
             .build()
         return parseUnits(Http.get(url, headers())).firstOrNull()
     }
 
     /** Unidades indicadas num dia (para o histórico de material circulante). */
     suspend fun unitsOn(date: LocalDate): List<UnitContribution> {
-        val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
+        val url = "$base/rest/v1/public_units".toHttpUrl().newBuilder()
             .addQueryParameter("service_date", "eq.$date")
-            .addQueryParameter("select", "train,service_date,units,model,author,dep")
+            .addQueryParameter("select", UNIT_COLS)
             .build()
         return parseUnits(Http.get(url, headers()))
     }
 
     /** Todas as vezes que uma unidade foi indicada (mais recentes primeiro). */
     suspend fun unitHistory(unit: String, limit: Int = 60): List<UnitContribution> {
-        val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
-            .addQueryParameter("units", "cs.{$unit}")
-            .addQueryParameter("select", "train,service_date,units,model,author,dep")
-            .addQueryParameter("order", "service_date.desc,dep.desc.nullslast")
+        val url = "$base/rest/v1/public_units".toHttpUrl().newBuilder()
+            .addQueryParameter("units", "cs.{\"${unit.replace("\"", "")}\"}")
+            .addQueryParameter("select", UNIT_COLS)
+            .addQueryParameter("order", "service_date.desc,dep.desc.nullslast,reported.desc")
+            .addQueryParameter("limit", limit.toString())
+            .build()
+        return parseUnits(Http.get(url, headers()))
+    }
+
+    /** Unidades que fizeram um comboio, dia a dia (mais recentes primeiro). */
+    suspend fun trainUnitHistory(train: Int, limit: Int = 60): List<UnitContribution> {
+        val url = "$base/rest/v1/public_units".toHttpUrl().newBuilder()
+            .addQueryParameter("train", "eq.$train")
+            .addQueryParameter("select", UNIT_COLS)
+            .addQueryParameter("order", "service_date.desc,source.asc")
             .addQueryParameter("limit", limit.toString())
             .build()
         return parseUnits(Http.get(url, headers()))
@@ -143,6 +166,9 @@ class ContribApi(baseUrl: String, private val key: String) {
                 model = o.str("model"),
                 author = o.str("author"),
                 dep = o.str("dep"),
+                source = o.str("source") ?: "carril",
+                reportedIso = o.str("reported"),
+                note = o.str("note"),
             )
         }
 
@@ -169,8 +195,8 @@ class ContribApi(baseUrl: String, private val key: String) {
     // ---------- Ocorrências ----------
 
     suspend fun occurrences(limit: Int = 50, train: Int? = null): List<CarrilOccurrence> {
-        val b = "$base/rest/v1/carril_occurrences".toHttpUrl().newBuilder()
-            .addQueryParameter("select", "id,created,train,station,text,author")
+        val b = "$base/rest/v1/public_occurrences".toHttpUrl().newBuilder()
+            .addQueryParameter("select", "id,created,train,station,text,author,source")
             .addQueryParameter("order", "created.desc")
             .addQueryParameter("limit", limit.toString())
         if (train != null) b.addQueryParameter("train", "eq.$train")
@@ -183,8 +209,44 @@ class ContribApi(baseUrl: String, private val key: String) {
                 station = o.str("station"),
                 text = o.str("text") ?: return@mapNotNull null,
                 author = o.str("author"),
+                source = o.str("source") ?: "carril",
             )
         }
+    }
+
+    /** Arquiva no Supabase o que o trainstatus mostra (repetidos são ignorados). */
+    suspend fun archiveTrainStatus(token: String, occurrences: List<TsOccurrence>, units: List<TsUnit>) {
+        fun iso(lisbon: String) = java.time.LocalDateTime.parse(lisbon.replace(' ', 'T'))
+            .atZone(pt.carril.app.util.TimeUtils.Lisbon).toOffsetDateTime().toString()
+        val h = headers(token) + ("Prefer" to "resolution=ignore-duplicates,return=minimal")
+        if (occurrences.isNotEmpty()) {
+            val body = buildJsonArray {
+                occurrences.forEach { o ->
+                    add(buildJsonObject {
+                        put("train", o.train); put("service_date", o.serviceDate); put("published", iso(o.published))
+                        put("text", o.text.take(1000)); put("author", o.author)
+                    })
+                }
+            }.toString()
+            val url = "$base/rest/v1/ts_occurrences".toHttpUrl().newBuilder().addQueryParameter("on_conflict", "train,published,author").build()
+            Http.send("POST", url, body, h)
+        }
+        if (units.isNotEmpty()) {
+            val body = buildJsonArray {
+                units.forEach { u ->
+                    add(buildJsonObject {
+                        put("train", u.train); put("service_date", u.serviceDate); put("unit", u.unit)
+                        put("note", u.note); put("published", iso(u.published)); put("author", u.author)
+                    })
+                }
+            }.toString()
+            val url = "$base/rest/v1/ts_units".toHttpUrl().newBuilder().addQueryParameter("on_conflict", "train,service_date,unit,published").build()
+            Http.send("POST", url, body, h)
+        }
+    }
+
+    private companion object {
+        const val UNIT_COLS = "train,service_date,units,model,author,dep,source,reported,note"
     }
 
     suspend fun addOccurrence(token: String, text: String, train: Int?, station: String?) {
