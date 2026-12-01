@@ -44,6 +44,21 @@ class InfraestruturasApi(private val baseUrl: String = BASE_URL) {
         return b.build()
     }
 
+    /** Equipamentos e serviços da estação (bilheteira, WC, acessibilidade…), como na página "Estações" da IP. */
+    suspend fun stationFacilities(nodeId: Long): StationFacilities? {
+        val url = "https://servicos.infraestruturasdeportugal.pt/negocios-e-servicos/estacoes/getServicos/$nodeId".toHttpUrl()
+        val r = parseJson(
+            Http.get(url, headers + ("Referer" to "https://servicos.infraestruturasdeportugal.pt/pt-pt/estacoes"))
+        ).obj()?.get("response").obj() ?: return null
+        val items = r["equipamentos"].arr()?.mapNotNull { el ->
+            val o = el.obj() ?: return@mapNotNull null
+            val k = o.str("nodeServiceDescription")?.trim() ?: return@mapNotNull null
+            k to o.str("nodeServiceValue")?.trim().orEmpty()
+        }?.toMap().orEmpty()
+        if (items.isEmpty() && r.str("sDescricaoEstacao") == null) return null
+        return StationFacilities(items, r.str("sAcessoMobilidadeReduzida"), r.str("sHorarioEstacao"), r.str("sLinha"), r.str("sMorada"))
+    }
+
     suspend fun searchStations(query: String): List<IpStation> {
         if (query.isBlank()) return emptyList()
         val root = parseJson(Http.get(url("estacao-nome", query.trim()), headers))
@@ -186,4 +201,40 @@ class InfraestruturasApi(private val baseUrl: String = BASE_URL) {
             }.joinToString(" ")
         }
     }
+}
+
+/** Serviços de uma estação segundo a IP (chave → valor, ex.: "Bilheteira" → "Sim"). */
+data class StationFacilities(
+    val items: Map<String, String>,
+    val reducedMobility: String?,
+    val openingHours: String?,
+    val line: String?,
+    val address: String?,
+) {
+    fun yes(key: String): Boolean = items[key]?.equals("Sim", true) == true
+    fun value(key: String): String? = items[key]?.takeIf { it.isNotBlank() && !it.equals("Não", true) && !it.equals("Sim", true) }
+
+    /** Serviços disponíveis, já com nomes curtos, pela ordem em que interessam a quem viaja. */
+    val highlights: List<String>
+        get() = buildList {
+            if (yes("Bilheteira")) add("Bilheteira" + (value("Horário de funcionamento")?.let { " ($it)" } ?: ""))
+            if (yes("Máquinas de venda automática de bilhetes")) add("Máquinas de bilhetes")
+            if (reducedMobility.equals("Sim", true)) add("Acesso a mobilidade reduzida")
+            if (yes("Instalações sanitárias >> Instalações sanitárias")) add("WC")
+            if ((items["Instalações sanitárias >> N.º de cabines de deficientes"]?.toIntOrNull() ?: 0) > 0) add("WC adaptado")
+            if (yes("Instalações sanitárias >> Fraldários")) add("Fraldário")
+            if (yes("Sala de Espera >> Sala de espera")) add("Sala de espera")
+            if (yes("Informação ao público >> Monitores de partidas /chegadas")) add("Monitores de partidas")
+            if (yes("Parque de estacionamento")) add("Estacionamento")
+            if (yes("Zona de estacionamento de velocípedes >> Existe")) add("Parque de bicicletas")
+            if (yes("Taxis >> Existem")) add("Táxis")
+            if (yes("Autocarros/Eléctricos")) add("Autocarros")
+            if (yes("Metropolitano")) add("Metro")
+            if (yes("Barcos")) add("Barcos")
+            if (yes("ATM")) add("Multibanco")
+            if (yes("Lojas/Zona Comercial")) add("Lojas")
+            if (yes("Possibilidade de acesso à internet")) add("Internet")
+            if (yes("Posto de perdidos e achados")) add("Perdidos e achados")
+            if (yes("Depósito automático de bagagem")) add("Cacifos")
+        }
 }

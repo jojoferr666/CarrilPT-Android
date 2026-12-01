@@ -44,8 +44,7 @@ object Routes {
     const val OCCURRENCES = "occurrences"
     const val ROLLING_STOCK = "rollingstock"
     const val UNIT = "unit/{unit}"
-    const val CONTRIBUTIONS = "contributions"
-    const val CONTRIBUTE = "contribute?train={train}&date={date}"
+    const val FAVORITES = "favorites"
     const val SETTINGS = "settings"
     const val ABOUT = "about"
     const val PRIVACY = "privacy"
@@ -58,13 +57,5 @@ object Routes {
     fun station(code: String) = "station/${Uri.encode(code)}"
     fun trains(mode: TrainListMode) = "trains/${mode.name}"
     fun unit(unit: String) = "unit/${Uri.encode(unit)}"
-    fun contribute(train: Int? = null, date: String? = null): String {
-        val params = buildList {
-            if (train != null) add("train=$train")
-            if (date != null) add("date=$date")
-        }
-        return "contribute" + if (params.isEmpty()) "" else "?" + params.joinToString("&")
-    }
-
     val topLevel = setOf(MAIN)
 }

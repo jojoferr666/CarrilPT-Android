@@ -38,6 +38,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -194,19 +195,25 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
                 else -> LocalDateTime.of(d, now.toLocalTime().withSecond(0).withNano(0))
             }
             val hours = _hours.value
+            // "Agora": pede também as últimas 3 h, para apanhar comboios atrasados que pelo horário
+            // já deviam ter passado mas ainda não passaram (filtrados depois pela hora prevista).
+            val isNow = t == null && d == now.toLocalDate()
+            val fetchStart = if (isNow) now.minusHours(3).withSecond(0).withNano(0) else start
+            val fetchHours = if (isNow) hours + 3 else hours
+            fun finish(b: StationBoard): StationBoard = if (isNow) withEta(b, now, start) else b
             // Passageiros pelo horário GTFS (Supabase); mercadorias e serviço pela IP.
             if (c.timetable.enabled) {
-                val gtfsRows = async { runCatching { gtfsRows(start, hours) }.getOrNull() }
-                val fs = async { if (nodeId != null) loadCatching { c.rail.freightAndService(nodeId, start, hours) } else null }
+                val gtfsRows = async { runCatching { gtfsRows(fetchStart, fetchHours) }.getOrNull() }
+                val fs = async { if (nodeId != null) loadCatching { c.rail.freightAndService(nodeId, fetchStart, fetchHours) } else null }
                 val rows = gtfsRows.await()
                 if (rows != null) {
                     val cancelled = (c.timetable.cancelledToday.value.orEmpty().map { it.train } +
                         c.live.state.value.vehicles.filter { it.status == VehicleStatus.CANCELLED }.map { it.trainNumber }).toSet()
-                    val board = GtfsBoard.build(rows, start, hours, cancelled, name.value)
+                    val board = GtfsBoard.build(rows, fetchStart, fetchHours, cancelled, name.value)
                     val extra = fs.await()
                     _result.value = Load.Ok(
                         BoardResult(
-                            GtfsBoard.merge(board, (extra as? Load.Ok)?.value),
+                            finish(GtfsBoard.merge(board, (extra as? Load.Ok)?.value)),
                             null,
                             (extra as? Load.Error)?.let { "Mercadorias e serviço indisponíveis de momento (IP: ${it.message})." },
                         )
@@ -214,9 +221,9 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
                     return@launch
                 }
             }
-            val ip = if (nodeId != null) loadCatching { c.rail.stationBoard(nodeId, start, hours) } else Load.Error("Estação sem código IP")
+            val ip = if (nodeId != null) loadCatching { c.rail.stationBoard(nodeId, fetchStart, fetchHours) } else Load.Error("Estação sem código IP")
             _result.value = when (ip) {
-                is Load.Ok -> Load.Ok(BoardResult(ip.value, null, null))
+                is Load.Ok -> Load.Ok(BoardResult(finish(ip.value), null, null))
                 is Load.Error -> {
                     // Alternativa: próximos comboios via comboios.live (apenas "agora").
                     val fb = loadCatching { c.rail.liveArrivals(code) }
@@ -228,6 +235,66 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     }
 
     fun toggleFavorite() = viewModelScope.launch { c.local.toggleFavoriteStation(code) }
+
+    private val _facilities = MutableStateFlow<Load<pt.carril.app.data.remote.StationFacilities?>?>(null)
+    /** Serviços da estação segundo a IP (bilheteira, WC, acessibilidade…). */
+    val facilities: StateFlow<Load<pt.carril.app.data.remote.StationFacilities?>?> = _facilities.asStateFlow()
+    private val _freightDay = MutableStateFlow<Pair<LocalDate, Load<Pair<Int, Int>>>?>(null)
+    /** N.º de comboios de mercadorias e de serviço que passam aqui no dia (IP). */
+    val freightDay: StateFlow<Pair<LocalDate, Load<Pair<Int, Int>>>?> = _freightDay.asStateFlow()
+
+    /** Dados da aba "Serviços" (pedidos só quando a aba é aberta). */
+    fun loadServicesTab() {
+        val id = nodeId ?: return
+        if (_facilities.value == null || _facilities.value is Load.Error) viewModelScope.launch {
+            _facilities.value = Load.Loading
+            _facilities.value = loadCatching { c.rail.stationFacilities(id) }
+        }
+        val d = _date.value
+        if (_freightDay.value?.first != d || _freightDay.value?.second is Load.Error) viewModelScope.launch {
+            _freightDay.value = d to Load.Loading
+            _freightDay.value = d to loadCatching {
+                val b = c.rail.freightAndService(id, d.atStartOfDay(), 24)
+                val all = (b.departures + b.arrivals).distinctBy { it.trainNumber }
+                all.count { it.category.group == TrainGroup.FREIGHT } to all.count { it.category.group == TrainGroup.SERVICE }
+            }
+        }
+    }
+
+    /**
+     * Quadro "a partir de agora" pela hora prevista: um comboio cuja hora do horário já passou
+     * continua no quadro enquanto, com o atraso atual, ainda não passou aqui.
+     * Junta também a hora prevista aos comboios atrasados que ainda não têm observação.
+     */
+    private fun withEta(b: StationBoard, now: LocalDateTime, from: LocalDateTime): StationBoard {
+        val live = c.live.state.value.vehicles.filter { it.status.isRunning }.associateBy { it.trainNumber }
+        val zone = TimeUtils.Lisbon
+        val nowSec = now.atZone(zone).toEpochSecond()
+        val fromSec = from.atZone(zone).toEpochSecond()
+        fun eta(e: BoardEntry, at: Long, delay: Int): BoardEntry =
+            if (delay >= 60 && e.expectedTime == null && !e.suppressed) e.copy(
+                observations = "Hora prevista:" + java.time.Instant.ofEpochSecond(at + delay).atZone(zone).toLocalTime().format(TimeUtils.hhmm)
+            ) else e
+        fun keep(e: BoardEntry): BoardEntry? {
+            val at = GtfsBoard.atOf(e) ?: return e
+            val v = live[e.trainNumber]
+            val delay = (v?.delaySeconds ?: 0).coerceAtLeast(0)
+            val passedHere = v != null && StationIds.same(v.lastStation, code) && v.status != VehicleStatus.AT_STATION
+            if (at >= fromSec) return eta(e, at, delay)
+            // Antes da janela: só se, pela hora prevista, ainda não passou.
+            val expectedSec = e.expectedTime?.let { TimeUtils.parseHHmm(it) }?.let { tm ->
+                var x = java.time.Instant.ofEpochSecond(at).atZone(zone).toLocalDate().atTime(tm).atZone(zone).toEpochSecond()
+                if (x < at - 6 * 3600) x += 86_400
+                x
+            } ?: (at + delay)
+            if (e.passed || passedHere || e.suppressed || expectedSec < nowSec - 60) return null
+            return eta(e, at, delay)
+        }
+        return b.copy(
+            departures = b.departures.mapNotNull(::keep),
+            arrivals = b.arrivals.mapNotNull(::keep),
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -245,6 +312,10 @@ fun StationBoardScreen(nav: AppNav, code: String) {
     val platformOf = remember(services) { services.orEmpty().associate { it.train to it.platform } }
 
     var direction by rememberSaveable { mutableStateOf(BoardDirection.DEPARTURES) }
+    var servicesTab by rememberSaveable { mutableStateOf(false) }
+    val facilities by vm.facilities.collectAsStateWithLifecycle()
+    val freightDay by vm.freightDay.collectAsStateWithLifecycle()
+    LaunchedEffect(servicesTab, date) { if (servicesTab) vm.loadServicesTab() }
     var groups by rememberSaveable { mutableStateOf(setOf(TrainGroup.PASSENGERS.name, TrainGroup.FREIGHT.name, TrainGroup.SERVICE.name)) }
     var showDate by rememberSaveable { mutableStateOf(false) }
     var showTime by rememberSaveable { mutableStateOf(false) }
@@ -267,26 +338,34 @@ fun StationBoardScreen(nav: AppNav, code: String) {
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp)) {
+                    // "Serviços" primeiro, depois partidas, chegadas e ambos.
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        val n = BoardDirection.entries.size + 1
+                        SegmentedButton(
+                            selected = servicesTab,
+                            onClick = { servicesTab = true },
+                            shape = SegmentedButtonDefaults.itemShape(0, n),
+                            label = { Text("Serviços", maxLines = 1) },
+                        )
                         BoardDirection.entries.forEachIndexed { i, d ->
                             SegmentedButton(
-                                selected = direction == d,
-                                onClick = { direction = d },
-                                shape = SegmentedButtonDefaults.itemShape(i, BoardDirection.entries.size),
-                                label = { Text(d.label) },
+                                selected = !servicesTab && direction == d,
+                                onClick = { servicesTab = false; direction = d },
+                                shape = SegmentedButtonDefaults.itemShape(i + 1, n),
+                                label = { Text(d.label, maxLines = 1) },
                             )
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill(TimeUtils.niceDate(date), icon = Icons.Outlined.CalendarMonth, onClick = { showDate = true })
-                        Pill(time?.format(TimeUtils.hhmm) ?: "Agora", icon = Icons.Outlined.Schedule, onClick = { showTime = true })
+                        if (!servicesTab) Pill(time?.format(TimeUtils.hhmm) ?: "Agora", icon = Icons.Outlined.Schedule, onClick = { showTime = true })
                         if (time != null || date != TimeUtils.today()) {
                             Pill("Repor para agora", onClick = { vm.setDate(TimeUtils.today()); vm.setTime(null) })
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!servicesTab) Spacer(Modifier.height(8.dp))
+                    if (!servicesTab) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TrainGroup.entries.forEach { g ->
                             FilterChip(
                                 selected = g.name in groups,
@@ -298,8 +377,16 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     Spacer(Modifier.height(4.dp))
                 }
             }
-            services?.takeIf { it.isNotEmpty() }?.let { list ->
-                item { StationServicesCard(list, TimeUtils.niceDate(date)) }
+            if (servicesTab) {
+                item {
+                    StationServicesCard(
+                        services.orEmpty(),
+                        TimeUtils.niceDate(date),
+                        freight = freightDay?.takeIf { it.first == date }?.second,
+                    )
+                }
+                item { StationFacilitiesCard(facilities) }
+                return@LazyColumn
             }
 
             when (val r = result) {
@@ -468,7 +555,7 @@ private fun BoardRow(
 /** Serviços da estação no dia: categorias, linhas, destinos e primeiro/último comboio. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StationServicesCard(list: List<StationService>, dayLabel: String) {
+private fun StationServicesCard(list: List<StationService>, dayLabel: String, freight: Load<Pair<Int, Int>>?) {
     val byCat = list.groupBy { it.category }.toList().sortedBy { it.first.ordinal }
     val lines = list.mapNotNull { it.line }.distinct()
     val destinations = list.mapNotNull { it.destinationName }.groupingBy { it }.eachCount()
@@ -477,7 +564,17 @@ private fun StationServicesCard(list: List<StationService>, dayLabel: String) {
     FlatCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Serviços · ${dayLabel.lowercase()}", style = MaterialTheme.typography.titleSmall)
         Text(
-            "${list.size} comboios param aqui" + if (times.isNotEmpty()) " · primeiro ${gtfsClock(times.first())}, último ${gtfsClock(times.last())}" else "",
+            (if (list.isEmpty()) "Sem comboios de passageiros neste dia" else "${list.size} comboios de passageiros param aqui") +
+                if (times.isNotEmpty()) " · primeiro ${gtfsClock(times.first())}, último ${gtfsClock(times.last())}" else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            when (freight) {
+                null, is Load.Loading -> "Mercadorias e serviço: a consultar a IP…"
+                is Load.Error -> "Mercadorias e serviço: indisponível de momento"
+                is Load.Ok -> "Passam também ${freight.value.first} de mercadorias e ${freight.value.second} de serviço"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -533,4 +630,40 @@ private fun mergeArrivalsDepartures(departures: List<BoardEntry>, arrivals: List
     }
     arrivals.filter { it !in usedArrivals }.forEach { a -> out += BoardItem(a, false) to (GtfsBoard.atOf(a) ?: Long.MAX_VALUE) }
     return out.sortedBy { it.second }.map { it.first }
+}
+
+
+/** Equipamentos da estação (IP): bilheteira, acessibilidade, WC, ligações… */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StationFacilitiesCard(state: Load<pt.carril.app.data.remote.StationFacilities?>?) {
+    FlatCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Na estação", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        when (state) {
+            null, is Load.Loading -> Text("A carregar…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            is Load.Error -> Text("Informação indisponível de momento.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            is Load.Ok -> {
+                val f = state.value
+                val list = f?.highlights.orEmpty()
+                if (f == null || list.isEmpty()) {
+                    Text("A IP não tem informação de serviços para esta estação.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        list.forEach { Pill(it) }
+                    }
+                    if (f.reducedMobility.equals("Não", true)) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Sem acesso para pessoas com mobilidade reduzida.", style = MaterialTheme.typography.bodySmall, color = BigDelay)
+                    }
+                    val extra = listOfNotNull(f.openingHours?.let { "Estação: $it" }, f.line, f.address)
+                    if (extra.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(extra.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("Fonte: Infraestruturas de Portugal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+    }
 }

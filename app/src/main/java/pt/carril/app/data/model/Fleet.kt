@@ -39,6 +39,15 @@ object FleetCatalog {
     val LOC1400_DOURO = TrainModel("LOC 1400", "LOC 1400 + carruagens", "Locomotiva diesel (Linha do Douro)", "loc1400_douro")
     private val UNKNOWN = TrainModel("—", "Unidade", "Modelo desconhecido", null)
 
+    /** Modelos que o contribuidor pode escolher (pela ordem em que aparecem na lista). */
+    val models: List<TrainModel> = listOf(
+        CPA4000, LOC5600_CORAIL, LOC5600_SOREFAME, LOC2600_ARCO, LOC1400_DOURO, UTE2240, UQE2300, UQE2400,
+        UQE3150, UQE3250, UME3400, UQE3500CP, UQE3500FT, UTD592, UDD0450, UDD0350, UDD9630,
+    )
+
+    /** Modelo pelo nome guardado numa contribuição (ex.: "LOC 5600 + Sorefame"). */
+    fun modelNamed(name: String?): TrainModel? = name?.let { n -> models.firstOrNull { it.name.equals(n, true) } }
+
     private val ranges: List<Pair<IntRange, TrainModel>> = listOf(
         4001..4099 to CPA4000,
         2201..2299 to UTE2240,

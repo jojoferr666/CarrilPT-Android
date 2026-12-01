@@ -325,6 +325,25 @@ class RailGraph private constructor(
 
     val size: Int get() = lat.size
 
+    private val byName: Map<String, OpPoint> by lazy { points.associateBy { nameKey(it.name) } }
+
+    /**
+     * Ponto do OSM com este nome (para paragens que não estão na lista de estações de passageiros,
+     * como terminais de mercadorias, bifurcações e estações técnicas).
+     */
+    fun pointNamed(name: String?): LatLon? {
+        val k = nameKey(name ?: return null)
+        if (k.length < 3) return null
+        val p = byName[k] ?: byName[k.removePrefix("bif ").removePrefix("bifurcacao ")]
+            ?: points.firstOrNull { nameKey(it.name).let { n -> n.startsWith(k) || k.startsWith(n) && n.length >= 5 } }
+        return p?.let { LatLon(it.lat, it.lon) }
+    }
+
+    private fun nameKey(s: String): String {
+        val n = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+        return n.replace(Regex("[^a-z0-9]+"), " ").trim()
+    }
+
     /** Nó mais próximo (até [maxMeters]). */
     fun nearest(p: LatLon, maxMeters: Double = 1_500.0): Int? {
         val cy = floor(p.lat / CELL).toLong()
@@ -557,8 +576,11 @@ object TrainRouter {
         val stopCodes = stops.mapNotNull { it.code?.let(::normCode) }.toSet()
         for (i in 0 until stops.size - 1) {
             val a = stops[i].point
-            val b = stops[i + 1].point
-            if (a == null || b == null) { segments.add(listOfNotNull(a, b)); continue }
+            // Paragens sem coordenadas (ex.: pontos de mercadorias): o troço que começa na última
+            // paragem conhecida vai pela via até à seguinte conhecida; os do meio ficam vazios.
+            if (a == null) { segments.add(emptyList()); continue }
+            val b = stops[i + 1].point ?: (i + 2 until stops.size).firstNotNullOfOrNull { stops[it].point }
+            if (b == null) { segments.add(listOf(a)); continue }
             val path = graph?.let { g ->
                 val na = g.nearest(a)
                 val nb = g.nearest(b)

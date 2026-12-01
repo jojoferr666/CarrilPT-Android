@@ -56,6 +56,24 @@ object Http {
             }
         }
 
+    /** Pedido genérico (POST/PATCH/DELETE) com corpo JSON opcional; usado na escrita de contribuições. */
+    suspend fun send(method: String, url: HttpUrl, json: String?, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val body = json?.toRequestBody("application/json".toMediaType())
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .apply { if (json != null) header("Content-Type", "application/json") }
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .method(method, body)
+                .build()
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} em ${url.host}: ${text.take(200)}")
+                text
+            }
+        }
+
     /** Cliente para descargas grandes e lentas (ex.: rede ferroviária do OpenStreetMap). */
     private val slowClient: OkHttpClient by lazy {
         client.newBuilder()

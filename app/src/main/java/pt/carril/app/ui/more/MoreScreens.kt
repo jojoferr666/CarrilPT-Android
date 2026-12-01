@@ -74,7 +74,7 @@ import pt.carril.app.ui.components.FlatCard
 import pt.carril.app.ui.components.ListRow
 import pt.carril.app.ui.components.RowDivider
 import pt.carril.app.ui.components.ScreenScaffold
-import pt.carril.app.ui.lists.ContributorDialog
+import pt.carril.app.ui.contrib.ContributorDialog
 import pt.carril.app.ui.navigation.AppNav
 import pt.carril.app.ui.navigation.Routes
 import pt.carril.app.ui.navigation.TrainListMode
@@ -101,30 +101,29 @@ fun MoreScreen(nav: AppNav) {
         item { Group("Dados") }
         item {
             GroupCard {
+                MoreRow(Icons.Outlined.Star, "Favoritos", "Os teus comboios e estações") { nav.go(Routes.FAVORITES) }
+                RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Train, "Comboios", "Todos os comboios de hoje") { nav.trains(TrainListMode.ALL) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Block, "Comboios suprimidos") { nav.trains(TrainListMode.CANCELED) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Insights, "Fiabilidade", "Pontualidade por serviço e comboios mais atrasados") { nav.go(Routes.RELIABILITY) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.Star, "Comboios especiais") { nav.trains(TrainListMode.SPECIAL) }
-                RowDivider(56.dp)
                 MoreRow(Icons.Outlined.WarningAmber, "Ocorrências", "Reportadas pela comunidade") { nav.go(Routes.OCCURRENCES) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Campaign, "Avisos", "Constrangimentos da IP e avisos da CP") { nav.go(Routes.ALERTS) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.ViewModule, "Material circulante", "Unidades em serviço e histórico") { nav.go(Routes.ROLLING_STOCK) }
-                RowDivider(56.dp)
-                MoreRow(Icons.Outlined.Groups, "Contribuições") { nav.go(Routes.CONTRIBUTIONS) }
+
             }
         }
-        item { Group("Comunidade") }
+        item { Group("Contribuidor") }
         item {
             GroupCard {
                 MoreRow(
                     if (settings.isContributor) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
-                    "Contribuidor",
-                    if (settings.isContributor) "Sessão iniciada como ${settings.contributorName ?: "contribuidor"}" else "Acesso reservado a contribuidores",
+                    "Contribuidor CarrilPT",
+                    if (settings.isContributor) "Sessão iniciada como ${settings.contributorName}" else "Indicar unidades e escrever ocorrências",
                 ) { showLogin = true }
             }
         }
@@ -441,15 +440,15 @@ fun AboutScreen(nav: AppNav) {
                 "• Partidas, chegadas ou ambas numa estação, a partir da hora que escolheres.\n" +
                 "• Mapa em tempo real de todos os comboios, com modo \"seguir\" para acompanhar um comboio.\n" +
                 "• Comboios suprimidos, especiais e atrasados.\n" +
-                "• Ocorrências recentes e contribuições.\n" +
+                "• Ocorrências recentes (CarrilPT e trainstatus.pt).\n" +
                 "• Histórico do material circulante por comboio e por unidade.\n" +
                 "• Tema claro, escuro ou automático."
         )
-        Heading("Contribuições")
+        Heading("Contribuidor")
         Paragraph(
-            "Os contribuidores, com um código pessoal de 10 caracteres, podem registar o material circulante de um comboio " +
-                "e definir um estado personalizado. Só o primeiro grupo de quatro dígitos é lido como número da unidade; " +
-                "unidades de três dígitos levam um zero à esquerda (ex.: 0365)."
+            "O contribuidor da CarrilPT inicia sessão com a conta criada no Supabase do projeto e pode indicar a unidade " +
+                "que fez cada serviço num dia e escrever ocorrências. Toda a gente vê essas contribuições na app. " +
+                "Unidades de três dígitos levam um zero à esquerda (ex.: 0457)."
         )
         Spacer(Modifier.height(4.dp))
         OutlinedButton(onClick = { openUrl(context, Config.REPO_URL) }) { Text("Código-fonte no GitHub") }
@@ -461,16 +460,17 @@ fun AboutScreen(nav: AppNav) {
 @Composable
 fun PrivacyScreen(nav: AppNav) {
     TextPage(nav, "Privacidade") {
-        Paragraph("O CarrilPT não tem contas de utilizador, publicidade nem ferramentas de análise.")
+        Paragraph("O CarrilPT não tem publicidade nem ferramentas de análise. A única conta é a do contribuidor da CarrilPT.")
         Heading("O que fica no teu dispositivo")
         Paragraph(
-            "Favoritos, pesquisas recentes, contribuições, histórico de material circulante e definições são guardados " +
+            "Favoritos, pesquisas recentes, histórico de material circulante e definições são guardados " +
                 "apenas localmente e são apagados se desinstalares a app."
         )
         Heading("Pedidos à internet")
         Paragraph(
-            "Para mostrar informação, a app faz pedidos diretos a infraestruturasdeportugal.pt, comboios.live, trainstatus.pt " +
-                "e tiles.openfreemap.org. Estes serviços podem registar o teu endereço IP como qualquer site."
+            "Para mostrar informação, a app faz pedidos diretos a infraestruturasdeportugal.pt, comboios.live, livetagus.pt, " +
+                "trainstatus.pt, cp.pt, openstreetmap.org, tiles.openfreemap.org e à base de dados Supabase do projeto. " +
+                "Estes serviços podem registar o teu endereço IP como qualquer site."
         )
         Heading("Localização")
         Paragraph("A app não pede nem usa a tua localização.")

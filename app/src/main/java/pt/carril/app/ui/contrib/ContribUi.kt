@@ -1,0 +1,310 @@
+package pt.carril.app.ui.contrib
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import pt.carril.app.data.model.FleetCatalog
+import pt.carril.app.data.model.TrainModel
+import pt.carril.app.data.remote.CarrilOccurrence
+import pt.carril.app.ui.LocalAppContainer
+import pt.carril.app.ui.LocalSettings
+import pt.carril.app.ui.components.ListRow
+import pt.carril.app.util.TimeUtils
+
+/** Iniciar/terminar sessão como contribuidor da CarrilPT (conta do Supabase). */
+@Composable
+fun ContributorDialog(onDismiss: () -> Unit) {
+    val container = LocalAppContainer.current
+    val settings = LocalSettings.current
+    val scope = rememberCoroutineScope()
+    var email by rememberSaveable { mutableStateOf(settings.contributorEmail.orEmpty()) }
+    var password by rememberSaveable { mutableStateOf("") }
+    var busy by rememberSaveable { mutableStateOf(false) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+
+    if (settings.isContributor) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            icon = { Icon(Icons.Outlined.LockOpen, null) },
+            title = { Text("Contribuidor CarrilPT") },
+            text = {
+                Text(
+                    "Sessão iniciada como ${settings.contributorName}" + (settings.contributorEmail?.let { " ($it)" } ?: "") +
+                        ". Podes indicar a unidade de cada comboio (na página do comboio) e escrever ocorrências.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+            dismissButton = {
+                TextButton(onClick = { scope.launch { container.contrib.logout(); onDismiss() } }) { Text("Terminar sessão") }
+            },
+        )
+        return
+    }
+
+    val err = error
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        icon = { Icon(Icons.Outlined.Lock, null) },
+        title = { Text("Contribuidor CarrilPT") },
+        text = {
+            Column {
+                Text(
+                    if (container.contrib.enabled) "Conta de contribuidor da CarrilPT (criada no teu Supabase)."
+                    else "Liga primeiro o Supabase (vê o README) para poderes contribuir.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it.trim(); error = null },
+                    label = { Text("Email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                    shape = MaterialTheme.shapes.small,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    label = { Text("Palavra-passe") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    isError = err != null,
+                    supportingText = if (err != null) ({ Text(err) }) else null,
+                    shape = MaterialTheme.shapes.small,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && container.contrib.enabled && email.contains('@') && password.isNotEmpty(),
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        val r = runCatching { container.contrib.login(email, password) }
+                        busy = false
+                        r.onSuccess { password = ""; onDismiss() }
+                            .onFailure { error = it.message ?: "Não foi possível iniciar sessão." }
+                    }
+                },
+            ) { Text(if (busy) "A entrar…" else "Entrar") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+/** Normaliza números de unidade: "457" → "0457" (unidades de 3 dígitos levam zero à esquerda). */
+fun normalizeUnits(raw: String): List<String> =
+    raw.split(',', ';', '+', '\n', ' ')
+        .map { it.trim().uppercase() }
+        .filter { it.isNotEmpty() }
+        .map { t -> if (t.all { it.isDigit() } && t.length == 3) "0$t" else t }
+        .distinct()
+        .take(6)
+
+/**
+ * Indicar a unidade que faz um serviço: primeiro o modelo (pré-escolhido com o habitual),
+ * depois o número concreto da(s) unidade(s).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun UnitContributionDialog(
+    train: Int,
+    dateLabel: String,
+    initialModel: TrainModel?,
+    initialUnits: List<String>,
+    canDelete: Boolean,
+    onSave: suspend (model: TrainModel?, units: List<String>) -> Unit,
+    onDelete: suspend () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var modelName by rememberSaveable { mutableStateOf(initialModel?.name) }
+    var units by rememberSaveable { mutableStateOf(initialUnits.joinToString(", ")) }
+    var busy by rememberSaveable { mutableStateOf(false) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val parsed = normalizeUnits(units)
+    val model = FleetCatalog.modelNamed(modelName)
+
+    fun run(block: suspend () -> Unit) {
+        busy = true
+        scope.launch {
+            val r = runCatching { block() }
+            busy = false
+            r.onSuccess { onDismiss() }.onFailure { error = it.message ?: "Não foi possível guardar." }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Unidade do comboio $train") },
+        text = {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                Text(dateLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                Text("1. Modelo", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    FleetCatalog.models.forEach { m ->
+                        FilterChip(
+                            selected = modelName == m.name,
+                            onClick = { modelName = if (modelName == m.name) null else m.name },
+                            label = { Text(m.name) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("2. Número da unidade", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = units,
+                    onValueChange = { units = it; error = null },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(model?.code?.let { "ex.: número da $it" } ?: "ex.: 0457") },
+                    supportingText = {
+                        Text(
+                            error ?: if (parsed.isEmpty()) "Em dupla, separa por vírgulas (ex.: 2296, 2297)."
+                            else parsed.joinToString(" + "),
+                        )
+                    },
+                    isError = error != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
+                    shape = MaterialTheme.shapes.small,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && parsed.isNotEmpty(), onClick = { run { onSave(model, parsed) } }) {
+                Text(if (busy) "A guardar…" else "Guardar")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (canDelete) TextButton(enabled = !busy, onClick = { run { onDelete() } }) { Text("Apagar") }
+                TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancelar") }
+            }
+        },
+    )
+}
+
+/** Escrever uma ocorrência (opcionalmente associada a um comboio e a uma estação). */
+@Composable
+fun OccurrenceDialog(
+    initialTrain: Int?,
+    onSave: suspend (text: String, train: Int?, station: String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var text by rememberSaveable { mutableStateOf("") }
+    var train by rememberSaveable { mutableStateOf(initialTrain?.toString().orEmpty()) }
+    var station by rememberSaveable { mutableStateOf("") }
+    var busy by rememberSaveable { mutableStateOf(false) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        icon = { Icon(Icons.Outlined.EditNote, null) },
+        title = { Text("Nova ocorrência") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(280); error = null },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("O que se passa?") },
+                    placeholder = { Text("ex.: Retido em Óbidos por avaria") },
+                    supportingText = { Text(error ?: "${text.length}/280") },
+                    isError = error != null,
+                    minLines = 2,
+                    shape = MaterialTheme.shapes.small,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = train,
+                    onValueChange = { v -> train = v.filter { it.isDigit() }.take(6) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Comboio (opcional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = MaterialTheme.shapes.small,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = station,
+                    onValueChange = { station = it.take(60) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Estação (opcional)") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && text.isNotBlank(), onClick = {
+                busy = true
+                scope.launch {
+                    val r = runCatching { onSave(text, train.toIntOrNull(), station.ifBlank { null }) }
+                    busy = false
+                    r.onSuccess { onDismiss() }.onFailure { error = it.message ?: "Não foi possível guardar." }
+                }
+            }) { Text(if (busy) "A publicar…" else "Publicar") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+/** Linha de uma ocorrência da CarrilPT. */
+@Composable
+fun CarrilOccurrenceRow(o: CarrilOccurrence, onClick: (() -> Unit)?, trailing: (@Composable () -> Unit)? = null) {
+    val whenText = o.createdIso?.let { iso ->
+        runCatching {
+            val t = java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
+            TimeUtils.relative(t)
+        }.getOrNull()
+    }
+    ListRow(
+        title = o.text,
+        subtitle = listOfNotNull(o.train?.let { "Comboio $it" }, o.station, o.author, whenText).joinToString(" · ").ifBlank { null },
+        leading = { Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.primary) },
+        trailing = trailing,
+        onClick = onClick,
+    )
+}

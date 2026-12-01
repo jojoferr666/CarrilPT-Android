@@ -285,6 +285,16 @@ class RailRepository(
 
     suspend fun tripOccupancy(trainNumber: Int): Int? = liveApi.tripOccupancy(trainNumber)
 
+    private val facilitiesCache = HashMap<Long, pt.carril.app.data.remote.StationFacilities?>()
+
+    /** Serviços da estação (IP), guardados em memória enquanto a app está aberta. */
+    suspend fun stationFacilities(nodeId: Long): pt.carril.app.data.remote.StationFacilities? {
+        synchronized(facilitiesCache) { if (facilitiesCache.containsKey(nodeId)) return facilitiesCache[nodeId] }
+        val f = ip.stationFacilities(nodeId)
+        synchronized(facilitiesCache) { facilitiesCache[nodeId] = f }
+        return f
+    }
+
     private val unitCache = HashMap<Pair<Int, LocalDate>, Pair<Long, String?>>()
 
     /** Unidade contribuída no TrainStatus (cache de 15 min para não sobrecarregar o site). */

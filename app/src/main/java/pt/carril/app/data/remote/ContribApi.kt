@@ -1,0 +1,199 @@
+package pt.carril.app.data.remote
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import pt.carril.app.util.arr
+import pt.carril.app.util.int
+import pt.carril.app.util.long
+import pt.carril.app.util.obj
+import pt.carril.app.util.parseJson
+import pt.carril.app.util.str
+import java.time.LocalDate
+
+/** Sessão do contribuidor (Supabase Auth). */
+data class ContribSession(
+    val accessToken: String,
+    val refreshToken: String,
+    /** epoch ms */
+    val expiresAt: Long,
+    val email: String?,
+)
+
+/** Unidade(s) indicadas pelo contribuidor para um comboio num dia. */
+data class UnitContribution(
+    val train: Int,
+    val date: LocalDate,
+    val units: List<String>,
+    val model: String?,
+    val author: String?,
+)
+
+/** Ocorrência escrita pelo contribuidor. */
+data class CarrilOccurrence(
+    val id: Long,
+    val createdIso: String?,
+    val train: Int?,
+    val station: String?,
+    val text: String,
+    val author: String?,
+)
+
+class AuthException(message: String) : Exception(message)
+
+/**
+ * Contribuições da CarrilPT guardadas no Supabase (tabelas do 03_contribuidor.sql).
+ * Leitura com a chave pública; escrita só com a sessão de uma conta registada como contribuidor.
+ */
+class ContribApi(baseUrl: String, private val key: String) {
+    private val base = baseUrl.trim().trimEnd('/')
+    val enabled: Boolean get() = base.startsWith("http") && key.isNotBlank()
+
+    private fun headers(token: String? = null): Map<String, String> = buildMap {
+        put("apikey", key)
+        put("Accept", "application/json")
+        when {
+            token != null -> put("Authorization", "Bearer $token")
+            key.startsWith("eyJ") -> put("Authorization", "Bearer $key")
+        }
+    }
+
+    // ---------- Autenticação ----------
+
+    suspend fun signIn(email: String, password: String): ContribSession {
+        val body = buildJsonObject { put("email", email.trim()); put("password", password) }.toString()
+        val text = try {
+            Http.postJson("$base/auth/v1/token?grant_type=password".toHttpUrl(), body, headers())
+        } catch (e: HttpException) {
+            throw AuthException(if (e.code == 400 || e.code == 401) "Email ou palavra-passe errados." else e.userMessage())
+        }
+        return parseSession(text)
+    }
+
+    suspend fun refresh(refreshToken: String): ContribSession {
+        val body = buildJsonObject { put("refresh_token", refreshToken) }.toString()
+        val text = Http.postJson("$base/auth/v1/token?grant_type=refresh_token".toHttpUrl(), body, headers())
+        return parseSession(text)
+    }
+
+    suspend fun signOut(token: String) {
+        runCatching { Http.send("POST", "$base/auth/v1/logout".toHttpUrl(), "{}", headers(token)) }
+    }
+
+    private fun parseSession(text: String): ContribSession {
+        val o = parseJson(text).obj() ?: throw AuthException("Resposta inválida do servidor.")
+        val access = o.str("access_token") ?: throw AuthException("Sessão inválida.")
+        val refresh = o.str("refresh_token") ?: throw AuthException("Sessão inválida.")
+        val expiresIn = o.long("expires_in") ?: 3600
+        return ContribSession(access, refresh, System.currentTimeMillis() + expiresIn * 1000, o["user"].obj()?.str("email"))
+    }
+
+    /** A conta está registada em carril_contributors? Devolve o nome, ou null se não estiver. */
+    suspend fun contributorName(token: String): String? {
+        val h = headers(token)
+        val ok = Http.postJson("$base/rest/v1/rpc/is_contributor".toHttpUrl(), "{}", h).trim()
+        if (ok != "true") return null
+        return Http.postJson("$base/rest/v1/rpc/contributor_name".toHttpUrl(), "{}", h).trim().trim('"').ifBlank { "CarrilPT" }
+    }
+
+    // ---------- Unidades ----------
+
+    suspend fun units(train: Int, date: LocalDate): UnitContribution? {
+        val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
+            .addQueryParameter("train", "eq.$train")
+            .addQueryParameter("service_date", "eq.$date")
+            .addQueryParameter("select", "train,service_date,units,model,author")
+            .build()
+        return parseUnits(Http.get(url, headers())).firstOrNull()
+    }
+
+    /** Unidades indicadas num dia (para o histórico de material circulante). */
+    suspend fun unitsOn(date: LocalDate): List<UnitContribution> {
+        val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
+            .addQueryParameter("service_date", "eq.$date")
+            .addQueryParameter("select", "train,service_date,units,model,author")
+            .build()
+        return parseUnits(Http.get(url, headers()))
+    }
+
+    /** Todas as vezes que uma unidade foi indicada (mais recentes primeiro). */
+    suspend fun unitHistory(unit: String, limit: Int = 60): List<UnitContribution> {
+        val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
+            .addQueryParameter("units", "cs.{$unit}")
+            .addQueryParameter("select", "train,service_date,units,model,author")
+            .addQueryParameter("order", "service_date.desc")
+            .addQueryParameter("limit", limit.toString())
+            .build()
+        return parseUnits(Http.get(url, headers()))
+    }
+
+    private fun parseUnits(text: String): List<UnitContribution> =
+        (parseJson(text).arr() ?: JsonArray(emptyList())).mapNotNull { el ->
+            val o = el.obj() ?: return@mapNotNull null
+            UnitContribution(
+                train = o.int("train") ?: return@mapNotNull null,
+                date = runCatching { LocalDate.parse(o.str("service_date")) }.getOrNull() ?: return@mapNotNull null,
+                units = o["units"].arr()?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
+                model = o.str("model"),
+                author = o.str("author"),
+            )
+        }
+
+    suspend fun setUnits(token: String, train: Int, date: LocalDate, units: List<String>, model: String?) {
+        val body = buildJsonObject {
+            put("train", train)
+            put("service_date", date.toString())
+            put("units", buildJsonArray { units.forEach { add(it) } })
+            put("model", model)
+        }.toString()
+        val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder().addQueryParameter("on_conflict", "train,service_date").build()
+        Http.send("POST", url, body, headers(token) + ("Prefer" to "resolution=merge-duplicates,return=minimal"))
+    }
+
+    suspend fun deleteUnits(token: String, train: Int, date: LocalDate) {
+        val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder()
+            .addQueryParameter("train", "eq.$train")
+            .addQueryParameter("service_date", "eq.$date")
+            .build()
+        Http.send("DELETE", url, null, headers(token))
+    }
+
+    // ---------- Ocorrências ----------
+
+    suspend fun occurrences(limit: Int = 50, train: Int? = null): List<CarrilOccurrence> {
+        val b = "$base/rest/v1/carril_occurrences".toHttpUrl().newBuilder()
+            .addQueryParameter("select", "id,created,train,station,text,author")
+            .addQueryParameter("order", "created.desc")
+            .addQueryParameter("limit", limit.toString())
+        if (train != null) b.addQueryParameter("train", "eq.$train")
+        return (parseJson(Http.get(b.build(), headers())).arr() ?: JsonArray(emptyList())).mapNotNull { el ->
+            val o = el.obj() ?: return@mapNotNull null
+            CarrilOccurrence(
+                id = o.long("id") ?: return@mapNotNull null,
+                createdIso = o.str("created"),
+                train = o.int("train"),
+                station = o.str("station"),
+                text = o.str("text") ?: return@mapNotNull null,
+                author = o.str("author"),
+            )
+        }
+    }
+
+    suspend fun addOccurrence(token: String, text: String, train: Int?, station: String?) {
+        val body = buildJsonObject {
+            put("text", text.trim())
+            put("train", train)
+            put("station", station?.trim()?.ifBlank { null })
+        }.toString()
+        Http.send("POST", "$base/rest/v1/carril_occurrences".toHttpUrl(), body, headers(token) + ("Prefer" to "return=minimal"))
+    }
+
+    suspend fun deleteOccurrence(token: String, id: Long) {
+        val url = "$base/rest/v1/carril_occurrences".toHttpUrl().newBuilder().addQueryParameter("id", "eq.$id").build()
+        Http.send("DELETE", url, null, headers(token))
+    }
+}

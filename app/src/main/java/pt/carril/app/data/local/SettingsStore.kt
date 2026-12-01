@@ -21,8 +21,9 @@ data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val includeFertagus: Boolean = true,
     val refreshSeconds: Int = 10,
-    val contributorCode: String? = null,
+    /** Nome do contribuidor CarrilPT com sessão iniciada (null = sem sessão). */
     val contributorName: String? = null,
+    val contributorEmail: String? = null,
     val showTrainLabels: Boolean = true,
     val showRailLines: Boolean = true,
     val smoothMarkers: Boolean = true,
@@ -37,7 +38,7 @@ data class Settings(
     val realtimeSource: RealtimeSource = RealtimeSource.GTFS_RT,
     val infraMode: InfraMode = InfraMode.LINES,
 ) {
-    val isContributor: Boolean get() = contributorCode?.length == 10
+    val isContributor: Boolean get() = contributorName != null
 }
 
 /**
@@ -55,8 +56,8 @@ class SettingsStore(context: Context) {
         themeMode = prefs.getString(K_THEME, null)?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
         includeFertagus = prefs.getBoolean(K_FERTAGUS, true),
         refreshSeconds = prefs.getInt(K_REFRESH, 10).coerceIn(5, 60),
-        contributorCode = prefs.getString(K_CODE, null),
-        contributorName = prefs.getString(K_NAME, null),
+        contributorName = prefs.getString(K_NAME, null)?.takeIf { prefs.getString(K_TOKEN_REFRESH, null) != null },
+        contributorEmail = prefs.getString(K_EMAIL, null),
         showTrainLabels = prefs.getBoolean(K_LABELS, true),
         showRailLines = prefs.getBoolean(K_RAIL, true),
         smoothMarkers = prefs.getBoolean(K_SMOOTH, true),
@@ -86,9 +87,24 @@ class SettingsStore(context: Context) {
     fun setRealtimeSource(v: RealtimeSource) = edit { putString(K_RT_SOURCE, v.name) }
     fun setInfraMode(v: InfraMode) = edit { putString(K_INFRA, v.name) }
 
-    fun setContributor(code: String?, name: String?) = edit {
-        if (code.isNullOrBlank()) remove(K_CODE) else putString(K_CODE, code.trim())
-        if (name.isNullOrBlank()) remove(K_NAME) else putString(K_NAME, name.trim())
+    /** Sessão do contribuidor CarrilPT (tokens do Supabase Auth, só neste dispositivo). */
+    fun session(): pt.carril.app.data.remote.ContribSession? {
+        val access = prefs.getString(K_ACCESS, null) ?: return null
+        val refresh = prefs.getString(K_TOKEN_REFRESH, null) ?: return null
+        return pt.carril.app.data.remote.ContribSession(access, refresh, prefs.getLong(K_EXPIRES, 0), prefs.getString(K_EMAIL, null))
+    }
+
+    fun setSession(session: pt.carril.app.data.remote.ContribSession?, name: String? = current.contributorName) = edit {
+        remove(K_CODE) // código local antigo (versões ≤ 1.5)
+        if (session == null) {
+            remove(K_ACCESS); remove(K_TOKEN_REFRESH); remove(K_EXPIRES); remove(K_NAME)
+        } else {
+            putString(K_ACCESS, session.accessToken)
+            putString(K_TOKEN_REFRESH, session.refreshToken)
+            putLong(K_EXPIRES, session.expiresAt)
+            session.email?.let { putString(K_EMAIL, it) }
+            if (name.isNullOrBlank()) remove(K_NAME) else putString(K_NAME, name.trim())
+        }
     }
 
     private companion object {
@@ -97,6 +113,10 @@ class SettingsStore(context: Context) {
         const val K_REFRESH = "refresh"
         const val K_CODE = "contributor_code"
         const val K_NAME = "contributor_name"
+        const val K_ACCESS = "contrib_access"
+        const val K_TOKEN_REFRESH = "contrib_refresh"
+        const val K_EXPIRES = "contrib_expires"
+        const val K_EMAIL = "contrib_email"
         const val K_LABELS = "labels"
         const val K_RAIL = "rail_lines"
         const val K_SMOOTH = "smooth_markers"

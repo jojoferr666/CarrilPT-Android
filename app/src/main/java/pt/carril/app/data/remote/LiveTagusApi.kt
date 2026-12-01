@@ -47,6 +47,8 @@ data class LtTrain(
     val runDate: LocalDate,
     /** Hora da partida em segundos desde a meia-noite de [runDate]. */
     val originSec: Int,
+    /** O LiveTagus está a receber dados em tempo real deste comboio. */
+    val live: Boolean = false,
 )
 
 /**
@@ -128,6 +130,7 @@ class LiveTagusApi {
                     delaySeconds = delay.coerceAtLeast(0),
                     runDate = day,
                     originSec = originSec,
+                    live = o.bool("Live") ?: false,
                 )
             }.distinctBy { it.number }
         }
@@ -162,13 +165,17 @@ class LiveTagusApi {
             val lastIdx = t.nodes.indexOfLast { it.passed }
             val last = t.nodes.getOrNull(lastIdx)
             val next = t.nodes.getOrNull(lastIdx + 1)
+            val firstSec = sec(t.nodes.first())
+            val lastSec = sec(t.nodes.last())
             val status = when {
                 t.suppressed -> VehicleStatus.CANCELLED
                 lastIdx == t.nodes.lastIndex -> VehicleStatus.COMPLETED
-                lastIdx < 0 -> {
-                    val first = sec(t.nodes.first())
-                    if (first != null && nowSec < first - 60) VehicleStatus.NOT_STARTED else VehicleStatus.AT_ORIGIN
-                }
+                // O LiveTagus devolve todos os comboios do dia, incluindo os de ontem que nunca
+                // foram marcados como "passou": fora da janela do horário não estão a circular.
+                lastSec != null && nowSec > lastSec + 15 * 60 -> VehicleStatus.COMPLETED
+                firstSec != null && nowSec < firstSec - 60 -> VehicleStatus.NOT_STARTED
+                lastIdx < 0 && !t.live && firstSec != null && nowSec > firstSec + 10 * 60 -> VehicleStatus.UNKNOWN
+                lastIdx < 0 -> VehicleStatus.AT_ORIGIN
                 next != null && sec(next)?.let { it - nowSec in 0..60 } == true -> VehicleStatus.NEAR_NEXT
                 else -> VehicleStatus.IN_TRANSIT
             }
@@ -194,7 +201,7 @@ class LiveTagusApi {
                 agencyId = "FT",
                 trainNumber = t.number,
                 runDate = t.runDate.toString(),
-                delaySeconds = t.delaySeconds,
+                delaySeconds = if (status.isRunning) t.delaySeconds else 0,
                 speedKmh = null,
                 occupancy = t.occupancy,
                 lastStation = last?.code ?: if (status == VehicleStatus.AT_ORIGIN) t.nodes.first().code else null,

@@ -62,7 +62,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import pt.carril.app.AppContainer
-import pt.carril.app.data.local.Contribution
 import pt.carril.app.data.local.LocalData
 import pt.carril.app.data.local.LocalStore
 import pt.carril.app.data.model.TrainStatusHome
@@ -104,6 +103,7 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
     init { refresh(false) }
 
     fun refresh(force: Boolean = true) {
+        refreshCarril()
         viewModelScope.launch {
             _refreshing.value = force
             _web.value = loadCatching { c.rail.trainStatusHome(force) }
@@ -111,7 +111,23 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    fun delete(id: String) = viewModelScope.launch { c.local.deleteContribution(id) }
+    private val _carril = MutableStateFlow<List<pt.carril.app.data.remote.CarrilOccurrence>>(emptyList())
+    /** Ocorrências escritas pelo contribuidor da CarrilPT. */
+    val carril: StateFlow<List<pt.carril.app.data.remote.CarrilOccurrence>> = _carril.asStateFlow()
+
+    fun refreshCarril() = viewModelScope.launch {
+        runCatching { c.contrib.occurrences() }.onSuccess { _carril.value = it }
+    }
+
+    suspend fun addOccurrence(text: String, train: Int?, station: String?) {
+        c.contrib.addOccurrence(text, train, station)
+        refreshCarril()
+    }
+
+    fun deleteOccurrence(id: Long) = viewModelScope.launch {
+        runCatching { c.contrib.deleteOccurrence(id) }
+        refreshCarril()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,10 +136,41 @@ fun OccurrencesScreen(nav: AppNav) {
     val vm = appViewModel { CommunityViewModel(it) }
     val web by vm.web.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val carril by vm.carril.collectAsStateWithLifecycle()
+    val settings = LocalSettings.current
+    var writing by rememberSaveable { mutableStateOf(false) }
 
-    ScreenScaffold(title = "Ocorrências", subtitle = "Reportadas pela comunidade · trainstatus.pt", onBack = nav::back) { padding ->
+    ScreenScaffold(
+        title = "Ocorrências",
+        subtitle = "CarrilPT e trainstatus.pt",
+        onBack = nav::back,
+        floatingActionButton = {
+            if (settings.isContributor) ExtendedFloatingActionButton(
+                onClick = { writing = true },
+                icon = { Icon(Icons.Outlined.Add, null) },
+                text = { Text("Nova ocorrência") },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+            )
+        },
+    ) { padding ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize().padding(padding)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                if (carril.isNotEmpty()) {
+                    item { Header("CarrilPT") }
+                    items(carril, key = { "c-${it.id}" }) { o ->
+                        pt.carril.app.ui.contrib.CarrilOccurrenceRow(
+                            o,
+                            onClick = o.train?.let { n -> { nav.train(n) } },
+                            trailing = if (settings.isContributor) ({
+                                IconButton(onClick = { vm.deleteOccurrence(o.id) }) { Icon(Icons.Outlined.DeleteOutline, "Apagar") }
+                            }) else null,
+                        )
+                        RowDivider(56.dp)
+                    }
+                    item { Header("trainstatus.pt") }
+                }
                 when (val w = web) {
                     is Load.Loading -> item { LoadingState() }
                     is Load.Error -> item { ErrorState(w.message, onRetry = { vm.refresh() }) }
@@ -140,6 +187,12 @@ fun OccurrencesScreen(nav: AppNav) {
             }
         }
     }
+
+    if (writing) pt.carril.app.ui.contrib.OccurrenceDialog(
+        initialTrain = null,
+        onSave = { t, n, st -> vm.addOccurrence(t, n, st) },
+        onDismiss = { writing = false },
+    )
 }
 
 // ---------- Material circulante ----------
@@ -246,6 +299,10 @@ fun UnitScreen(nav: AppNav, unit: String) {
     val fleet = pt.carril.app.data.model.FleetCatalog.identify(unit, agency)
     val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
     fun hhmm(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(TimeUtils.Lisbon).toLocalTime().format(timeFmt)
+    val container = pt.carril.app.ui.LocalAppContainer.current
+    val carrilHistory by androidx.compose.runtime.produceState(emptyList<pt.carril.app.data.remote.UnitContribution>(), unit) {
+        value = runCatching { container.contrib.unitHistory(unit) }.getOrDefault(emptyList())
+    }
 
     ScreenScaffold(title = "${fleet.model.code} · ${fleet.number}", subtitle = fleet.model.description, onBack = nav::back) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
@@ -271,6 +328,26 @@ fun UnitScreen(nav: AppNav, unit: String) {
                         current.forEachIndexed { i, v ->
                             TrainListRow(v, onClick = { nav.train(v.trainNumber, v.runDate) })
                             if (i < current.lastIndex) RowDivider(72.dp)
+                        }
+                    }
+                }
+            }
+            if (carrilHistory.isNotEmpty()) {
+                item {
+                    SectionHeader("Indicado pelo contribuidor", caption = "Serviços desta unidade registados na CarrilPT")
+                    FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                        carrilHistory.forEachIndexed { i, h ->
+                            ListRow(
+                                title = "Comboio ${h.train}",
+                                subtitle = listOfNotNull(
+                                    TimeUtils.niceDate(h.date),
+                                    h.units.takeIf { it.size > 1 }?.joinToString(" + "),
+                                    h.author,
+                                ).joinToString(" · "),
+                                leading = { Icon(Icons.Outlined.Train, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                onClick = { nav.train(h.train, h.date.toString()) },
+                            )
+                            if (i < carrilHistory.lastIndex) RowDivider(56.dp)
                         }
                     }
                 }
@@ -318,252 +395,6 @@ fun UnitScreen(nav: AppNav, unit: String) {
             }
         }
     }
-}
-
-// ---------- Contribuições ----------
-
-@Composable
-fun ContributionsScreen(nav: AppNav) {
-    val vm = appViewModel { CommunityViewModel(it) }
-    val web by vm.web.collectAsStateWithLifecycle()
-    val local by vm.local.collectAsStateWithLifecycle()
-    val settings = LocalSettings.current
-    var showLogin by rememberSaveable { mutableStateOf(false) }
-
-    ScreenScaffold(
-        title = "Contribuições",
-        subtitle = "Material circulante e estados reportados",
-        onBack = nav::back,
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { if (settings.isContributor) nav.go(Routes.contribute()) else showLogin = true },
-                icon = { Icon(if (settings.isContributor) Icons.Outlined.Add else Icons.Outlined.Lock, null) },
-                text = { Text(if (settings.isContributor) "Contribuir" else "Acesso de contribuidor") },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-            )
-        },
-    ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 96.dp)) {
-            item { Header("Neste dispositivo") }
-            if (local.contributions.isEmpty()) {
-                item {
-                    Text(
-                        "Ainda não fizeste contribuições.",
-                        Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            items(local.contributions, key = { it.id }) { c ->
-                ContributionRow(c, onOpen = { nav.train(c.trainNumber, c.date) }, onDelete = { vm.delete(c.id) })
-                RowDivider()
-            }
-            val remote = (web as? Load.Ok)?.value?.contributions.orEmpty()
-            if (remote.isNotEmpty()) {
-                item { Header("Recentes em trainstatus.pt") }
-                items(remote) { line ->
-                    Text(line, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
-                    RowDivider()
-                }
-            }
-            item {
-                InfoBanner(
-                    "O trainstatus.pt não tem API pública, por isso as tuas contribuições ficam guardadas neste dispositivo " +
-                        "e alimentam o histórico de material circulante da app.",
-                    modifier = Modifier.padding(16.dp),
-                    icon = Icons.Outlined.Info,
-                )
-            }
-        }
-    }
-
-    if (showLogin) ContributorDialog(onDismiss = { showLogin = false })
-}
-
-@Composable
-private fun ContributionRow(c: Contribution, onOpen: () -> Unit, onDelete: () -> Unit) {
-    ListRow(
-        title = "Comboio ${c.trainNumber}" + (c.status?.let { " · $it" } ?: ""),
-        subtitle = listOfNotNull(
-            c.units.takeIf { it.isNotEmpty() }?.joinToString(" + "),
-            runCatching { TimeUtils.niceDate(LocalDate.parse(c.date)) }.getOrDefault(c.date),
-            c.author,
-        ).joinToString(" · "),
-        trailing = { IconButton(onClick = onDelete) { Icon(Icons.Outlined.DeleteOutline, "Apagar") } },
-        onClick = onOpen,
-    )
-}
-
-/** Normaliza as unidades segundo as regras do trainstatus.pt (unidades de 3 dígitos com zero à esquerda). */
-fun normalizeUnits(raw: String): List<String> =
-    raw.split(',', ';', '+', '\n', ' ')
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .map { t -> if (t.all { it.isDigit() } && t.length == 3) "0$t" else LocalStore.normalizeUnit(t) }
-        .distinct()
-
-@Composable
-fun ContributeScreen(nav: AppNav, initialTrain: Int?, initialDate: String?) {
-    val container = LocalAppContainer.current
-    val settings = LocalSettings.current
-    val scope = rememberCoroutineScope()
-    var train by rememberSaveable { mutableStateOf(initialTrain?.toString().orEmpty()) }
-    var dateIso by rememberSaveable { mutableStateOf(initialDate ?: TimeUtils.today().toString()) }
-    var units by rememberSaveable { mutableStateOf("") }
-    var status by rememberSaveable { mutableStateOf("") }
-    var showDate by rememberSaveable { mutableStateOf(false) }
-    var showLogin by rememberSaveable { mutableStateOf(false) }
-
-    val parsedUnits = normalizeUnits(units)
-    val valid = train.toIntOrNull() != null && (parsedUnits.isNotEmpty() || status.isNotBlank())
-
-    ScreenScaffold(title = "Nova contribuição", onBack = nav::back) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-        ) {
-            if (!settings.isContributor) {
-                MessageState(
-                    Icons.Outlined.Lock,
-                    "Acesso reservado a contribuidores",
-                    message = "Introduz o teu código pessoal de 10 caracteres para poderes contribuir.",
-                    actionLabel = "Introduzir código",
-                    onAction = { showLogin = true },
-                )
-            } else {
-                OutlinedTextField(
-                    value = train,
-                    onValueChange = { v -> train = v.filter { it.isDigit() }.take(6) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Número do comboio") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-                    shape = MaterialTheme.shapes.small,
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(onClick = { showDate = true }) {
-                    Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(TimeUtils.niceDate(LocalDate.parse(dateIso)))
-                }
-                Spacer(Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = units,
-                    onValueChange = { units = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Material circulante") },
-                    placeholder = { Text("ex.: 2240, 0365") },
-                    supportingText = { Text("Separa as unidades por vírgulas. Unidades de 3 dígitos levam um zero à esquerda (0365).") },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
-                    shape = MaterialTheme.shapes.small,
-                )
-                if (parsedUnits.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { parsedUnits.take(6).forEach { Pill(it) } }
-                }
-                Spacer(Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = status,
-                    onValueChange = { status = it.take(140) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Estado personalizado (opcional)") },
-                    placeholder = { Text("ex.: Retido em Santarém") },
-                    supportingText = { Text("Fica ativo até submeteres um estado em branco.") },
-                    shape = MaterialTheme.shapes.small,
-                )
-                Spacer(Modifier.height(24.dp))
-                Button(
-                    onClick = {
-                        val n = train.toIntOrNull() ?: return@Button
-                        scope.launch {
-                            container.local.addContribution(
-                                Contribution(
-                                    trainNumber = n,
-                                    date = dateIso,
-                                    units = parsedUnits,
-                                    status = status.trim().ifEmpty { null },
-                                    author = settings.contributorName,
-                                )
-                            )
-                            nav.back()
-                        }
-                    },
-                    enabled = valid,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Guardar contribuição") }
-            }
-        }
-    }
-
-    if (showDate) DatePickerSheet(LocalDate.parse(dateIso), onDismiss = { showDate = false }, onPick = { dateIso = it.toString() })
-    if (showLogin) ContributorDialog(onDismiss = { showLogin = false })
-}
-
-/** Equivalente ao "Login" do trainstatus.pt: código pessoal de 10 caracteres. */
-@Composable
-fun ContributorDialog(onDismiss: () -> Unit) {
-    val container = LocalAppContainer.current
-    val settings = LocalSettings.current
-    val scope = rememberCoroutineScope()
-    var name by rememberSaveable { mutableStateOf(settings.contributorName.orEmpty()) }
-    var code by rememberSaveable { mutableStateOf(settings.contributorCode.orEmpty()) }
-    val valid = code.trim().length == 10
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Lock, null) },
-        title = { Text("Acesso de contribuidor") },
-        text = {
-            Column {
-                Text(
-                    "O acesso é reservado a contribuidores. Pede o teu código pessoal e intransmissível ao responsável do projeto.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    label = { Text("Nome (aparece nas contribuições)") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it.trim().take(10) },
-                    label = { Text("Código (10 caracteres)") },
-                    singleLine = true,
-                    isError = code.isNotEmpty() && !valid,
-                    supportingText = { Text("${code.length}/10") },
-                    shape = MaterialTheme.shapes.small,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = valid, onClick = {
-                scope.launch { container.settings.setContributor(code, name) }
-                onDismiss()
-            }) { Text("Entrar") }
-        },
-        dismissButton = {
-            Row {
-                if (settings.isContributor) {
-                    TextButton(onClick = {
-                        scope.launch { container.settings.setContributor(null, null) }
-                        onDismiss()
-                    }) { Text("Terminar sessão") }
-                }
-                TextButton(onClick = onDismiss) { Text("Cancelar") }
-            }
-        },
-    )
 }
 
 @Composable

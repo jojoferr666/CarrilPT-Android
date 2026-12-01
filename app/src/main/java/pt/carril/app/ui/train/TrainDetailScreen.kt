@@ -42,6 +42,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -224,6 +225,42 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
         viewModelScope.launch { _candidates.value = loadCatching { c.timetable.crossingCandidates(number, d) } }
     }
 
+    private val _carrilUnit = MutableStateFlow<Pair<LocalDate, pt.carril.app.data.remote.UnitContribution?>?>(null)
+    /** Unidade indicada pelo contribuidor da CarrilPT para a data escolhida. */
+    val carrilUnit: StateFlow<Pair<LocalDate, pt.carril.app.data.remote.UnitContribution?>?> = _carrilUnit.asStateFlow()
+    private val _carrilOcc = MutableStateFlow<List<pt.carril.app.data.remote.CarrilOccurrence>>(emptyList())
+    /** Ocorrências da CarrilPT sobre este comboio. */
+    val carrilOcc: StateFlow<List<pt.carril.app.data.remote.CarrilOccurrence>> = _carrilOcc.asStateFlow()
+
+    private fun loadContrib(d: LocalDate, force: Boolean = false) {
+        viewModelScope.launch {
+            runCatching { c.contrib.units(number, d, force) }.onSuccess { _carrilUnit.value = d to it }
+        }
+        viewModelScope.launch { runCatching { c.contrib.occurrences(number) }.onSuccess { _carrilOcc.value = it.take(10) } }
+    }
+
+    suspend fun saveUnits(model: pt.carril.app.data.model.TrainModel?, units: List<String>) {
+        val d = _date.value
+        c.contrib.setUnits(number, d, units, model?.name)
+        loadContrib(d, force = true)
+    }
+
+    suspend fun deleteUnits() {
+        val d = _date.value
+        c.contrib.deleteUnits(number, d)
+        loadContrib(d, force = true)
+    }
+
+    suspend fun addOccurrence(text: String, train: Int?, station: String?) {
+        c.contrib.addOccurrence(text, train, station)
+        loadContrib(_date.value)
+    }
+
+    fun deleteOccurrence(id: Long) = viewModelScope.launch {
+        runCatching { c.contrib.deleteOccurrence(id) }
+        loadContrib(_date.value)
+    }
+
     private val _tsUnit = MutableStateFlow<Pair<LocalDate, String?>?>(null)
     /** Unidade contribuída no TrainStatus para a data escolhida. */
     val tsUnit: StateFlow<Pair<LocalDate, String?>?> = _tsUnit.asStateFlow()
@@ -260,7 +297,10 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                                 val station = c.live.station(stop.nodeId)
                                 TrainRouter.Stop(
                                     stop.stationCode,
-                                    if (station?.latitude != null && station.longitude != null) LatLon(station.latitude, station.longitude) else null,
+                                    // Estação de passageiros (comboios.live) ou, para mercadorias/serviço,
+                                    // o ponto do OSM com o mesmo nome (terminais, bifurcações…).
+                                    if (station?.latitude != null && station.longitude != null) LatLon(station.latitude, station.longitude)
+                                    else g?.pointNamed(stop.name),
                                     station?.railways.orEmpty(),
                                 )
                             }
@@ -370,6 +410,7 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
         if (!silent && _tsUnit.value?.first != d) viewModelScope.launch {
             _tsUnit.value = d to c.rail.contributedUnit(number, d)
         }
+        if (!silent) loadContrib(d)
         if (!silent && c.timetable.enabled) {
             _gtfs.value = null
             _candidates.value = null
@@ -412,6 +453,10 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val notify = pt.carril.app.ui.follow.rememberFollowController()
     val occupancy by vm.occupancy.collectAsStateWithLifecycle()
     val tsUnit by vm.tsUnit.collectAsStateWithLifecycle()
+    val carrilUnit by vm.carrilUnit.collectAsStateWithLifecycle()
+    val carrilOcc by vm.carrilOcc.collectAsStateWithLifecycle()
+    var editingUnit by rememberSaveable { mutableStateOf(false) }
+    var writingOcc by rememberSaveable { mutableStateOf(false) }
     val local by vm.local.collectAsStateWithLifecycle()
     val settings = LocalSettings.current
     val context = LocalContext.current
@@ -539,7 +584,11 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     val agency = liveVehicle?.agencyId ?: if (category == ServiceCategory.FERTAGUS) "FT" else "CP"
                     val routeHint = "${sched?.origin ?: liveVehicle?.origin?.name.orEmpty()} ${sched?.destination ?: liveVehicle?.destination?.name.orEmpty()}"
                     fun ids(units: List<String>) = units.map { FleetCatalog.identify(it, agency, routeHint) }
-                    val contrib = local.contributions.firstOrNull { it.date == dateStr && it.units.isNotEmpty() }
+                    val carril = carrilUnit?.takeIf { it.first == date }?.second
+                    fun carrilIds(cu: pt.carril.app.data.remote.UnitContribution): List<FleetUnit> {
+                        val m = FleetCatalog.modelNamed(cu.model)
+                        return cu.units.map { u -> FleetCatalog.identify(u, agency, routeHint).let { f -> if (m != null) f.copy(model = m) else f } }
+                    }
                     val seenToday = local.history.filter { it.date == dateStr }.map { it.unit }.distinct()
                     val lastDate = local.history.firstOrNull()?.date
                     val lastUnits = lastDate?.let { d -> local.history.filter { it.date == d }.map { it.unit }.distinct() }.orEmpty()
@@ -547,8 +596,8 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     val tsU = tsUnit?.takeIf { it.first == date }?.second
                     val choice: Pair<List<FleetUnit>, String>? = when {
                         liveUnits.isNotEmpty() -> ids(liveUnits) to "Em tempo real · comboios.live"
-                        tsU != null -> ids(listOf(tsU)) to "Contribuição da comunidade · TrainStatus"
-                        contrib != null -> ids(contrib.units) to "Contribuição"
+                        carril != null -> carrilIds(carril) to "Indicado por ${carril.author ?: "CarrilPT"} · CarrilPT"
+                        tsU != null -> ids(listOf(tsU)) to "Indicado no trainstatus.pt"
                         seenToday.isNotEmpty() -> ids(seenToday) to "Visto hoje em tempo real"
                         lastDate != null && lastUnits.isNotEmpty() ->
                             ids(lastUnits) to "Última vez visto: ${runCatching { TimeUtils.niceDate(LocalDate.parse(lastDate)) }.getOrDefault(lastDate)}"
@@ -558,10 +607,18 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             sched?.destination ?: liveVehicle?.destination?.name,
                         )?.let { it to "Composição típica deste serviço (unidade não indicada)" }
                     }
-                    if (choice != null && choice.first.any { it.model.image != null }) {
-                        SectionHeader("Material circulante", caption = choice.second)
-                        FlatCard(Modifier.fillMaxWidth()) {
-                            FleetComposition(choice.first, category.color, onUnitClick = { nav.unit(it) })
+                    val canEdit = settings.isContributor
+                    if ((choice != null && choice.first.any { it.model.image != null }) || canEdit) {
+                        SectionHeader(
+                            "Material circulante",
+                            caption = choice?.second ?: "Unidade não indicada",
+                            actionLabel = if (canEdit) (if (carril != null) "Alterar" else "Indicar unidade") else null,
+                            onAction = { editingUnit = true },
+                        )
+                        if (choice != null && choice.first.any { it.model.image != null }) {
+                            FlatCard(Modifier.fillMaxWidth()) {
+                                FleetComposition(choice.first, category.color, onUnitClick = { nav.unit(it) })
+                            }
                         }
                     }
                 }
@@ -696,8 +753,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     }
                     if (i == sched.stops.lastIndex) return@forEachIndexed
                     // Troço i → i+1: estações onde passa sem parar e, se for o caso, o comboio em andamento.
-                    // Subestações e pontos técnicos (sem passageiros) não aparecem; ficam só para os cruzamentos.
-                    val passing = path?.passing?.get(i).orEmpty().filter { !it.passengerless }
+                    val passing = path?.passing?.get(i).orEmpty()
                     val segmentDone = sched.stops[i + 1].passed ||
                         (isToday && liveVehicle != null && (i + 1 <= lastDone || (stoppedAt != null && i < stoppedAt)))
                     val nextName = sched.stops[i + 1].name
@@ -716,7 +772,8 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             PassRow(
                                 name = ps.name,
                                 passed = k < passedCount,
-                                note = "sem paragem",
+                                // "Sem paragem" está implícito (letra mais pequena); só se assinalam os pontos técnicos.
+                                note = if (ps.passengerless) "técnica" else null,
                                 onClick = if (ps.code.startsWith("osm:")) null else ({ nav.station(ps.code) }),
                             )
                         }
@@ -735,46 +792,35 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 }
             }
 
-            // Contribuições
-            item {
-                SectionHeader(
-                    "Contribuições",
-                    caption = "Material circulante e estado reportados",
-                    actionLabel = if (settings.isContributor) "Contribuir" else null,
-                    onAction = { nav.go(Routes.contribute(number, date.toString())) },
-                )
-                val forDate = local.contributions.filter { it.date == date.toString() }
-                if (forDate.isEmpty()) {
-                    Text(
-                        if (settings.isContributor) "Ainda não há contribuições para este dia."
-                        else "Sem contribuições. Ativa o acesso de contribuidor em Mais › Contribuidor para registares o material circulante.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Ocorrências da CarrilPT sobre este comboio
+            if (carrilOcc.isNotEmpty() || settings.isContributor) {
+                item {
+                    SectionHeader(
+                        "Ocorrências",
+                        caption = "Escritas pelo contribuidor da CarrilPT",
+                        actionLabel = if (settings.isContributor) "Escrever" else null,
+                        onAction = { writingOcc = true },
                     )
-                } else {
-                    FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                        forDate.forEachIndexed { i, c ->
-                            Column(Modifier.padding(16.dp)) {
-                                if (c.units.isNotEmpty()) {
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        c.units.forEach { u -> Pill(u, onClick = { nav.unit(u) }) }
-                                    }
-                                }
-                                c.status?.let {
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Outlined.EditNote, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(it, style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                }
-                                Text(
-                                    listOfNotNull(c.author, TimeUtils.relative(c.createdAt)).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (carrilOcc.isEmpty()) {
+                        Text(
+                            "Sem ocorrências sobre este comboio.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                            carrilOcc.forEachIndexed { i, o ->
+                                pt.carril.app.ui.contrib.CarrilOccurrenceRow(
+                                    o,
+                                    onClick = null,
+                                    trailing = if (settings.isContributor) ({
+                                        IconButton(onClick = { vm.deleteOccurrence(o.id) }) {
+                                            Icon(Icons.Outlined.DeleteOutline, "Apagar")
+                                        }
+                                    }) else null,
                                 )
+                                if (i < carrilOcc.lastIndex) RowDivider()
                             }
-                            if (i < forDate.lastIndex) RowDivider()
                         }
                     }
                 }
@@ -818,6 +864,28 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
 
     if (showDate) {
         DatePickerSheet(initial = date, onDismiss = { showDate = false }, onPick = { vm.setDate(it) })
+    }
+    if (editingUnit) {
+        val cu = carrilUnit?.takeIf { it.first == date }?.second
+        pt.carril.app.ui.contrib.UnitContributionDialog(
+            train = number,
+            dateLabel = TimeUtils.niceDate(date),
+            initialModel = FleetCatalog.modelNamed(cu?.model)
+                ?: cu?.units?.firstOrNull()?.let { FleetCatalog.identify(it).model }?.takeIf { it.image != null }
+                ?: FleetCatalog.typicalFor(category, sched?.origin, sched?.destination)?.firstOrNull()?.model,
+            initialUnits = cu?.units.orEmpty(),
+            canDelete = cu != null,
+            onSave = { m, u -> vm.saveUnits(m, u) },
+            onDelete = { vm.deleteUnits() },
+            onDismiss = { editingUnit = false },
+        )
+    }
+    if (writingOcc) {
+        pt.carril.app.ui.contrib.OccurrenceDialog(
+            initialTrain = number,
+            onSave = { t, n, st -> vm.addOccurrence(t, n, st) },
+            onDismiss = { writingOcc = false },
+        )
     }
 }
 
@@ -1369,7 +1437,7 @@ private fun MetricTile(value: String, label: String, modifier: Modifier = Modifi
 
 /** Estação onde o comboio passa sem parar: linha própria, ponto mais pequeno, sem hora. */
 @Composable
-private fun PassRow(name: String, passed: Boolean, note: String, onClick: (() -> Unit)?) {
+private fun PassRow(name: String, passed: Boolean, note: String?, onClick: (() -> Unit)?) {
     val primary = MaterialTheme.colorScheme.primary
     val line = if (passed) primary else MaterialTheme.colorScheme.outlineVariant
     Row(
@@ -1399,11 +1467,11 @@ private fun PassRow(name: String, passed: Boolean, note: String, onClick: (() ->
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text(
+        if (note != null) Text(
             note,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier.padding(start = 8.dp, end = 4.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 12.dp),
         )
     }
 }

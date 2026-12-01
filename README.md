@@ -28,6 +28,31 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.6
+
+- **Fertagus**: deixaram de aparecer todos os comboios do dia "em circulação". O LiveTagus devolve o dia inteiro (incluindo comboios de ontem nunca marcados como passados); agora só contam os que estão dentro da janela do horário, e os atrasos só dos que circulam.
+- **Contribuidor CarrilPT** (conta exclusiva, no teu Supabase): com sessão iniciada, na página de cada comboio indicas a **unidade** que fez o serviço nesse dia (escolhes o modelo — já vem pré-escolhido o habitual — e escreves o número, ex.: 0457) e escreves **ocorrências**. Toda a gente vê as unidades e ocorrências na app; a página de cada unidade mostra os serviços que lhe atribuíste.
+- Saíram as contribuições locais e as do trainstatus.pt; continua a leitura da unidade pública do trainstatus.pt quando não há indicação do contribuidor.
+- **Mais**: saem "Contribuições" e "Comboios especiais"; entra **Favoritos** (comboios e estações com a estrela).
+- Página do comboio: voltam as estações técnicas/subestações (úteis para os cruzamentos, ex.: Amieira na Linha do Oeste), marcadas como "técnica"; deixou de aparecer "sem paragem" em cada estação.
+- **Mercadorias e serviço**: o trajeto no mapa segue a via (as paragens que não são estações de passageiros são procuradas pelo nome no OpenStreetMap) em vez de linhas retas.
+- **Estação**: nova aba **Serviços** (antes de Partidas/Chegadas/Todos) com os comboios de passageiros do dia, quantos comboios de **mercadorias e serviço** lá passam e os **equipamentos** da estação segundo a IP (bilheteira e horário, máquinas de bilhetes, acesso a mobilidade reduzida, WC, WC adaptado, sala de espera, estacionamento, táxis, autocarros, metro…).
+- Quadro **a partir de agora**: os comboios atrasados que, pelo horário, já deviam ter passado continuam a aparecer enquanto, pela **hora prevista**, ainda não passaram (a hora prevista aparece por baixo da do horário).
+
+**Para atualizar a partir da 1.5:**
+1. No SQL Editor do Supabase corre o novo ficheiro **`supabase/03_contribuidor.sql`** (cria as tabelas de unidades e ocorrências, com regras de segurança: todos leem, só o contribuidor escreve).
+2. **Desliga os registos públicos**: Supabase → *Authentication* → *Sign In / Providers* → desliga **"Allow new users to sign up"** (assim ninguém cria contas; só tu).
+3. **Cria a tua conta**: *Authentication* → *Users* → *Add user* → *Create new user* → email e palavra-passe à tua escolha, com **Auto Confirm User** ligado. Copia o **UID** que aparece na lista.
+4. No SQL Editor regista-a como contribuidor (troca o UID e o nome):
+   ```sql
+   insert into carril_contributors (user_id, name)
+   values ('COLA-AQUI-O-UID', 'O teu nome')
+   on conflict (user_id) do update set name = excluded.name;
+   ```
+5. Na app: **Mais → Contribuidor CarrilPT** → email e palavra-passe. A palavra-passe não fica guardada; o telemóvel guarda apenas a sessão (que se renova sozinha).
+
+A conta do trainstatus.pt não é usada pela app. Não ponhas a palavra-passe em ficheiros do projeto nem no GitHub.
+
 ### Novidades da versão 1.5
 
 - **Fertagus pelo LiveTagus**: posições (GPS real da TML quando existe, senão estimadas), atrasos, horas previstas e supressões vêm de `api.livetagus.pt` (os mesmos pedidos da página livetagus.pt/mapa). O comboios.live deixou de ser usado para a Fertagus. A Fertagus **não tem métricas de fiabilidade**.
@@ -165,6 +190,9 @@ cruzamentos previstos, suprimidos do dia e métricas de fiabilidade. O plano gr�
    select * from cron.job_run_details order by start_time desc limit 5;  -- estado dos agendamentos
    ```
    As métricas por dia aparecem a partir do dia seguinte (resumo às 04:30 UTC).
+8. **Contribuidor (opcional).** Corre `supabase/03_contribuidor.sql`, desliga "Allow new users to sign up"
+   em *Authentication → Sign In / Providers*, cria a tua conta em *Authentication → Users → Add user*
+   (com *Auto Confirm User*) e regista o UID com o `insert into carril_contributors …` (ver "Novidades da versão 1.6").
 
 **Notas.** O `local.properties` não vai para o GitHub (está no `.gitignore`). O build do GitHub
 Actions usa os segredos `SUPABASE_URL`/`SUPABASE_ANON_KEY`. Os projetos grátis do Supabase podem ser
@@ -270,11 +298,12 @@ app/src/main/java/pt/carril/app/
 | IP — comunicados | `pt-pt/taxonomy/term/446/feed` (RSS "Alertas / Avisos / Condicionamentos") | Inclui avisos rodoviários; a app filtra os ferroviários. |
 | CP — avisos | `cp.pt/avisos` | O site carrega os avisos por JavaScript; a app mostra a página numa vista web. |
 | Mapa | OpenFreeMap (camada `transportation` do OpenMapTiles) | As linhas ferroviárias vêm dos dados do OpenStreetMap. |
-| trainstatus.pt | página inicial e `train/{n}?date=` (HTML) | **Não existe API pública.** As ocorrências e a unidade contribuída de cada comboio são lidas das páginas públicas (cache de 15 min). |
+| trainstatus.pt | página inicial e `train/{n}?date=` (HTML) | **Não existe API pública.** As ocorrências e a unidade indicada de cada comboio são lidas das páginas públicas (cache de 15 min). |
+| IP — estações | `servicos.infraestruturasdeportugal.pt/negocios-e-servicos/estacoes/getServicos/{nodeId}` | Equipamentos e serviços de cada estação (o mesmo pedido da página "Estações" da IP). |
 | LiveTagus | `api.livetagus.pt/fertagus`, `/mapa`; `livetagus.pt/json/fertagus_sentido_*.json` | Tempo real e números dos comboios da Fertagus. A chave `x-api-key` é a pública usada pela página do LiveTagus — pede autorização ao autor antes de publicar. |
 | Fertagus | `fertagus.pt/GTFSTMLzip/Fertagus_GTFS.zip` | Horários (GTFS oficial), carregados diariamente no Supabase. |
 
-- As **contribuições** e o **login de contribuidor** funcionam localmente (não são enviados ao trainstatus.pt, por não existir API). Se o autor do trainstatus.pt disponibilizar uma API, basta implementá-la em `data/remote/TrainStatusWeb.kt`.
+- O **contribuidor** escreve no Supabase do projeto (`03_contribuidor.sql`); nada é enviado ao trainstatus.pt.
 - Comboios de **mercadorias** só aparecem se a IP os devolver no quadro da estação.
 - O tempo real cobre a **CP** (comboios.live) e a **Fertagus** (LiveTagus).
 - Os **cruzamentos** são uma estimativa: a app procura, em cada paragem, outros comboios na mesma estação a ±6 minutos (no horário da IP). Em via dupla aparecem cruzamentos que não obrigam a esperar.

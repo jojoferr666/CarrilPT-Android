@@ -48,8 +48,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import pt.carril.app.ui.alerts.AlertsScreen
 import pt.carril.app.ui.home.HomeScreen
-import pt.carril.app.ui.lists.ContributeScreen
-import pt.carril.app.ui.lists.ContributionsScreen
 import pt.carril.app.ui.lists.OccurrencesScreen
 import pt.carril.app.ui.lists.RollingStockScreen
 import pt.carril.app.ui.lists.TrainsListScreen
@@ -153,20 +151,7 @@ fun CarrilNavHost() {
             composable(Routes.UNIT, arguments = listOf(navArgument("unit") { type = NavType.StringType })) { entry ->
                 UnitScreen(nav, unit = Uri.decode(entry.arguments?.getString("unit").orEmpty()))
             }
-            composable(Routes.CONTRIBUTIONS) { ContributionsScreen(nav) }
-            composable(
-                Routes.CONTRIBUTE,
-                arguments = listOf(
-                    navArgument("train") { type = NavType.StringType; nullable = true; defaultValue = null },
-                    navArgument("date") { type = NavType.StringType; nullable = true; defaultValue = null },
-                ),
-            ) { entry ->
-                ContributeScreen(
-                    nav,
-                    initialTrain = entry.arguments?.getString("train")?.toIntOrNull(),
-                    initialDate = entry.arguments?.getString("date"),
-                )
-            }
+            composable(Routes.FAVORITES) { pt.carril.app.ui.lists.FavoritesScreen(nav) }
             composable(Routes.SETTINGS) { SettingsScreen(nav) }
             composable(Routes.ABOUT) { AboutScreen(nav) }
             composable(Routes.PRIVACY) { PrivacyScreen(nav) }

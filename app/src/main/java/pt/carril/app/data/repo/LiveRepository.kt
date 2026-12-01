@@ -180,7 +180,8 @@ class LiveRepository(
                 destination = v.destination?.let { d -> d.copy(name = stationName(d.code) ?: d.name) },
             )
         }
-        cpList.filter { !it.agencyId.equals("FT", true) } + ftList
+        // Só os que estão de facto a circular (o LiveTagus lista o dia inteiro).
+        cpList.filter { !it.agencyId.equals("FT", true) } + ftList.filter { it.status.isRunning }
     }
 
     private suspend fun fetchOnce(includeFertagus: Boolean, withStats: Boolean) {
