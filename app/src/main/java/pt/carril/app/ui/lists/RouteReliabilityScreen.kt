@@ -82,6 +82,8 @@ fun RouteReliabilityScreen(nav: AppNav) {
     var query by rememberSaveable { mutableStateOf("") }
     var cat by rememberSaveable { mutableStateOf<String?>(null) }
     var sort by rememberSaveable { mutableStateOf(RouteSort.RUNS) }
+    val all = (data as? Load.Ok)?.value.orEmpty()
+    val cats = remember(all) { all.flatMap { it.categories }.distinct().sortedBy { it.ordinal } }
 
     ScreenScaffold(title = "Fiabilidade por rota", subtitle = "Chegada ao destino até 5 min de atraso", onBack = nav::back) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -100,8 +102,6 @@ fun RouteReliabilityScreen(nav: AppNav) {
                     shape = MaterialTheme.shapes.medium,
                 )
             }
-            val all = (data as? Load.Ok)?.value.orEmpty()
-            val cats = remember(all) { all.flatMap { it.categories }.distinct().sortedBy { it.ordinal } }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf(7, 30, 90)) { d -> FilterChip(selected = days == d, onClick = { vm.setDays(d) }, label = { Text("$d dias") }) }
