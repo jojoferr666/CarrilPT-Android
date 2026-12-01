@@ -135,9 +135,7 @@ fun HomeScreen(nav: AppNav) {
         item {
             SectionHeader(
                 "Agora na rede",
-                caption = live.updatedAt?.let { "Atualizado ${TimeUtils.relative(it)} · CP (GTFS-RT) e comboios.live" } ?: live.error ?: "A carregar…",
-                actionLabel = "Mapa",
-                onAction = { nav.topLevel(Routes.map()) },
+                caption = live.updatedAt?.let { "Atualizado ${TimeUtils.relative(it)} · comboios.live e LiveTagus" } ?: live.error ?: "A carregar…",
             )
             // Calculado a partir da mesma lista de comboios que o mapa usa.
             val stats = live.stats
@@ -164,8 +162,6 @@ fun HomeScreen(nav: AppNav) {
                     Pill("Suprimidos", onClick = { nav.trains(TrainListMode.CANCELED) })
                     Pill("Atrasados", onClick = { nav.trains(TrainListMode.DELAYED) })
                     Pill("Especiais", onClick = { nav.trains(TrainListMode.SPECIAL) })
-                    Pill("Ver no mapa", icon = Icons.Outlined.Map, onClick = { nav.topLevel(Routes.map()) })
-                    Pill("Avisos IP e CP", icon = Icons.Outlined.WarningAmber, onClick = { nav.go(Routes.ALERTS) })
                 }
             }
         }

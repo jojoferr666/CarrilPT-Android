@@ -84,6 +84,12 @@ data class LiveVehicle(
     val destination: Entity?,
     val bearing: Double?,
     val platform: String?,
+    /** N.º de carruagens (Fertagus: 4 = composição curta, 8 = longa). */
+    val carriages: Int? = null,
+    /** A ocupação é a prevista para este comboio, não medida agora (Fertagus). */
+    val occupancyPlanned: Boolean = false,
+    /** Posição calculada pelo horário entre estações (sem GPS). */
+    val positionEstimated: Boolean = false,
 ) {
     val hasPosition: Boolean get() = latitude != null && longitude != null && latitude != 0.0
     val category: ServiceCategory get() = ServiceCategory.from(service?.name ?: service?.code, agencyId = agencyId)

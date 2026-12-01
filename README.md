@@ -28,6 +28,15 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.6.2
+
+- Fertagus: composição (curta, 4 carruagens; longa, 8) e ocupação prevista, como no LiveTagus; ao fim de semana e feriados, 4 carruagens e sem ocupação prevista. Posição por GPS quando o LiveTagus a tem, e o aviso "posição estimada" só aparece quando não tem.
+- Mapa: a seta mostra a direção mesmo quando a fonte não a envia (calculada pelo movimento); parado numa estação fica um ponto.
+- Ao tocar num comboio no mapa: "Em viagem · próxima Aveiro" e "A chegar a Aveiro", em vez da última estação por onde passou.
+- A lista "Em circulação" inclui a Fertagus (contava no início, mas não aparecia na lista).
+- Urbanos do Porto até Aveiro deixaram de aparecer como urbanos de Coimbra no filtro do mapa (classificados pela numeração da CP).
+- Início: saem os botões "Mapa", "Ver no mapa" e "Avisos IP e CP" (o mapa está na barra de baixo e os avisos logo abaixo).
+
 ### Novidades da versão 1.6
 
 - **Fertagus**: deixaram de aparecer todos os comboios do dia "em circulação". O LiveTagus devolve o dia inteiro (incluindo comboios de ontem nunca marcados como passados); agora só contam os que estão dentro da janela do horário, e os atrasos só dos que circulam.

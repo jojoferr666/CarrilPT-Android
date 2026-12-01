@@ -1,5 +1,6 @@
 package pt.carril.app.data.repo
 
+import pt.carril.app.data.rail.RailGraph
 import pt.carril.app.data.rail.LatLon
 import pt.carril.app.data.remote.LtTrain
 import pt.carril.app.data.remote.LiveTagusApi
@@ -168,7 +169,7 @@ class LiveRepository(
         val ft = if (includeFertagus) async { runCatching { liveTagus.snapshot() }.getOrNull() } else null
         val cpList = cp.await()
         val snap = ft?.await()
-        if (snap == null) return@coroutineScope cpList
+        if (snap == null) return@coroutineScope withHeadings(cpList)
         _ftTrains.value = snap.first.associateBy { it.number }
         ensureStations()
         fun point(code: String): LatLon? = station(code)?.let { st ->
@@ -181,7 +182,69 @@ class LiveRepository(
             )
         }
         // Só os que estão de facto a circular (o LiveTagus lista o dia inteiro).
-        cpList.filter { !it.agencyId.equals("FT", true) } + ftList.filter { it.status.isRunning }
+        withHeadings(cpList.filter { !it.agencyId.equals("FT", true) } + ftList.filter { it.status.isRunning })
+    }
+
+    /**
+     * Nome da próxima paragem de um comboio em tempo real, sem pedir o horário completo:
+     * Fertagus pelos nós do LiveTagus; CP pelas paragens do GTFS (Supabase), a seguir à última estação.
+     */
+    suspend fun nextStopName(v: LiveVehicle): String? {
+        if (v.agencyId.equals("FT", true)) {
+            val t = _ftTrains.value[v.trainNumber] ?: return null
+            val n = t.nodes.firstOrNull { !it.passed } ?: return null
+            return n.code?.let { stationName(it) } ?: n.name.ifBlank { null }
+        }
+        val day = TimeUtils.parseRunDate(v.runDate) ?: TimeUtils.today()
+        val stops = runCatching { timetable.trip(v.trainNumber, day) }.getOrNull()?.stops ?: return null
+        if (stops.isEmpty()) return null
+        val last = v.lastStation ?: return stops.getOrNull(1)?.name
+        val i = stops.indexOfFirst { StationIds.same(it.code, last) }
+        if (i < 0) return null
+        return stops.getOrNull(i + 1)?.let { stationName(it.code) ?: it.name }
+    }
+
+    /** Última posição e direção conhecidas de cada comboio, para calcular a direção quando a fonte não a dá. */
+    private val lastFix = HashMap<String, Triple<Double, Double, Double?>>()
+
+    /**
+     * Direção para a seta do mapa. O comboios.live só a envia para alguns comboios e o /mapa do
+     * LiveTagus dá só coordenadas: quando falta, calcula-se a partir do movimento entre duas
+     * atualizações (GPS real). Parado numa estação fica sem direção (ponto).
+     */
+    private fun withHeadings(vehicles: List<LiveVehicle>): List<LiveVehicle> = synchronized(lastFix) {
+        val seen = HashSet<String>()
+        val out = vehicles.map { v ->
+            val la = v.latitude
+            val lo = v.longitude
+            if (la == null || lo == null) return@map v
+            seen += v.key
+            val prev = lastFix[v.key]
+            val moved = prev?.let { RailGraph.distance(it.first, it.second, la, lo) } ?: 0.0
+            val stopped = v.status == VehicleStatus.AT_STATION || v.status == VehicleStatus.AT_ORIGIN
+            // Direção do movimento real tem prioridade sobre a estimada entre estações.
+            val fromMove = if (prev != null && moved > 25) bearingOf(prev.first, prev.second, la, lo) else null
+            val heading = when {
+                stopped && v.bearing == null -> null
+                fromMove != null && (v.bearing == null || v.agencyId.equals("FT", true)) -> fromMove
+                v.bearing != null -> v.bearing
+                else -> prev?.third // ainda não se mexeu desde a última atualização: mantém a anterior
+            }
+            // Guarda o ponto só quando se mexeu, para a próxima comparação ter distância suficiente.
+            if (prev == null || moved > 25) lastFix[v.key] = Triple(la, lo, heading) else lastFix[v.key] = prev.copy(third = heading)
+            if (heading == v.bearing) v else v.copy(bearing = heading)
+        }
+        lastFix.keys.retainAll(seen)
+        out
+    }
+
+    private fun bearingOf(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val p1 = Math.toRadians(lat1)
+        val p2 = Math.toRadians(lat2)
+        val dl = Math.toRadians(lon2 - lon1)
+        val y = kotlin.math.sin(dl) * kotlin.math.cos(p2)
+        val x = kotlin.math.cos(p1) * kotlin.math.sin(p2) - kotlin.math.sin(p1) * kotlin.math.cos(p2) * kotlin.math.cos(dl)
+        return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360) % 360
     }
 
     private suspend fun fetchOnce(includeFertagus: Boolean, withStats: Boolean) {

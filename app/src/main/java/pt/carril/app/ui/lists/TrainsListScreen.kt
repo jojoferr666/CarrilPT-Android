@@ -106,13 +106,14 @@ data class DayTrain(
 
 private fun buildDay(trips: List<Pair<TimetableTrip, LocalDate>>?, live: List<LiveVehicle>, cancelled: Set<Int>): List<DayTrain> {
     val today = TimeUtils.today()
-    val byNumber = live.associateBy { it.trainNumber }
+    // Por operador e número: a Fertagus também está no GTFS (agência FT) e tem tempo real próprio.
+    val byNumber = live.groupBy { it.trainNumber }
     val out = ArrayList<DayTrain>()
     trips.orEmpty().forEach { (t, day) ->
         // Segundos desde a meia-noite do dia de serviço do comboio (ontem: +24h).
         val nowSec = TimeUtils.now().toLocalTime().toSecondOfDay() + if (day.isBefore(today)) 86_400 else 0
-        val v = byNumber[t.train]?.takeIf {
-            it.agencyId.equals("CP", true) && (TimeUtils.parseRunDate(it.runDate)?.let { rd -> rd == day } ?: (day == today))
+        val v = byNumber[t.train]?.firstOrNull {
+            it.agencyId.equals(t.agencyId, true) && (TimeUtils.parseRunDate(it.runDate)?.let { rd -> rd == day } ?: (day == today))
         }
         val state = when {
             v?.status == VehicleStatus.CANCELLED || (day == today && t.train in cancelled) -> RowState.CANCELLED
@@ -123,10 +124,10 @@ private fun buildDay(trips: List<Pair<TimetableTrip, LocalDate>>?, live: List<Li
             else -> RowState.UNKNOWN
         }
         val sortKey = (t.depSeconds ?: 0) - if (day.isBefore(today)) 86_400 else 0
-        out.add(DayTrain(t.train, t.category, "CP", t.originName, t.destinationName, t.departure, t.arrival, state, v, day.toString(), sortKey))
+        out.add(DayTrain(t.train, t.category, t.agencyId, t.originName, t.destinationName, t.departure, t.arrival, state, v, day.toString(), sortKey))
     }
-    val known = trips.orEmpty().map { it.first.train }.toSet()
-    live.filter { it.trainNumber !in known }.forEach { v ->
+    val known = trips.orEmpty().map { it.first.agencyId.uppercase() to it.first.train }.toSet()
+    live.filter { (it.agencyId.uppercase() to it.trainNumber) !in known }.forEach { v ->
         val state = when {
             v.status == VehicleStatus.CANCELLED -> RowState.CANCELLED
             v.status.isRunning -> RowState.RUNNING

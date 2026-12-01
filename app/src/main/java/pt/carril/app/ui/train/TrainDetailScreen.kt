@@ -1078,7 +1078,8 @@ private fun LiveCard(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 DelayChip(v.delaySeconds, cancelled = v.status == VehicleStatus.CANCELLED)
                 v.speedKmh?.let { Pill("${it.toInt()} km/h", icon = Icons.Outlined.Speed) }
-                occupancyLabel(occupancy ?: v.occupancy)?.let { (label, color) -> Pill(label, color = color) }
+                pt.carril.app.ui.map.occupancyText(occupancy ?: v.occupancy, v.occupancyPlanned && occupancy == null)?.let { (label, color) -> Pill(label, color = color) }
+                pt.carril.app.ui.map.compositionLabel(v.carriages)?.let { Pill(it) }
                 if (v.hasDisruptions) Pill("Perturbações", color = BigDelay)
             }
             if (v.hasPosition && v.status != VehicleStatus.CANCELLED) {

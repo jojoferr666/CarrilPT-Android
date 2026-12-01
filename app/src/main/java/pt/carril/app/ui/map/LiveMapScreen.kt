@@ -467,8 +467,20 @@ private fun LegendItem(color: Color, label: String) {
 }
 
 /** Estado em texto. Sem horário, não se sabe a próxima paragem: mostra a última estação. */
-fun statusLine(v: LiveVehicle, stationName: (String?) -> String?): String =
-    pt.carril.app.data.model.liveStatusText(v, stationName)
+fun statusLine(v: LiveVehicle, stationName: (String?) -> String?, nextStop: String? = null): String =
+    pt.carril.app.data.model.liveStatusText(v, stationName, nextStop = nextStop)
+
+/** "Composição longa · 8 carruagens" (Fertagus). */
+fun compositionLabel(carriages: Int?): String? = when (carriages) {
+    null -> null
+    8 -> "Composição longa · 8 carruagens"
+    4 -> "Composição curta · 4 carruagens"
+    else -> "$carriages carruagens"
+}
+
+/** Ocupação com a indicação "prevista" quando não é medida agora. */
+fun occupancyText(level: Int?, planned: Boolean): Pair<String, Color>? =
+    occupancyLabel(level)?.let { (l, c) -> (if (planned) "$l prevista" else l) to c }
 
 fun occupancyLabel(level: Int?): Pair<String, Color>? = when (level) {
     1 -> "Ocupação baixa" to pt.carril.app.ui.theme.OnTime
@@ -490,6 +502,11 @@ private fun VehicleCard(
     onClose: () -> Unit,
     notify: pt.carril.app.ui.follow.FollowController,
 ) {
+    val container = pt.carril.app.ui.LocalAppContainer.current
+    // O mapa não carrega o horário: a próxima paragem vem do GTFS (CP) ou do LiveTagus (Fertagus).
+    val nextStop by androidx.compose.runtime.produceState<String?>(null, v.key, v.lastStation) {
+        value = runCatching { container.live.nextStopName(v) }.getOrNull()
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -509,9 +526,9 @@ private fun VehicleCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (v.agencyId.equals("FT", true)) {
+                    if (v.positionEstimated) {
                         Text(
-                            "Posição estimada pelo horário (a Fertagus não publica GPS)",
+                            "Posição estimada pelo horário (sem GPS neste momento)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -522,9 +539,10 @@ private fun VehicleCard(
             Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 DelayChip(v.delaySeconds)
-                Pill(statusLine(v, stationName))
+                Pill(statusLine(v, stationName, nextStop))
                 v.speedKmh?.let { Pill("${it.toInt()} km/h", icon = Icons.Outlined.Speed) }
-                occupancyLabel(occupancy ?: v.occupancy)?.let { (label, color) -> Pill(label, color = color) }
+                occupancyText(occupancy ?: v.occupancy, v.occupancyPlanned && occupancy == null)?.let { (label, color) -> Pill(label, color = color) }
+                compositionLabel(v.carriages)?.let { Pill(it) }
             }
             if (v.units.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
@@ -773,9 +791,15 @@ private data class MapFilter(val key: String, val label: String, val color: andr
 private fun mapFilterOf(v: pt.carril.app.data.model.LiveVehicle): MapFilter {
     val cat = v.category
     if (cat != pt.carril.app.data.model.ServiceCategory.URBANO) return MapFilter(cat.name, cat.label, cat.color, cat.ordinal * 10)
+    // Pela numeração da CP (15xxx/35xxx Porto, 168xx/368xx Coimbra, restantes Lisboa): a latitude
+    // falhava nos urbanos do Porto que vão até Aveiro, que fica mais a sul do que parece.
+    val n = if (v.trainNumber >= 30_000) v.trainNumber - 20_000 else v.trainNumber
     val lat = v.latitude ?: 0.0
     val (key, label, sub) = when {
-        lat >= 40.75 -> Triple("URBANO_PORTO", "Urbanos Porto", 0)
+        n in 15_000..15_999 -> Triple("URBANO_PORTO", "Urbanos Porto", 0)
+        n in 16_800..16_899 -> Triple("URBANO_COIMBRA", "Urbanos Coimbra", 1)
+        n in 16_000..19_999 -> Triple("URBANO_LISBOA", "Urbanos Lisboa", 2)
+        lat >= 40.5 -> Triple("URBANO_PORTO", "Urbanos Porto", 0)
         lat >= 39.75 -> Triple("URBANO_COIMBRA", "Urbanos Coimbra", 1)
         else -> Triple("URBANO_LISBOA", "Urbanos Lisboa", 2)
     }

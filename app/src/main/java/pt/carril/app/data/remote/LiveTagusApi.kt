@@ -43,6 +43,9 @@ data class LtTrain(
     val suppressed: Boolean,
     val occupancy: Int?,
     val delaySeconds: Int,
+    /** Carruagens (4 curta, 8 longa) e ocupação prevista (1–3), dos horários do LiveTagus. */
+    val carriages: Int? = null,
+    val plannedOccupancy: Int? = null,
     /** Dia da partida (DataHoraOrigem). */
     val runDate: LocalDate,
     /** Hora da partida em segundos desde a meia-noite de [runDate]. */
@@ -62,11 +65,59 @@ class LiveTagusApi {
     suspend fun snapshot(): Pair<List<LtTrain>, Map<Int, LatLon>> = coroutineScope {
         val trains = async { parseTrains(Http.get("$BASE/fertagus".toHttpUrl(), headers)) }
         val pos = async { runCatching { parsePositions(Http.get("$BASE/mapa".toHttpUrl(), headers)) }.getOrDefault(emptyMap()) }
-        trains.await() to pos.await()
+        val plan = async { runCatching { plan() }.getOrDefault(emptyMap()) }
+        val p = plan.await()
+        trains.await().map { t ->
+            val info = p[t.number] ?: return@map t
+            t.copy(carriages = info.first, plannedOccupancy = t.occupancy ?: info.second)
+        } to pos.await()
+    }
+
+    private var planDay: LocalDate? = null
+    private var planCache: Map<Int, Pair<Int, Int?>> = emptyMap()
+
+    /**
+     * Composição e ocupação prevista de cada comboio, tal como o LiveTagus as mostra:
+     * vêm dos horários públicos (fertagus_sentido_*.json); ao fim de semana e feriados
+     * circulam todos com 4 carruagens e sem ocupação prevista. Guardado para o dia.
+     */
+    private suspend fun plan(): Map<Int, Pair<Int, Int?>> {
+        val day = operationalDate()
+        synchronized(this) { if (planDay == day && planCache.isNotEmpty()) return planCache }
+        val special = runCatching {
+            parseJson(Http.get("$SITE/json/feriados.json".toHttpUrl())).obj()?.containsKey(day.toString())
+        }.getOrNull() ?: (day.dayOfWeek.value >= 6)
+        val okHorario = if (special) setOf(1, 2) else setOf(0, 1)
+        val out = HashMap<Int, Pair<Int, Int?>>()
+        for (dir in listOf("lisboa", "margem")) {
+            val root = parseJson(Http.get("$SITE/json/fertagus_sentido_$dir.json".toHttpUrl())).obj() ?: continue
+            root["trips"].arr()?.forEach { el ->
+                val o = el.obj() ?: return@forEach
+                val id = o.int("id") ?: return@forEach
+                if ((o.int("horario") ?: 1) !in okHorario) return@forEach
+                val cars = if (special) 4 else (o.int("carruagens") ?: 4)
+                val occ = if (special) null else occupancyLevel(o.str("ocupacao"))
+                out[id] = cars to occ
+            }
+        }
+        synchronized(this) { planDay = day; planCache = out }
+        return out
     }
 
     companion object {
         const val BASE = "https://api.livetagus.pt"
+        const val SITE = "https://livetagus.pt"
+
+        /** "B"/"M"/"A" ou percentagem → 1 (baixa), 2 (média), 3 (alta). */
+        fun occupancyLevel(raw: String?): Int? {
+            val r = raw?.trim()?.uppercase() ?: return null
+            return when (r) {
+                "B" -> 1
+                "M" -> 2
+                "A" -> 3
+                else -> r.toDoubleOrNull()?.let { p -> if (p <= 40) 1 else if (p <= 75) 2 else 3 }
+            }
+        }
         /** Chave pública usada pela própria página livetagus.pt/mapa. */
         const val API_KEY = "KoKi30rVWuwkF9lqKL6j4mb0VMg3dIXWs6QDHZ3de0G8lC5qvu"
 
@@ -126,7 +177,7 @@ class LiveTagusApi {
                     nodes = nodes,
                     situation = situation,
                     suppressed = situation?.contains("suprim", true) == true,
-                    occupancy = o.int("Ocupacao")?.takeIf { it in 1..3 },
+                    occupancy = occupancyLevel(o.str("Ocupacao")),
                     delaySeconds = delay.coerceAtLeast(0),
                     runDate = day,
                     originSec = originSec,
@@ -181,6 +232,7 @@ class LiveTagusApi {
             }
             // Posição: real (TML) ou estimada entre a última estação passada e a próxima.
             var pos: LatLon? = positions[t.number]
+            val gps = pos != null
             var bearing: Double? = null
             val a = (last ?: t.nodes.first()).code?.let(stationPoint)
             val b = (next ?: last)?.code?.let(stationPoint)
@@ -203,7 +255,7 @@ class LiveTagusApi {
                 runDate = t.runDate.toString(),
                 delaySeconds = if (status.isRunning) t.delaySeconds else 0,
                 speedKmh = null,
-                occupancy = t.occupancy,
+                occupancy = t.occupancy ?: t.plannedOccupancy,
                 lastStation = last?.code ?: if (status == VehicleStatus.AT_ORIGIN) t.nodes.first().code else null,
                 latitude = pos?.lat,
                 longitude = pos?.lon,
@@ -216,6 +268,9 @@ class LiveTagusApi {
                 destination = Entity(t.nodes.last().code ?: t.destination, t.nodes.last().name.ifBlank { t.destination }),
                 bearing = bearing,
                 platform = null,
+                carriages = t.carriages,
+                occupancyPlanned = t.occupancy == null && t.plannedOccupancy != null,
+                positionEstimated = !gps && pos != null,
             )
         }
     }

@@ -51,10 +51,12 @@ fun liveStatusText(
     v: LiveVehicle,
     stationName: (String?) -> String?,
     schedule: TrainSchedule? = null,
+    /** Próxima paragem já conhecida (ex.: o mapa, que não carrega o horário). */
+    nextStop: String? = null,
 ): String {
     val last = stationName(v.lastStation) ?: v.lastStation
     val progress = progressOf(schedule, v)
-    val next = progress.nextIndex?.let { schedule?.stops?.getOrNull(it)?.name }
+    val next = progress.nextIndex?.let { schedule?.stops?.getOrNull(it)?.name } ?: nextStop
     return when (v.status) {
         VehicleStatus.AT_ORIGIN -> {
             val first = schedule?.stops?.firstOrNull()
@@ -66,11 +68,11 @@ fun liveStatusText(
         VehicleStatus.AT_STATION -> "Parado em ${last ?: "estação"}" + (v.platform?.let { " · linha $it" } ?: "")
         VehicleStatus.NEAR_NEXT -> when {
             next != null -> "A chegar a $next"
-            last != null -> "A chegar à próxima estação (depois de $last)"
+            last != null -> "A chegar à estação a seguir a $last"
             else -> "A chegar à próxima estação"
         }
         VehicleStatus.IN_TRANSIT -> when {
-            next != null -> "Em viagem · próxima: $next"
+            next != null -> "Em viagem · próxima $next"
             last != null -> "Em viagem · passou em $last"
             else -> "Em viagem"
         }
