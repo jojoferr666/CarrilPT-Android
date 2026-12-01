@@ -312,13 +312,11 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                         r.value.error?.let { msg ->
                             item { InfoBanner(msg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), icon = Icons.Outlined.Info) }
                         }
-                        val entries: List<Pair<BoardEntry, Boolean>> = when (direction) {
-                            BoardDirection.DEPARTURES -> board.departures.map { it to true }
-                            BoardDirection.ARRIVALS -> board.arrivals.map { it to false }
-                            BoardDirection.ALL -> (board.departures.map { it to true } + board.arrivals.map { it to false })
-                                .distinctBy { it.first.trainNumber to it.first.time }
-                                .sortedBy { GtfsBoard.atOf(it.first) ?: Long.MAX_VALUE }
-                        }.filter { it.first.category.group.name in groups }
+                        val entries: List<BoardItem> = when (direction) {
+                            BoardDirection.DEPARTURES -> board.departures.map { BoardItem(it, true) }
+                            BoardDirection.ARRIVALS -> board.arrivals.map { BoardItem(it, false) }
+                            BoardDirection.ALL -> mergeArrivalsDepartures(board.departures, board.arrivals)
+                        }.filter { it.entry.category.group.name in groups }
 
                         if (entries.isEmpty()) {
                             item {
@@ -329,11 +327,12 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                                 )
                             }
                         }
-                        items(entries) { (e, isDeparture) ->
+                        items(entries) { (e, isDeparture, arrivesAt) ->
                             BoardRow(
                                 e = e,
                                 isDeparture = isDeparture,
                                 showKind = direction == BoardDirection.ALL,
+                                arrivesAt = arrivesAt,
                                 live = liveByNumber[e.trainNumber],
                                 platform = e.platform ?: platformOf[e.trainNumber],
                                 onClick = { nav.train(e.trainNumber, e.date?.let(::ipDateToIso) ?: date.toString()) },
@@ -377,7 +376,15 @@ private fun ipDateToIso(d: String): String? {
 }
 
 @Composable
-private fun BoardRow(e: BoardEntry, isDeparture: Boolean, showKind: Boolean, live: LiveVehicle?, platform: String? = null, onClick: () -> Unit) {
+private fun BoardRow(
+    e: BoardEntry,
+    isDeparture: Boolean,
+    showKind: Boolean,
+    live: LiveVehicle?,
+    platform: String? = null,
+    arrivesAt: String? = null,
+    onClick: () -> Unit,
+) {
     val dim = e.passed
     val alpha = if (dim) 0.55f else 1f
     Row(
@@ -419,7 +426,11 @@ private fun BoardRow(e: BoardEntry, isDeparture: Boolean, showKind: Boolean, liv
             Spacer(Modifier.height(2.dp))
             Text(
                 listOfNotNull(
-                    if (showKind) (if (isDeparture) "Partida" else "Chegada") else null,
+                    when {
+                        arrivesAt != null -> "Chega $arrivesAt · parte ${e.time}"
+                        showKind -> if (isDeparture) "Partida" else "Chegada"
+                        else -> null
+                    },
                     "Comboio ${e.trainNumber}" + (e.secondNumber?.let { "/$it" } ?: ""),
                     if (isDeparture) "de ${e.originName}" else "para ${e.destinationName}",
                     platform?.let { "Linha $it" },
@@ -493,4 +504,33 @@ private fun StationServicesCard(list: List<StationService>, dayLabel: String) {
             )
         }
     }
+}
+
+
+/** Uma linha do quadro; [arrivesAt] preenchido quando chegada e partida foram juntas numa só linha. */
+private data class BoardItem(val entry: BoardEntry, val isDeparture: Boolean, val arrivesAt: String? = null)
+
+/**
+ * "Ambos": um comboio que chega e parte desta estação (paragem intermédia) aparece uma só vez,
+ * como partida com a hora de chegada indicada. Só ficam separadas as viagens que começam ou terminam aqui.
+ */
+private fun mergeArrivalsDepartures(departures: List<BoardEntry>, arrivals: List<BoardEntry>): List<BoardItem> {
+    val arrByTrain = arrivals.groupBy { it.trainNumber to it.date }
+    val usedArrivals = HashSet<BoardEntry>()
+    val out = ArrayList<Pair<BoardItem, Long>>()
+    departures.forEach { d ->
+        val dAt = GtfsBoard.atOf(d)
+        val a = arrByTrain[d.trainNumber to d.date].orEmpty().firstOrNull { a ->
+            a !in usedArrivals && run {
+                val aAt = GtfsBoard.atOf(a)
+                aAt == null || dAt == null || (dAt - aAt) in 0L..3 * 3600L
+            }
+        }
+        if (a != null) {
+            usedArrivals += a
+            out += BoardItem(d, true, a.time.takeIf { it != d.time }) to (GtfsBoard.atOf(a) ?: dAt ?: Long.MAX_VALUE)
+        } else out += BoardItem(d, true) to (dAt ?: Long.MAX_VALUE)
+    }
+    arrivals.filter { it !in usedArrivals }.forEach { a -> out += BoardItem(a, false) to (GtfsBoard.atOf(a) ?: Long.MAX_VALUE) }
+    return out.sortedBy { it.second }.map { it.first }
 }

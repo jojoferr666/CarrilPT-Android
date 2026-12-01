@@ -44,7 +44,7 @@ enum class ServiceCategory(val label: String, val short: String, val color: Colo
             val s = service.orEmpty().uppercase()
             val op = operator.orEmpty().uppercase()
             return when {
-                agencyId.equals("FT", true) || op.contains("FERTAGUS") || s.contains("FERTAGUS") -> FERTAGUS
+                agencyId.equals("FT", true) || op.contains("FERTAGUS") || s.contains("FERTAGUS") || s == "FT" -> FERTAGUS
                 op.contains("MEDWAY") || op.contains("TAKARGO") || op.contains("CAPTRAIN") ||
                     s.contains("MERCADORIA") || op.contains("MERCADORIA") -> MERCADORIAS
                 s.contains("ALFA") || s == "AP" || s == "1" -> ALFA

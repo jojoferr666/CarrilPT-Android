@@ -1,5 +1,6 @@
 package pt.carril.app.data.repo
 
+import pt.carril.app.data.remote.LtTrain
 import pt.carril.app.data.model.TrainStop
 import pt.carril.app.data.model.gtfsClock
 import pt.carril.app.data.model.GtfsTripDetail
@@ -119,12 +120,55 @@ class RailRepository(
             catch (e: Throwable) { Result.failure(e) }
         }
         val g = gt.await()
+        // Fertagus: horas previstas e passagens do LiveTagus (só para o dia em circulação).
+        val ft = live.ftTrains.value[number]?.takeIf { it.runDate == date }
         if (g == null || g.stops.size < 2) {
-            return@coroutineScope ipRes.await().getOrThrow()?.let { withLiveNames(it) }
+            val ipSched = ipRes.await()
+            if (ipSched.isFailure && ft != null) return@coroutineScope withLiveNames(fromLiveTagus(number, date, ft))
+            return@coroutineScope ipSched.getOrThrow()?.let { withLiveNames(if (ft != null) applyLiveTagus(it, ft) else it) }
         }
         val fromIp = ipRes.await().getOrNull()
-        withLiveNames(mergeGtfs(number, date, g, fromIp))
+        val merged = mergeGtfs(number, date, g, fromIp)
+        withLiveNames(if (ft != null) applyLiveTagus(merged, ft) else merged)
     }
+
+    /** Passagens e horas previstas do LiveTagus nas paragens de um horário da Fertagus. */
+    private fun applyLiveTagus(s: TrainSchedule, ft: LtTrain): TrainSchedule = s.copy(
+        situation = ft.situation ?: s.situation,
+        stops = s.stops.map { st ->
+            val n = ft.nodes.firstOrNull { StationIds.same(it.code, st.stationCode) } ?: return@map st
+            st.copy(
+                passed = n.passed,
+                observations = when {
+                    ft.suppressed -> "Suprimido"
+                    n.expected != null && n.expected != n.scheduled -> "Hora prevista:${n.expected}"
+                    else -> st.observations
+                },
+            )
+        },
+    )
+
+    private fun fromLiveTagus(number: Int, date: LocalDate, ft: LtTrain): TrainSchedule = TrainSchedule(
+        trainNumber = number,
+        date = date.toString(),
+        origin = ft.nodes.first().name,
+        destination = ft.nodes.last().name,
+        departure = ft.nodes.first().scheduled,
+        arrival = ft.nodes.last().scheduled,
+        duration = null,
+        operator = "FERTAGUS",
+        serviceType = "Fertagus",
+        situation = ft.situation,
+        stops = ft.nodes.map { n ->
+            TrainStop(
+                nodeId = n.code?.let { StationIds.codeToNodeId(it) },
+                name = n.name,
+                scheduled = n.scheduled,
+                passed = n.passed,
+                observations = if (ft.suppressed) "Suprimido" else n.expected?.takeIf { it != n.scheduled }?.let { "Hora prevista:$it" },
+            )
+        },
+    )
 
     /** Horário a partir do GTFS, com as observações/estado da IP nas paragens que coincidem. */
     private fun mergeGtfs(number: Int, date: LocalDate, g: GtfsTripDetail, ipSched: TrainSchedule?): TrainSchedule {
@@ -240,6 +284,19 @@ class RailRepository(
     suspend fun liveArrivals(code: String): List<LiveArrival> = liveApi.arrivals(code)
 
     suspend fun tripOccupancy(trainNumber: Int): Int? = liveApi.tripOccupancy(trainNumber)
+
+    private val unitCache = HashMap<Pair<Int, LocalDate>, Pair<Long, String?>>()
+
+    /** Unidade contribuída no TrainStatus (cache de 15 min para não sobrecarregar o site). */
+    suspend fun contributedUnit(trainNumber: Int, date: LocalDate): String? {
+        val key = trainNumber to date
+        synchronized(unitCache) {
+            unitCache[key]?.let { (t, v) -> if (System.currentTimeMillis() - t < 15 * 60_000) return v }
+        }
+        val v = runCatching { web.contributedUnit(trainNumber, date) }.getOrElse { return null }
+        synchronized(unitCache) { unitCache[key] = System.currentTimeMillis() to v }
+        return v
+    }
 
     /** Pesquisa local (sem acentos) nas estações conhecidas; recorre à IP se não houver resultados. */
     suspend fun searchStations(query: String): List<StationResult> {

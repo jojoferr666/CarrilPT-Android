@@ -30,6 +30,8 @@ create table if not exists gtfs_trips (
   n_stops       int
 );
 create index if not exists gtfs_trips_train on gtfs_trips (train);
+-- Operador: 'CP' ou 'FT' (Fertagus)
+alter table gtfs_trips add column if not exists agency text not null default 'CP';
 create index if not exists gtfs_trips_service on gtfs_trips (service_id);
 
 create table if not exists gtfs_stop_times (
@@ -156,13 +158,14 @@ language sql stable as $$
 $$;
 
 -- Todos os comboios de uma data (lista "Todos os comboios", origem/destino, categoria).
+drop function if exists trips_on(date);
 create or replace function trips_on(d date default lisbon_today())
 returns table (train int, trip_id text, category text, line text, headsign text,
                origin text, origin_name text, destination text, destination_name text,
-               dep int, arr int, n_stops int, shape_id text)
+               dep int, arr int, n_stops int, shape_id text, agency text)
 language sql stable as $$
   select t.train, t.trip_id, t.category, t.line, t.headsign,
-         o.code, o.name, de.code, de.name, t.dep, t.arr, t.n_stops, t.shape_id
+         o.code, o.name, de.code, de.name, t.dep, t.arr, t.n_stops, t.shape_id, t.agency
     from gtfs_trips t
     join gtfs_services_on(d) s(service_id) on s.service_id = t.service_id
     left join gtfs_stations o  on o.station_id  = t.origin
@@ -301,6 +304,7 @@ begin
   select coalesce((v->>'runDate')::date, lisbon_today()), (v->>'trainNumber')::int
     from jsonb_array_elements(arr) v
    where upper(v->>'status') in ('CANCELLED', 'CANCELED')
+     and coalesce(upper(v->>'agencyId'), 'CP') = 'CP' 
      and (v->>'trainNumber') ~ '^[0-9]+$'
      and coalesce(v->>'runDate', '') ~ '^([0-9]{4}-[0-9]{2}-[0-9]{2})?$'
   on conflict do nothing;

@@ -53,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -233,12 +234,12 @@ fun SettingsScreen(nav: AppNav) {
                 Spacer(Modifier.height(16.dp))
                 SwitchRow(
                     "Incluir Fertagus",
-                    "Mostra também os comboios da Fertagus (posição estimada pelo horário).",
+                    "Mostra também os comboios da Fertagus (dados do LiveTagus; posição real quando disponível, senão estimada).",
                     settings.includeFertagus,
                 ) { v -> store.setIncludeFertagus(v); container.live.refresh() }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS da CP, suprimidos do dia e fiabilidade. Tempo real: comboios.live."
+                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS da CP e da Fertagus, suprimidos do dia e fiabilidade (CP). Tempo real: comboios.live (CP) e LiveTagus (Fertagus)."
                     else "Base de dados (Supabase): não configurada — vê o README para a ligar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -294,6 +295,36 @@ fun SettingsScreen(nav: AppNav) {
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = { scope.launch { container.local.clearHistory() } }) { Text("Limpar histórico") }
+            }
+
+            Label("Último erro")
+            FlatCard(Modifier.fillMaxWidth()) {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                var crash by remember { mutableStateOf(pt.carril.app.util.CrashLog.read(ctx)) }
+                if (crash == null) {
+                    Text("Nenhum erro registado.", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Se a app fechar inesperadamente, o detalhe técnico fica aqui (só neste dispositivo) para o poderes copiar e reportar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        crash!!.lineSequence().take(8).joinToString("\n"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 8,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Erro CarrilPT", crash))
+                            android.widget.Toast.makeText(ctx, "Copiado", android.widget.Toast.LENGTH_SHORT).show()
+                        }) { Text("Copiar") }
+                        OutlinedButton(onClick = { pt.carril.app.util.CrashLog.clear(ctx); crash = null }) { Text("Apagar") }
+                    }
+                }
             }
 
             Label("Sobre esta versão")
