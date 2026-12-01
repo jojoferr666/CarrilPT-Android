@@ -61,10 +61,24 @@ data class StationService(
     val headsign: String?,
     val originName: String?,
     val destinationName: String?,
+    /** Segundos desde a meia-noite do [serviceDate] (podem passar de 24h). */
     val arrSeconds: Int?,
     val depSeconds: Int?,
     val platform: String?,
-)
+    val originCode: String? = null,
+    val destinationCode: String? = null,
+    /** Dia em que o comboio partiu (ISO). */
+    val serviceDate: String? = null,
+    val isOrigin: Boolean = false,
+    val isDestination: Boolean = false,
+) {
+    /** Hora real da passagem (partida, ou chegada no destino). */
+    fun at(): java.time.LocalDateTime? {
+        val d = serviceDate?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: return null
+        val s = (if (isDestination) arrSeconds ?: depSeconds else depSeconds ?: arrSeconds) ?: return null
+        return d.atStartOfDay().plusSeconds(s.toLong())
+    }
+}
 
 /** Hora de outro comboio numa estação partilhada (para prever cruzamentos). */
 @Immutable

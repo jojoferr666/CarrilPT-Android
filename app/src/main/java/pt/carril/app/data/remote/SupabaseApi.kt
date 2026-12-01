@@ -18,6 +18,7 @@ import pt.carril.app.data.model.TrainReliability
 import pt.carril.app.data.model.WorstTrain
 import pt.carril.app.data.rail.LatLon
 import pt.carril.app.util.arr
+import pt.carril.app.util.bool
 import pt.carril.app.util.double
 import pt.carril.app.util.int
 import pt.carril.app.util.obj
@@ -115,6 +116,11 @@ class SupabaseApi(baseUrl: String, private val key: String) {
                 arrSeconds = o.int("arr"),
                 depSeconds = o.int("dep"),
                 platform = o.str("platform"),
+                originCode = o.str("origin"),
+                destinationCode = o.str("destination"),
+                serviceDate = o.str("service_date"),
+                isOrigin = o.bool("is_origin") ?: false,
+                isDestination = o.bool("is_destination") ?: false,
             )
         }
 

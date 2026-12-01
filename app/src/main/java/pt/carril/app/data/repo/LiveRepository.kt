@@ -32,9 +32,6 @@ import pt.carril.app.data.model.LiveVehicle
 import pt.carril.app.data.model.StationIds
 import pt.carril.app.data.model.VehicleStatus
 import pt.carril.app.data.remote.ComboiosLiveApi
-import pt.carril.app.data.remote.GtfsRtApi
-import pt.carril.app.data.remote.RtTrip
-import pt.carril.app.data.local.RealtimeSource
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import pt.carril.app.data.remote.userMessage
@@ -84,7 +81,6 @@ private data class CachedStation(
  */
 class LiveRepository(
     private val api: ComboiosLiveApi,
-    private val rtApi: GtfsRtApi,
     val timetable: TimetableRepository,
     private val local: LocalStore,
     private val settings: SettingsStore,
@@ -113,10 +109,6 @@ class LiveRepository(
     }
 
     fun station(nodeId: Long?): LiveStation? = nodeId?.let { stationsByNode.value[it] }
-
-    private val _rtTrips = MutableStateFlow<Map<Int, RtTrip>>(emptyMap())
-    /** Paragens já feitas por comboio (hora real e linha usada), do GTFS-RT. */
-    val rtTrips: StateFlow<Map<Int, RtTrip>> = _rtTrips.asStateFlow()
 
     private val stationsCache = File(cacheDir, "stations.json")
     @Volatile private var lastRecord = 0L
@@ -158,26 +150,8 @@ class LiveRepository(
         }
     }
 
-    /**
-     * Vai buscar as posições à fonte escolhida nas definições. Com GTFS-RT, junta-o ao
-     * comboios.live (ocupação, velocidade, unidades, Fertagus); se uma das fontes falhar, usa a outra.
-     */
-    private suspend fun fetchVehicles(includeFertagus: Boolean): List<LiveVehicle> {
-        if (settings.current.realtimeSource == RealtimeSource.COMBOIOS_LIVE) {
-            _rtTrips.value = emptyMap()
-            return api.vehicles(includeFertagus)
-        }
-        return coroutineScope {
-            val rt = async { runCatching { rtApi.snapshot() } }
-            val cl = async { runCatching { api.vehicles(includeFertagus) } }
-            val tt = async { runCatching { timetable.ensureToday() }.getOrDefault(emptyMap()) }
-            val rtRes = rt.await()
-            val clRes = cl.await()
-            if (rtRes.isFailure && clRes.isFailure) throw clRes.exceptionOrNull()!!
-            rtRes.getOrNull()?.let { _rtTrips.value = it.trips }
-            LiveMerge.merge(rtRes.getOrNull(), clRes.getOrNull(), tt.await(), TimeUtils.today().toString())
-        }
-    }
+    /** Posições em tempo real: comboios.live (o feed GTFS-RT fica só para a recolha no Supabase). */
+    private suspend fun fetchVehicles(includeFertagus: Boolean): List<LiveVehicle> = api.vehicles(includeFertagus)
 
     private suspend fun fetchOnce(includeFertagus: Boolean, withStats: Boolean) {
         try {

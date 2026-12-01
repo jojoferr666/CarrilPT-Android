@@ -1,5 +1,6 @@
 package pt.carril.app.ui.lists
 
+import java.time.LocalDate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,13 +61,20 @@ import pt.carril.app.util.TimeUtils
 class LiveListViewModel(private val c: AppContainer) : ViewModel() {
     val live: StateFlow<LiveState> = c.live.state
     val cancelledToday = c.timetable.cancelledToday
-    private val _timetable = MutableStateFlow<List<TimetableTrip>?>(null)
-    /** Todos os comboios de hoje (GTFS no Supabase), ou null se não houver. */
-    val timetable: StateFlow<List<TimetableTrip>?> = _timetable.asStateFlow()
+    private val _timetable = MutableStateFlow<List<Pair<TimetableTrip, LocalDate>>?>(null)
+    /**
+     * Comboios de hoje (GTFS no Supabase) e os de ontem que ainda circulam depois da meia-noite,
+     * cada um com o seu dia de serviço. null se não houver Supabase.
+     */
+    val timetable: StateFlow<List<Pair<TimetableTrip, LocalDate>>?> = _timetable.asStateFlow()
 
     init {
         viewModelScope.launch {
-            _timetable.value = runCatching { c.timetable.trips(TimeUtils.today()) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            val today = TimeUtils.today()
+            val t = runCatching { c.timetable.trips(today) }.getOrNull().orEmpty().map { it to today }
+            val y = runCatching { c.timetable.trips(today.minusDays(1)) }.getOrNull().orEmpty()
+                .filter { (it.arrSeconds ?: 0) >= 86_400 }.map { it to today.minusDays(1) }
+            _timetable.value = (y + t).takeIf { it.isNotEmpty() }
         }
         viewModelScope.launch { c.timetable.refreshCancelled() }
     }
@@ -96,23 +104,28 @@ data class DayTrain(
     val sortKey: Int,
 )
 
-private fun buildDay(trips: List<TimetableTrip>?, live: List<LiveVehicle>, cancelled: Set<Int>): List<DayTrain> {
-    val nowSec = TimeUtils.now().toLocalTime().toSecondOfDay()
+private fun buildDay(trips: List<Pair<TimetableTrip, LocalDate>>?, live: List<LiveVehicle>, cancelled: Set<Int>): List<DayTrain> {
+    val today = TimeUtils.today()
     val byNumber = live.associateBy { it.trainNumber }
     val out = ArrayList<DayTrain>()
-    trips.orEmpty().forEach { t ->
-        val v = byNumber[t.train]?.takeIf { it.agencyId.equals("CP", true) }
+    trips.orEmpty().forEach { (t, day) ->
+        // Segundos desde a meia-noite do dia de serviço do comboio (ontem: +24h).
+        val nowSec = TimeUtils.now().toLocalTime().toSecondOfDay() + if (day.isBefore(today)) 86_400 else 0
+        val v = byNumber[t.train]?.takeIf {
+            it.agencyId.equals("CP", true) && (TimeUtils.parseRunDate(it.runDate)?.let { rd -> rd == day } ?: (day == today))
+        }
         val state = when {
-            v?.status == VehicleStatus.CANCELLED || t.train in cancelled -> RowState.CANCELLED
+            v?.status == VehicleStatus.CANCELLED || (day == today && t.train in cancelled) -> RowState.CANCELLED
             v != null && v.status.isRunning -> RowState.RUNNING
             v?.status == VehicleStatus.COMPLETED -> RowState.FINISHED
             t.depSeconds != null && nowSec < t.depSeconds -> RowState.NOT_STARTED
             t.arrSeconds != null && nowSec > t.arrSeconds + 15 * 60 -> RowState.FINISHED
             else -> RowState.UNKNOWN
         }
-        out.add(DayTrain(t.train, t.category, "CP", t.originName, t.destinationName, t.departure, t.arrival, state, v, null, t.depSeconds ?: 0))
+        val sortKey = (t.depSeconds ?: 0) - if (day.isBefore(today)) 86_400 else 0
+        out.add(DayTrain(t.train, t.category, "CP", t.originName, t.destinationName, t.departure, t.arrival, state, v, day.toString(), sortKey))
     }
-    val known = trips.orEmpty().map { it.train }.toSet()
+    val known = trips.orEmpty().map { it.first.train }.toSet()
     live.filter { it.trainNumber !in known }.forEach { v ->
         val state = when {
             v.status == VehicleStatus.CANCELLED -> RowState.CANCELLED
@@ -233,8 +246,8 @@ fun TrainsListScreen(nav: AppNav, mode: TrainListMode) {
                             message = if (query.isNotEmpty()) "Nenhum resultado para \"$query\"." else null,
                         )
                     }
-                    else -> items(list, key = { "${it.agency}-${it.train}" }) { t ->
-                        DayTrainRow(t, onClick = { nav.train(t.train, t.live?.runDate ?: t.runDate) })
+                    else -> items(list, key = { "${it.agency}-${it.train}-${it.runDate}" }) { t ->
+                        DayTrainRow(t, onClick = { nav.train(t.train, t.runDate ?: t.live?.runDate) })
                         RowDivider(72.dp)
                     }
                 }

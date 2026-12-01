@@ -1,5 +1,8 @@
 package pt.carril.app.data.repo
 
+import pt.carril.app.data.model.TrainStop
+import pt.carril.app.data.model.gtfsClock
+import pt.carril.app.data.model.GtfsTripDetail
 import pt.carril.app.data.model.LiveVehicle
 import pt.carril.app.data.model.stillRunningNextDayAt
 import kotlinx.coroutines.CancellationException
@@ -80,6 +83,7 @@ class RailRepository(
     private val web: TrainStatusWeb,
     private val alerts: AlertsApi,
     private val live: LiveRepository,
+    private val timetable: TimetableRepository,
 ) {
     private val homeMutex = Mutex()
     private var homeCache: Pair<Long, TrainStatusHome>? = null
@@ -102,8 +106,61 @@ class RailRepository(
         return today
     }
 
-    suspend fun train(number: Int, date: LocalDate): TrainSchedule? {
-        val schedule = ip.train(number, date) ?: return null
+    /**
+     * Horário do comboio. Comboios de passageiros da CP: horário do GTFS (Supabase), completado com
+     * a IP (paragens já feitas, horas previstas, supressões) quando a IP responde. Mercadorias,
+     * serviço e Fertagus (fora do GTFS): só IP.
+     */
+    suspend fun train(number: Int, date: LocalDate): TrainSchedule? = coroutineScope {
+        val gt = async { timetable.trip(number, date) }
+        val ipRes = async {
+            try { Result.success(ip.train(number, date)) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Throwable) { Result.failure(e) }
+        }
+        val g = gt.await()
+        if (g == null || g.stops.size < 2) {
+            return@coroutineScope ipRes.await().getOrThrow()?.let { withLiveNames(it) }
+        }
+        val fromIp = ipRes.await().getOrNull()
+        withLiveNames(mergeGtfs(number, date, g, fromIp))
+    }
+
+    /** Horário a partir do GTFS, com as observações/estado da IP nas paragens que coincidem. */
+    private fun mergeGtfs(number: Int, date: LocalDate, g: GtfsTripDetail, ipSched: TrainSchedule?): TrainSchedule {
+        val stops = g.stops.mapIndexed { i, st ->
+            val sec = if (i == g.stops.lastIndex) st.arrSeconds ?: st.depSeconds else st.depSeconds ?: st.arrSeconds
+            val ipStop = ipSched?.stops?.firstOrNull { StationIds.same(it.stationCode, st.code) }
+            TrainStop(
+                nodeId = StationIds.codeToNodeId(st.code),
+                name = st.name,
+                scheduled = gtfsClock(sec),
+                passed = ipStop?.passed ?: false,
+                observations = ipStop?.observations,
+            )
+        }
+        val dep = g.stops.first().let { it.depSeconds ?: it.arrSeconds }
+        val arr = g.stops.last().let { it.arrSeconds ?: it.depSeconds }
+        val duration = if (dep != null && arr != null && arr >= dep) {
+            val m = (arr - dep) / 60
+            "%dh%02d".format(m / 60, m % 60)
+        } else null
+        return TrainSchedule(
+            trainNumber = number,
+            date = date.toString(),
+            origin = g.stops.first().name,
+            destination = g.stops.last().name,
+            departure = gtfsClock(dep),
+            arrival = gtfsClock(arr),
+            duration = ipSched?.duration ?: duration,
+            operator = ipSched?.operator ?: "CP",
+            serviceType = ipSched?.serviceType ?: g.category.label,
+            situation = ipSched?.situation,
+            stops = stops,
+        )
+    }
+
+    private suspend fun withLiveNames(schedule: TrainSchedule): TrainSchedule {
         live.ensureStations()
         // Usa os nomes (com acentos) do comboios.live quando a estação é conhecida.
         return schedule.copy(
@@ -112,6 +169,38 @@ class RailRepository(
                 if (better != null) stop.copy(name = better) else stop
             }
         )
+    }
+
+    /** Mercadorias e serviço numa estação (só a IP os tem). Lança erro se ambos falharem. */
+    suspend fun freightAndService(nodeId: Long, from: LocalDateTime, hours: Long): StationBoard = coroutineScope {
+        val to = from.plusHours(hours)
+        val freight = async { firstNonEmptyOrError(InfraestruturasApi.FREIGHT_TYPES) { t -> ip.stationBoard(nodeId, from, to, t) } }
+        val service = async { firstNonEmptyOrError(InfraestruturasApi.SERVICE_TYPES) { t -> ip.stationBoard(nodeId, from, to, t) } }
+        val f = freight.await()
+        val sv = service.await()
+        if (f.isFailure && sv.isFailure) throw f.exceptionOrNull()!!
+        val parts = listOfNotNull(f.getOrNull(), sv.getOrNull())
+        live.ensureStations()
+        fun fix(id: Long?, fallback: String) = live.station(id)?.name ?: fallback
+        StationBoard(
+            stationName = "",
+            departures = parts.flatMap { it.departures }.map { it.copy(originName = fix(it.originId, it.originName), destinationName = fix(it.destinationId, it.destinationName)) },
+            arrivals = parts.flatMap { it.arrivals }.map { it.copy(originName = fix(it.originId, it.originName), destinationName = fix(it.destinationId, it.destinationName)) },
+        )
+    }
+
+    /** Tenta os tipos por ordem; vazio é sucesso, só falha se todos derem erro. */
+    private suspend fun firstNonEmptyOrError(types: List<String>, fetch: suspend (String) -> StationBoard): Result<StationBoard?> {
+        var lastError: Throwable? = null
+        var anyOk = false
+        for (t in types) {
+            val b = try { fetch(t) } catch (e: CancellationException) { throw e } catch (e: Throwable) { lastError = e; null }
+            if (b != null) {
+                anyOk = true
+                if (b.departures.isNotEmpty() || b.arrivals.isNotEmpty()) return Result.success(b)
+            }
+        }
+        return if (anyOk || lastError == null) Result.success(null) else Result.failure(lastError)
     }
 
     /**
@@ -161,11 +250,10 @@ class RailRepository(
             .sortedWith(compareBy({ !normalize(it.name).startsWith(q) }, { it.name.length }))
             .take(30)
             .map { StationResult(it.code, it.name, it.ipNodeId) }
-        // Também na IP: inclui dependências que o comboios.live não tem (ex.: estações sem passageiros).
-        val remote = runCatching { ip.searchStations(query) }.getOrDefault(emptyList<IpStation>())
+        if (local.isNotEmpty()) return local
+        return runCatching { ip.searchStations(query) }.getOrDefault(emptyList<IpStation>())
             .map { StationResult(StationIds.nodeIdToCode(it.nodeId), it.name, it.nodeId) }
-            .filter { r -> local.none { StationIds.same(it.code, r.code) } }
-        return (local + remote).distinctBy { it.code }.take(40)
+            .distinctBy { it.code }
     }
 
     suspend fun trainStatusHome(force: Boolean = false): TrainStatusHome {

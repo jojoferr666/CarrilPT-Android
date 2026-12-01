@@ -14,7 +14,6 @@ import pt.carril.app.data.rail.RailNetwork
 import pt.carril.app.data.repo.LiveRepository
 import pt.carril.app.data.repo.RailRepository
 import pt.carril.app.data.repo.TimetableRepository
-import pt.carril.app.data.remote.GtfsRtApi
 import pt.carril.app.data.remote.SupabaseApi
 
 /** Injeção de dependências manual (suficiente para uma app deste tamanho). */
@@ -30,7 +29,7 @@ class AppContainer(val context: Context) {
     private val ipApi = InfraestruturasApi()
     private val web = TrainStatusWeb()
 
-    val live = LiveRepository(liveApi, GtfsRtApi(), timetable, local, settings, context.cacheDir, appScope)
-    val rail = RailRepository(ipApi, liveApi, web, AlertsApi(), live)
+    val live = LiveRepository(liveApi, timetable, local, settings, context.cacheDir, appScope)
+    val rail = RailRepository(ipApi, liveApi, web, AlertsApi(), live, timetable)
     val railNetwork = RailNetwork(context.filesDir, appScope)
 }

@@ -24,6 +24,7 @@ import java.util.PriorityQueue
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.floor
@@ -385,6 +386,82 @@ class RailGraph private constructor(
             return 2 * r * asin(sqrt(a.coerceIn(0.0, 1.0)))
         }
 
+        /**
+         * N.º de vias de cada troço. No OSM cada via costuma ser desenhada à parte (sem "tracks"),
+         * por isso conta-se pela geometria: quantas outras vias correm paralelas a menos de ~22 m.
+         * Usa a etiqueta "tracks" quando é maior. Resultado: 1, 2, 3, 4… (0 = desconhecido).
+         */
+        fun estimateTracks(ways: List<RailNetwork.Way>): IntArray {
+            val cell = 0.001 // ~110 m
+            fun key(la: Double, lo: Double): Long = (Math.floor(la / cell).toLong() shl 32) xor (Math.floor(lo / cell).toLong() and 0xffffffffL)
+            // Segmentos: (via, índice do 1.º ponto)
+            val segWay = ArrayList<Int>()
+            val segK = ArrayList<Int>()
+            val grid = HashMap<Long, MutableList<Int>>()
+            ways.forEachIndexed { wi, w ->
+                for (k in 0 until w.ids.size - 1) {
+                    val s = segWay.size
+                    segWay.add(wi); segK.add(k)
+                    val la1 = w.lat[k].toDouble(); val lo1 = w.lon[k].toDouble()
+                    val la2 = w.lat[k + 1].toDouble(); val lo2 = w.lon[k + 1].toDouble()
+                    val len = distance(la1, lo1, la2, lo2)
+                    val steps = (len / 40).toInt().coerceIn(1, 400)
+                    var last = Long.MIN_VALUE
+                    for (j in 0..steps) {
+                        val f = j.toDouble() / steps
+                        val kk = key(la1 + (la2 - la1) * f, lo1 + (lo2 - lo1) * f)
+                        if (kk != last) { grid.getOrPut(kk) { ArrayList(4) }.add(s); last = kk }
+                    }
+                }
+            }
+            val mLat = 110_540.0
+            fun mLon(la: Double) = 111_320.0 * cos(Math.toRadians(la))
+            val out = IntArray(ways.size)
+            ways.forEachIndexed { wi, w ->
+                val nSeg = w.ids.size - 1
+                if (nSeg < 1) { out[wi] = w.tracks; return@forEachIndexed }
+                val samples = (0 until 6).map { (it * nSeg) / 6 }.distinct()
+                val counts = ArrayList<Int>()
+                for (k in samples) {
+                    val la1 = w.lat[k].toDouble(); val lo1 = w.lon[k].toDouble()
+                    val la2 = w.lat[k + 1].toDouble(); val lo2 = w.lon[k + 1].toDouble()
+                    val ml = mLon(la1)
+                    val dx = (lo2 - lo1) * ml; val dy = (la2 - la1) * mLat
+                    if (dx * dx + dy * dy < 25.0) continue // segmento muito curto
+                    val ang = atan2(dy, dx)
+                    val pla = (la1 + la2) / 2; val plo = (lo1 + lo2) / 2
+                    val others = HashSet<Int>()
+                    val ci = Math.floor(pla / cell).toLong(); val cj = Math.floor(plo / cell).toLong()
+                    for (a in -1L..1L) for (b in -1L..1L) {
+                        val kk = ((ci + a) shl 32) xor ((cj + b) and 0xffffffffL)
+                        grid[kk]?.forEach { s ->
+                            val ow = segWay[s]
+                            if (ow == wi || ow in others) return@forEach
+                            val o = ways[ow]; val ok = segK[s]
+                            val ax = (o.lon[ok] - plo) * ml; val ay = (o.lat[ok] - pla) * mLat
+                            val bx = (o.lon[ok + 1] - plo) * ml; val by = (o.lat[ok + 1] - pla) * mLat
+                            val sx = bx - ax; val sy = by - ay
+                            val l2 = sx * sx + sy * sy
+                            if (l2 < 1.0) return@forEach
+                            // Paralela (±20°)
+                            var dAng = abs(atan2(sy, sx) - ang) % Math.PI
+                            if (dAng > Math.PI / 2) dAng = Math.PI - dAng
+                            if (dAng > Math.toRadians(20.0)) return@forEach
+                            // Projeção dentro do segmento (exclui a continuação da mesma via) e a < 22 m
+                            val t = (-(ax * sx + ay * sy)) / l2
+                            if (t <= 0.02 || t >= 0.98) return@forEach
+                            val px = ax + t * sx; val py = ay + t * sy
+                            if (px * px + py * py < 22.0 * 22.0) others.add(ow)
+                        }
+                    }
+                    counts.add(others.size + 1)
+                }
+                val geo = if (counts.isEmpty()) 0 else counts.sorted()[counts.size / 2]
+                out[wi] = maxOf(geo, w.tracks).coerceAtMost(8)
+            }
+            return out
+        }
+
         fun build(ways: List<RailNetwork.Way>, points: List<OpPoint> = emptyList()): RailGraph {
             val index = HashMap<Long, Int>(ways.sumOf { it.ids.size })
             val lats = ArrayList<Double>()
@@ -396,13 +473,14 @@ class RailGraph private constructor(
             val edgesB = ArrayList<Int>()
             val lines = ArrayList<FloatArray>(ways.size)
             val nodeTracksList = ArrayList<Int>()
-            ways.forEach { w ->
+            val effTracks = estimateTracks(ways)
+            ways.forEachIndexed { wi, w ->
                 var prevIdx = -1
                 val line = FloatArray(w.ids.size * 2)
                 for (k in w.ids.indices) {
                     val i = idx(w.ids[k], w.lat[k], w.lon[k])
                     while (nodeTracksList.size <= i) nodeTracksList.add(0)
-                    if (w.tracks > nodeTracksList[i]) nodeTracksList[i] = w.tracks
+                    if (effTracks[wi] > nodeTracksList[i]) nodeTracksList[i] = effTracks[wi]
                     if (prevIdx >= 0 && prevIdx != i) { edgesA.add(prevIdx); edgesB.add(i) }
                     prevIdx = i
                     line[2 * k] = w.lat[k]; line[2 * k + 1] = w.lon[k]
@@ -429,7 +507,7 @@ class RailGraph private constructor(
             return RailGraph(
                 lat, lon, start, to, w, lines,
                 IntArray(ways.size) { ways[it].maxspeed },
-                IntArray(ways.size) { ways[it].tracks },
+                effTracks,
                 nodeTracksList.toIntArray(),
                 points,
             )

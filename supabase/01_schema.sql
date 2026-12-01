@@ -115,6 +115,8 @@ create table if not exists rt_requests (
   created timestamptz not null default now(),
   done    boolean not null default false
 );
+-- 'tu' = feed GTFS-RT (worker), 'cl' = veículos do comboios.live
+alter table rt_requests add column if not exists kind text not null default 'tu';
 
 -- ---------- Permissões: a app (chave "anon") só pode LER ----------
 
@@ -185,20 +187,36 @@ language sql stable as $$
    order by st.seq
 $$;
 
--- Comboios que param numa estação numa data (serviços da estação).
+-- Comboios que passam numa estação num dia, incluindo os que partiram na véspera e só lá
+-- chegam depois da meia-noite. As horas são em segundos desde a meia-noite do DIA DE SERVIÇO
+-- (service_date): a hora real é service_date + segundos (pode passar de 24h).
+drop function if exists station_services(text, date);
 create or replace function station_services(p_code text, d date default lisbon_today())
-returns table (train int, category text, line text, headsign text, origin_name text,
-               destination_name text, arr int, dep int, platform text)
+returns table (train int, category text, line text, headsign text,
+               origin text, origin_name text, destination text, destination_name text,
+               arr int, dep int, platform text, service_date date, is_origin boolean, is_destination boolean)
 language sql stable as $$
-  select t.train, t.category, t.line, t.headsign, o.name, de.name, st.arr, st.dep, st.platform
-    from gtfs_stations s
-    join gtfs_stop_times st on st.station = s.station_id
-    join gtfs_trips t on t.trip_id = st.trip_id
-    join gtfs_services_on(d) sv(service_id) on sv.service_id = t.service_id
-    left join gtfs_stations o  on o.station_id  = t.origin
-    left join gtfs_stations de on de.station_id = t.destination
-   where s.code = p_code
-   order by coalesce(st.dep, st.arr)
+  with st_ids as (select station_id from gtfs_stations where code = p_code),
+  rows as (
+    select t.*, st.arr sarr, st.dep sdep, st.platform splat, st.station sstation, d sd
+      from gtfs_stop_times st
+      join gtfs_trips t on t.trip_id = st.trip_id
+      join gtfs_services_on(d) sv(service_id) on sv.service_id = t.service_id
+     where st.station in (select station_id from st_ids)
+    union all
+    select t.*, st.arr, st.dep, st.platform, st.station, d - 1
+      from gtfs_stop_times st
+      join gtfs_trips t on t.trip_id = st.trip_id
+      join gtfs_services_on(d - 1) sv(service_id) on sv.service_id = t.service_id
+     where st.station in (select station_id from st_ids)
+       and coalesce(st.arr, st.dep) >= 86400
+  )
+  select r.train, r.category, r.line, r.headsign, o.code, o.name, de.code, de.name,
+         r.sarr, r.sdep, r.splat, r.sd, r.origin = r.sstation, r.destination = r.sstation
+    from rows r
+    left join gtfs_stations o  on o.station_id  = r.origin
+    left join gtfs_stations de on de.station_id = r.destination
+   order by r.sd, coalesce(r.sdep, r.sarr)
 $$;
 
 -- Horários dos outros comboios que partilham pelo menos 2 estações com p_train
@@ -273,25 +291,50 @@ begin
   on conflict do nothing;
 end $$;
 
--- Processa a resposta mais recente do pg_net (as anteriores ficam marcadas como feitas).
+-- Suprimidos vistos no comboios.live (lista de veículos com estado CANCELLED).
+create or replace function carril_ingest_live(feed jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare arr jsonb;
+begin
+  arr := case when jsonb_typeof(feed) = 'array' then feed else coalesce(feed->'vehicles', '[]'::jsonb) end;
+  insert into rt_cancellations (service_date, train)
+  select coalesce((v->>'runDate')::date, lisbon_today()), (v->>'trainNumber')::int
+    from jsonb_array_elements(arr) v
+   where upper(v->>'status') in ('CANCELLED', 'CANCELED')
+     and (v->>'trainNumber') ~ '^[0-9]+$'
+     and coalesce(v->>'runDate', '') ~ '^([0-9]{4}-[0-9]{2}-[0-9]{2})?$'
+  on conflict do nothing;
+end $$;
+
+-- Processa a resposta mais recente de cada fonte (as anteriores ficam marcadas como feitas).
 create or replace function carril_ingest() returns int
 language plpgsql security definer set search_path = public as $$
 declare
+  k text;
   last_id bigint;
   body text;
+  n int := 0;
 begin
-  select q.id, h.content into last_id, body
-    from rt_requests q join net._http_response h on h.id = q.id
-   where not q.done and h.status_code = 200
-   order by q.id desc limit 1;
-  if last_id is null then
-    delete from rt_requests where created < now() - interval '1 day';
-    return 0;
-  end if;
-  perform carril_ingest_feed(body::jsonb);
-  update rt_requests set done = true where id <= last_id and not done;
+  foreach k in array array['tu', 'cl'] loop
+    last_id := null;
+    select q.id, h.content into last_id, body
+      from rt_requests q join net._http_response h on h.id = q.id
+     where not q.done and q.kind = k and h.status_code = 200
+     order by q.id desc limit 1;
+    if last_id is not null then
+      begin
+        if k = 'tu' then perform carril_ingest_feed(body::jsonb);
+        else perform carril_ingest_live(body::jsonb);
+        end if;
+        n := n + 1;
+      exception when others then
+        raise warning 'carril_ingest %: %', k, sqlerrm;
+      end;
+      update rt_requests set done = true where id <= last_id and kind = k and not done;
+    end if;
+  end loop;
   delete from rt_requests where created < now() - interval '1 day';
-  return 1;
+  return n;
 end $$;
 
 -- Resumo diário + limpeza (chamado de madrugada).
@@ -403,7 +446,7 @@ language sql stable as $$
 $$;
 
 -- A app (anon) pode chamar só as funções de leitura.
-revoke execute on function carril_ingest_feed(jsonb), carril_ingest(), carril_summarize(date), carril_nightly()
+revoke execute on function carril_ingest_feed(jsonb), carril_ingest_live(jsonb), carril_ingest(), carril_summarize(date), carril_nightly()
   from public, anon, authenticated;
 grant execute on function lisbon_today(), gtfs_services_on(date), trips_on(date), trip_stops(int, date),
   station_services(text, date), crossing_candidates(int, date), cancelled_on(date),

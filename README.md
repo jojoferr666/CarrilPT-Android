@@ -28,6 +28,17 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.4.1
+
+- **Tempo real só do comboios.live**; o feed GTFS-RT (worker) passa a ser usado apenas pela recolha no Supabase (fiabilidade e suprimidos).
+- **Quadros das estações**: comboios de passageiros pelo **horário GTFS** (com a linha prevista) e **mercadorias e serviço pela IP**; se a IP falhar, aparece um aviso em vez de os comboios desaparecerem. Estações que no GTFS estão juntas com outra (ex.: Aveiro-Vouga → Aveiro) usam a estação vizinha, só com os comboios da mesma linha.
+- **Horário de cada comboio** pelo GTFS, completado pela IP (paragens feitas, horas previstas, supressões).
+- **Depois da meia-noite**: as paragens de comboios que partiram na véspera aparecem no início do dia seguinte (quadros, serviços da estação, "Todos os comboios"), abrindo sempre o comboio do dia em que partiu.
+- **Suprimidos do dia**: a recolha junta os do feed GTFS-RT e os do comboios.live.
+- **N.º de vias** calculado pela geometria (vias paralelas), já não aparece tudo como via única.
+- Pesquisa de estações e cruzamentos mais leves (a app ficou mais rápida).
+- **Supabase: volta a correr `supabase/01_schema.sql` e depois `supabase/02_realtime.sql`** (ver passo 2 do guia).
+
 ### Novidades da versão 1.4
 
 - **Base de dados própria no Supabase** (opcional): horário GTFS da CP de todos os comboios do dia, recolha automática do tempo real a cada minuto e **métricas de fiabilidade** (pontualidade por comboio, por estação e por serviço). Ver "Supabase (passo a passo)".

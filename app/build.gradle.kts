@@ -1,11 +1,5 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
-// Chaves do Supabase: lidas do local.properties (no teu PC) ou de variáveis de ambiente (GitHub Actions).
-val localProps = java.util.Properties().apply {
-    val f = rootProject.file("local.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
-}
-fun secret(name: String): String = (localProps.getProperty(name) ?: System.getenv(name) ?: "").trim()
 
 plugins {
     alias(libs.plugins.android.application)
@@ -13,6 +7,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Chaves do Supabase: lidas do local.properties (no teu PC) ou de variáveis de ambiente (GitHub Actions).
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun secret(name: String): String = (localProps.getProperty(name) ?: System.getenv(name) ?: "").trim()
 
 android {
     namespace = "pt.carril.app"
@@ -24,8 +25,8 @@ android {
         targetSdk = 36
         // Versão da app: versionCode tem de subir a cada publicação (1, 2, 3…);
         // versionName é o texto que aparece em "Mais" e em "Sobre".
-        versionCode = 7
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.4.1"
 
         buildConfigField("String", "SUPABASE_URL", "\"${secret("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${secret("SUPABASE_ANON_KEY")}\"")

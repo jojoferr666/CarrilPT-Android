@@ -93,7 +93,6 @@ import pt.carril.app.data.rail.CrossingPredictor
 import pt.carril.app.data.model.StationDelay
 import pt.carril.app.data.model.TrainReliability
 import pt.carril.app.data.model.CandidateStop
-import pt.carril.app.data.model.RtStopUpdate
 import pt.carril.app.data.model.GtfsTripDetail
 import pt.carril.app.data.rail.TrainPath
 import pt.carril.app.data.rail.TrainRouter
@@ -201,12 +200,9 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
     private val _gtfs = MutableStateFlow<GtfsTripDetail?>(null)
     val gtfs: StateFlow<GtfsTripDetail?> = _gtfs.asStateFlow()
 
-    /** Paragens já feitas segundo o GTFS-RT (linha usada e hora real). */
-    val rtStops: StateFlow<List<RtStopUpdate>> = c.live.rtTrips
-        .map { it[number]?.stops.orEmpty() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     private val _candidates = MutableStateFlow<Load<List<CandidateStop>>?>(null)
+    private var lastCrossKey: List<Int>? = null
+    private var lastCrossAt = 0L
 
     private val _reliability = MutableStateFlow<Pair<TrainReliability?, List<StationDelay>>?>(null)
     /** Fiabilidade nos últimos 30 dias (null = a carregar / sem Supabase). */
@@ -286,6 +282,12 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                     is Load.Error -> { _crossings.value = Load.Error(cand.message); return@collectLatest }
                     is Load.Ok -> cand
                 }
+                // Com os mesmos dados de base, só recalcula (por causa dos atrasos) no máximo a cada 60 s.
+                val key = listOf(System.identityHashCode(schedule), System.identityHashCode(p), System.identityHashCode(ok.value), System.identityHashCode(g))
+                val nowMs = System.currentTimeMillis()
+                if (key == lastCrossKey && nowMs - lastCrossAt < 60_000) return@collectLatest
+                lastCrossKey = key
+                lastCrossAt = nowMs
                 val isLive = _date.value == _runningDate.value
                 val me = live.vehicles.firstOrNull { it.trainNumber == number && it.status != VehicleStatus.COMPLETED }
                     ?.takeIf { isLive && (TimeUtils.parseRunDate(it.runDate)?.let { d -> d == _date.value } ?: true) }
@@ -381,7 +383,6 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val stations by vm.stations.collectAsStateWithLifecycle()
     val crossings by vm.crossings.collectAsStateWithLifecycle()
     val gtfs by vm.gtfs.collectAsStateWithLifecycle()
-    val rtStops by vm.rtStops.collectAsStateWithLifecycle()
     val reliability by vm.reliability.collectAsStateWithLifecycle()
     val path by vm.path.collectAsStateWithLifecycle()
     val railGraph by vm.railGraph.collectAsStateWithLifecycle()
@@ -640,12 +641,8 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                         !trainSuppressed && (stop.passed || (showProgress && liveVehicle != null && i <= lastDone)) -> StopState.PASSED
                         else -> StopState.FUTURE
                     }
-                    // Linha (plataforma): a usada (GTFS-RT / comboios.live) ou a prevista (GTFS).
-                    val actualPlatform = when {
-                        !isToday -> null
-                        state == StopState.STOPPED_HERE || state == StopState.AT_ORIGIN -> liveVehicle?.platform
-                        else -> rtStops.firstOrNull { StationIds.same(it.code, stop.stationCode) }?.platform
-                    }
+                    // Linha (plataforma): a usada na paragem atual (comboios.live) ou a prevista (GTFS).
+                    val actualPlatform = if (isToday && (state == StopState.STOPPED_HERE || state == StopState.AT_ORIGIN)) liveVehicle?.platform else null
                     val plannedPlatform = gtfs?.stops?.firstOrNull { StationIds.same(it.code, stop.stationCode) }?.platform
                     item(key = "stop-$i-${stop.nodeId}") {
                         StopRow(

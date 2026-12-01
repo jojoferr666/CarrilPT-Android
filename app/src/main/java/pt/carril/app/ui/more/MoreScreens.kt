@@ -1,7 +1,6 @@
 package pt.carril.app.ui.more
 
 import androidx.compose.material.icons.outlined.Insights
-import pt.carril.app.data.local.RealtimeSource
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -237,29 +236,9 @@ fun SettingsScreen(nav: AppNav) {
                     "Mostra também os comboios da Fertagus (posição estimada pelo horário).",
                     settings.includeFertagus,
                 ) { v -> store.setIncludeFertagus(v); container.live.refresh() }
-                Spacer(Modifier.height(16.dp))
-                Text("Fonte das posições", style = MaterialTheme.typography.bodyLarge)
-                RealtimeSource.entries.forEach { src ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .selectable(selected = settings.realtimeSource == src, role = Role.RadioButton) {
-                                store.setRealtimeSource(src); container.live.refresh()
-                            }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = settings.realtimeSource == src, onClick = null)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(src.label, style = MaterialTheme.typography.bodyLarge)
-                            Text(src.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS, suprimidos do dia e fiabilidade."
+                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS da CP, suprimidos do dia e fiabilidade. Tempo real: comboios.live."
                     else "Base de dados (Supabase): não configurada — vê o README para a ligar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

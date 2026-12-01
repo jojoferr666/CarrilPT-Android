@@ -1,5 +1,8 @@
 package pt.carril.app.ui.station
 
+import kotlinx.coroutines.async
+import pt.carril.app.data.model.VehicleStatus
+import pt.carril.app.data.repo.GtfsBoard
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -130,8 +133,47 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     private fun loadServices(d: LocalDate) {
         if (!c.timetable.enabled) return
         viewModelScope.launch {
-            _services.value = runCatching { c.timetable.stationServices(code, d) }.getOrNull()
+            _services.value = runCatching { servicesFor(d) }.getOrNull()
+                ?.filter { it.at()?.toLocalDate() == d }
         }
+    }
+
+    /**
+     * Comboios do GTFS que passam aqui no dia [d] (inclui os da véspera depois da meia-noite).
+     * Se a estação não existir no GTFS (ex.: Aveiro-Vouga, que no GTFS é a estação de Aveiro),
+     * usa a estação mais próxima (até 500 m) e só os comboios das mesmas linhas.
+     */
+    private suspend fun servicesFor(d: LocalDate): List<StationService> {
+        val own = c.timetable.stationServices(code, d)
+        if (own.isNotEmpty()) return own
+        val stations = c.live.ensureStations()
+        val me = stations.firstOrNull { StationIds.same(it.code, code) } ?: return own
+        val lat = me.latitude ?: return own
+        val lon = me.longitude ?: return own
+        val byCode = stations.associateBy { it.code }
+        val near = stations.filter { s ->
+            !StationIds.same(s.code, code) && s.latitude != null && s.longitude != null &&
+                pt.carril.app.data.rail.RailGraph.distance(lat, lon, s.latitude, s.longitude) < 500
+        }.sortedBy { pt.carril.app.data.rail.RailGraph.distance(lat, lon, it.latitude!!, it.longitude!!) }
+        for (n in near) {
+            val rows = c.timetable.stationServices(n.code, d)
+            if (rows.isEmpty()) continue
+            if (me.railways.isEmpty()) return rows
+            fun lines(code: String?) = code?.let { cd -> byCode[cd] ?: stations.firstOrNull { StationIds.same(it.code, cd) } }?.railways.orEmpty()
+            return rows.filter { r ->
+                val other = if (r.isOrigin) lines(r.destinationCode) else if (r.isDestination) lines(r.originCode)
+                else lines(r.destinationCode) + lines(r.originCode)
+                other.any { it in me.railways }
+            }
+        }
+        return own
+    }
+
+    /** Linhas do GTFS para a janela [start, start + hours] (pode abranger dois dias). */
+    private suspend fun gtfsRows(start: LocalDateTime, hours: Long): List<StationService> {
+        val endDay = start.plusHours(hours).toLocalDate()
+        val days = generateSequence(start.toLocalDate()) { it.plusDays(1) }.takeWhile { !it.isAfter(endDay) }.toList()
+        return days.flatMap { servicesFor(it) }.distinctBy { Triple(it.train, it.serviceDate, it.depSeconds ?: it.arrSeconds) }
     }
 
     fun setDate(d: LocalDate) { _date.value = d; _hours.value = windowHours; load() }
@@ -151,7 +193,28 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
                 d == now.toLocalDate() -> now.minusMinutes(15).withSecond(0).withNano(0)
                 else -> LocalDateTime.of(d, now.toLocalTime().withSecond(0).withNano(0))
             }
-            val ip = if (nodeId != null) loadCatching { c.rail.stationBoard(nodeId, start, _hours.value) } else Load.Error("Estação sem código IP")
+            val hours = _hours.value
+            // Passageiros pelo horário GTFS (Supabase); mercadorias e serviço pela IP.
+            if (c.timetable.enabled) {
+                val gtfsRows = async { runCatching { gtfsRows(start, hours) }.getOrNull() }
+                val fs = async { if (nodeId != null) loadCatching { c.rail.freightAndService(nodeId, start, hours) } else null }
+                val rows = gtfsRows.await()
+                if (rows != null) {
+                    val cancelled = (c.timetable.cancelledToday.value.orEmpty().map { it.train } +
+                        c.live.state.value.vehicles.filter { it.status == VehicleStatus.CANCELLED }.map { it.trainNumber }).toSet()
+                    val board = GtfsBoard.build(rows, start, hours, cancelled, name.value)
+                    val extra = fs.await()
+                    _result.value = Load.Ok(
+                        BoardResult(
+                            GtfsBoard.merge(board, (extra as? Load.Ok)?.value),
+                            null,
+                            (extra as? Load.Error)?.let { "Mercadorias e serviço indisponíveis de momento (IP: ${it.message})." },
+                        )
+                    )
+                    return@launch
+                }
+            }
+            val ip = if (nodeId != null) loadCatching { c.rail.stationBoard(nodeId, start, hours) } else Load.Error("Estação sem código IP")
             _result.value = when (ip) {
                 is Load.Ok -> Load.Ok(BoardResult(ip.value, null, null))
                 is Load.Error -> {
@@ -246,12 +309,15 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     val board = r.value.board
                     val fallback = r.value.fallback
                     if (board != null) {
+                        r.value.error?.let { msg ->
+                            item { InfoBanner(msg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), icon = Icons.Outlined.Info) }
+                        }
                         val entries: List<Pair<BoardEntry, Boolean>> = when (direction) {
                             BoardDirection.DEPARTURES -> board.departures.map { it to true }
                             BoardDirection.ARRIVALS -> board.arrivals.map { it to false }
                             BoardDirection.ALL -> (board.departures.map { it to true } + board.arrivals.map { it to false })
                                 .distinctBy { it.first.trainNumber to it.first.time }
-                                .sortedBy { (it.first.date.orEmpty().split('-').reversed().joinToString("")) + it.first.time }
+                                .sortedBy { GtfsBoard.atOf(it.first) ?: Long.MAX_VALUE }
                         }.filter { it.first.category.group.name in groups }
 
                         if (entries.isEmpty()) {
@@ -269,7 +335,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                                 isDeparture = isDeparture,
                                 showKind = direction == BoardDirection.ALL,
                                 live = liveByNumber[e.trainNumber],
-                                platform = platformOf[e.trainNumber],
+                                platform = e.platform ?: platformOf[e.trainNumber],
                                 onClick = { nav.train(e.trainNumber, e.date?.let(::ipDateToIso) ?: date.toString()) },
                             )
                             RowDivider()

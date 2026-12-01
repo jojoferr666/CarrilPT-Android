@@ -81,8 +81,20 @@ class TimetableRepository(private val api: SupabaseApi) {
         runCatching { api.cancelledOn(TimeUtils.today()) }.onSuccess { _cancelledToday.value = it }
     }
 
-    suspend fun trip(train: Int, date: LocalDate): GtfsTripDetail? =
-        if (!enabled) null else runCatching { api.trip(train, date) }.getOrNull()
+    private val trips = HashMap<Pair<Int, LocalDate>, Pair<Long, GtfsTripDetail?>>()
+
+    /** Horário GTFS de um comboio (cache de 30 min; null se não estiver no GTFS). */
+    suspend fun trip(train: Int, date: LocalDate): GtfsTripDetail? {
+        if (!enabled) return null
+        val key = train to date
+        mutex.withLock { trips[key]?.let { (t, v) -> if (System.currentTimeMillis() - t < 30 * 60_000) return v } }
+        val v = try { api.trip(train, date) } catch (e: CancellationException) { throw e } catch (e: Throwable) { return null }
+        mutex.withLock {
+            if (trips.size > 200) trips.clear()
+            trips[key] = System.currentTimeMillis() to v
+        }
+        return v
+    }
 
     suspend fun shape(id: String): List<LatLon> {
         if (!enabled) return emptyList()

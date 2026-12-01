@@ -171,6 +171,10 @@ data class BoardEntry(
     val serviceType: String?,
     val observations: String?,
     val passed: Boolean,
+    /** Linha (plataforma) prevista, quando vem do GTFS. */
+    val platform: String? = null,
+    /** Hora real (epoch s) para ordenar; [date] é o dia de serviço (pode ser a véspera). */
+    val at: Long? = null,
 ) {
     val category: ServiceCategory get() = ServiceCategory.from(serviceType, operator)
     val expectedTime: String? get() = observations?.takeIf { it.contains("prevista", true) }?.let { pt.carril.app.util.TimeUtils.extractTime(it) }
