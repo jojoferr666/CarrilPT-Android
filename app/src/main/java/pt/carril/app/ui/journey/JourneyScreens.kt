@@ -206,7 +206,7 @@ class JourneyResultsViewModel(
 
     fun swap() { val f = from; from = to; to = f; recompute() }
     fun setTime(m: Int?) { timeMin = m; recompute() }
-    fun setCategories(v: Set<String>) { if (v != categories) { categories = v; recompute() } }
+    fun applyCategories(v: Set<String>) { if (v != categories) { categories = v; recompute() } }
 
     /** Viagens a mostrar: filtro de transbordos, só as que ainda não partiram (com o atraso), e ordem. */
     fun visible(all: List<Journey>, live: (Leg) -> LegLive?): List<Journey> {
@@ -349,7 +349,7 @@ private fun FilterSheet(vm: JourneyResultsViewModel, onDismiss: () -> Unit) {
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = { cats = emptySet(); counts = emptySet(); vm.sort = JourneySort.NEAREST }, modifier = Modifier.weight(1f)) { Text("Limpar") }
-                Button(onClick = { vm.transferCounts = counts; vm.setCategories(cats); onDismiss() }, modifier = Modifier.weight(1f)) { Text("Aplicar") }
+                Button(onClick = { vm.transferCounts = counts; vm.applyCategories(cats); onDismiss() }, modifier = Modifier.weight(1f)) { Text("Aplicar") }
             }
         }
     }
