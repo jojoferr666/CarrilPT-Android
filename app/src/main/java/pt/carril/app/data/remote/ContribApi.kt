@@ -39,10 +39,6 @@ data class UnitContribution(
     val reportedIso: String? = null,
 ) {
     val fromTrainStatus: Boolean get() = source == "trainstatus"
-
-    /** Dia (hora de Lisboa) em que a ocorrência foi publicada ou vista no trainstatus. */
-    val day: java.time.LocalDate?
-        get() = createdIso?.let { runCatching { java.time.OffsetDateTime.parse(it).atZoneSameInstant(pt.carril.app.util.TimeUtils.Lisbon).toLocalDate() }.getOrNull() }
 }
 
 /** Ocorrência escrita pelo contribuidor. */
@@ -56,6 +52,10 @@ data class CarrilOccurrence(
     val source: String = "carril",
 ) {
     val fromTrainStatus: Boolean get() = source == "trainstatus"
+
+    /** Dia (hora de Lisboa) em que a ocorrência foi publicada ou vista no trainstatus. */
+    val day: java.time.LocalDate?
+        get() = createdIso?.let { runCatching { java.time.OffsetDateTime.parse(it).atZoneSameInstant(pt.carril.app.util.TimeUtils.Lisbon).toLocalDate() }.getOrNull() }
 }
 
 class AuthException(message: String) : Exception(message)
