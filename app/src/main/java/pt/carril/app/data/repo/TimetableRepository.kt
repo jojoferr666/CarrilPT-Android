@@ -15,7 +15,11 @@ import pt.carril.app.data.model.StationService
 import pt.carril.app.data.model.TimetableTrip
 import pt.carril.app.data.model.TrainReliability
 import pt.carril.app.data.model.WorstTrain
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import pt.carril.app.data.rail.LatLon
+import pt.carril.app.data.rail.PlanDay
 import pt.carril.app.data.remote.SupabaseApi
 import pt.carril.app.util.TimeUtils
 import java.time.LocalDate
@@ -30,6 +34,7 @@ class TimetableRepository(private val api: SupabaseApi) {
     private val mutex = Mutex()
     private val tripsByDate = HashMap<LocalDate, List<TimetableTrip>>()
     private val shapes = HashMap<String, List<LatLon>>()
+    private val planDayCache = HashMap<LocalDate, PlanDay>()
     private var lastFailure = 0L
 
     private val _today = MutableStateFlow<Map<Int, TimetableTrip>>(emptyMap())
@@ -50,6 +55,22 @@ class TimetableRepository(private val api: SupabaseApi) {
             tripsByDate[date] = list
         }
         return list
+    }
+
+    /** Horário completo (com paragens) dos dias pedidos, para o planeador de viagens. */
+    suspend fun planDays(dates: List<LocalDate>): List<PlanDay> = coroutineScope {
+        check(enabled) { "Sem base de dados de horários" }
+        dates.map { d ->
+            async {
+                mutex.withLock { planDayCache[d] }
+                    ?: PlanDay(d, api.dayTimetable(d)).also { day ->
+                        mutex.withLock {
+                            if (planDayCache.size > 5) planDayCache.keys.filter { it !in dates }.forEach { planDayCache.remove(it) }
+                            planDayCache[d] = day
+                        }
+                    }
+            }
+        }.awaitAll()
     }
 
     /** Garante o horário de hoje em [today] (com recuo de 5 min após uma falha). */

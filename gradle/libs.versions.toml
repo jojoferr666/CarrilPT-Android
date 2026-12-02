@@ -14,10 +14,12 @@ jsoup = "1.18.3"
 maplibre = "11.13.5"
 splashscreen = "1.0.1"
 work = "2.10.5"
+junit = "4.13.2"
 # Fixada à mão: o Compose BOM traz a 1.0.1, compilada sem alinhamento de 16 KB.
 graphicsPath = "1.1.0"
 
 [libraries]
+junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashscreen" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }

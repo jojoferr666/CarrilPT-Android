@@ -1,7 +1,10 @@
 package pt.carril.app.data.remote
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -19,10 +22,13 @@ import pt.carril.app.data.model.RouteReliability
 import pt.carril.app.data.model.RouteTrain
 import pt.carril.app.data.model.WorstTrain
 import pt.carril.app.data.rail.LatLon
+import pt.carril.app.data.rail.PlanStop
+import pt.carril.app.data.rail.PlanTrip
 import pt.carril.app.util.arr
 import pt.carril.app.util.bool
 import pt.carril.app.util.double
 import pt.carril.app.util.int
+import pt.carril.app.util.list
 import pt.carril.app.util.obj
 import pt.carril.app.util.parseJson
 import pt.carril.app.util.str
@@ -45,13 +51,51 @@ class SupabaseApi(baseUrl: String, private val key: String) {
             if (key.startsWith("eyJ")) put("Authorization", "Bearer $key")
         }
 
+    /**
+     * Chama uma função que devolve linhas. A Supabase corta cada resposta em 1000 linhas
+     * ("Max rows"), por isso pede página a página até vir uma página incompleta.
+     */
     private suspend fun rpc(fn: String, args: JsonObject): List<JsonObject> {
         check(enabled) { "Supabase não configurado" }
-        val text = Http.postJson("$base/rest/v1/rpc/$fn".toHttpUrl(), args.toString(), headers)
-        return (parseJson(text).arr() ?: JsonArray(emptyList())).mapNotNull { it.obj() }
+        val all = ArrayList<JsonObject>()
+        var offset = 0
+        while (true) {
+            val url = "$base/rest/v1/rpc/$fn".toHttpUrl().newBuilder()
+                .addQueryParameter("limit", PAGE.toString())
+                .addQueryParameter("offset", offset.toString())
+                .build()
+            val page = (parseJson(Http.postJson(url, args.toString(), headers)).arr() ?: JsonArray(emptyList()))
+                .mapNotNull { it.obj() }
+            all += page
+            if (page.size < PAGE) return all
+            offset += PAGE
+        }
     }
 
     private fun cat(s: String?): ServiceCategory = ServiceCategory.from(s)
+
+    /** Horário completo de um dia, com as paragens de cada comboio (para o planeador de viagens). */
+    suspend fun dayTimetable(date: LocalDate): List<PlanTrip> =
+        rpc("day_timetable", buildJsonObject { put("d", date.toString()) }).mapNotNull { o ->
+            val stops = o.list("stops")?.mapNotNull { e ->
+                val a = e.arr() ?: return@mapNotNull null
+                fun p(i: Int) = (a.getOrNull(i) as? JsonPrimitive)?.takeUnless { it is JsonNull }
+                PlanStop(
+                    code = p(0)?.content ?: return@mapNotNull null,
+                    name = p(1)?.content.orEmpty(),
+                    arr = p(2)?.intOrNull,
+                    dep = p(3)?.intOrNull,
+                    platform = p(4)?.content,
+                )
+            } ?: return@mapNotNull null
+            PlanTrip(
+                tripId = o.str("trip_id") ?: return@mapNotNull null,
+                train = o.int("train") ?: return@mapNotNull null,
+                category = if (o.str("agency") == "FT") "FT" else o.str("category") ?: "R",
+                headsign = o.str("headsign"),
+                stops = stops,
+            )
+        }
 
     suspend fun tripsOn(date: LocalDate): List<TimetableTrip> =
         rpc("trips_on", buildJsonObject { put("d", date.toString()) }).mapNotNull { o ->
@@ -225,6 +269,8 @@ class SupabaseApi(baseUrl: String, private val key: String) {
         }
 
     companion object {
+        private const val PAGE = 1000
+
         /** Descodifica uma "encoded polyline" (precisão 5). */
         fun decodePolyline(s: String): List<LatLon> {
             val out = ArrayList<LatLon>(s.length / 4)

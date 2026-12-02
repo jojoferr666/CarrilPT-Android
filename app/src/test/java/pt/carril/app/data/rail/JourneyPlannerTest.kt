@@ -1,0 +1,59 @@
+package pt.carril.app.data.rail
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+/** Corre com: ./gradlew :app:testDebugUnitTest */
+class JourneyPlannerTest {
+    private val today = LocalDate.of(2026, 12, 2)
+    private val tomorrow = today.plusDays(1)
+    private fun s(c: String, a: Int?, d: Int?) = PlanStop(c, c, a, d, null)
+    private fun hm(e: Long) = epochToLocal(e).let { "%02d:%02d".format(it.hour, it.minute) }
+
+    private val planner = JourneyPlanner(listOf(
+        PlanDay(today, listOf(
+            PlanTrip("x", 1, "R", null, listOf(s("A", null, 23 * 3600 + 20 * 60), s("B", 23 * 3600 + 50 * 60, null))),
+            PlanTrip("y", 2, "IC", null, listOf(s("A", null, 23 * 3600 + 30 * 60), s("C", 24 * 3600 + 40 * 60, null))),
+        )),
+        PlanDay(tomorrow, listOf(PlanTrip("z", 3, "R", null, listOf(s("B", null, 10 * 60), s("D", 50 * 60, null))))),
+    ))
+    private val window = serviceBase(today) + 20 * 3600 to serviceBase(tomorrow) + 3 * 3600
+
+    @Test fun transferToTomorrowsTrain() {
+        val j = planner.search("A", "D", window.first, window.second).single()
+        assertEquals(tomorrow, j.legs[1].serviceDate)
+        assertEquals(20 * 60L, j.legs[1].dep - j.legs[0].arr)
+    }
+
+    @Test fun trainArrivingAfterMidnight() {
+        val j = planner.search("A", "C", window.first, window.second).single()
+        assertEquals(tomorrow, epochToLocal(j.arr).toLocalDate())
+        assertEquals("00:40", hm(j.arr))
+    }
+
+    @Test fun categoryFilterAppliesToEveryLeg() {
+        assertTrue(planner.search("A", "C", window.first, window.second, PlanOptions(categories = setOf("R"))).isEmpty())
+    }
+
+    @Test fun minimumTransfer() {
+        // 20 min de espera: com mínimo de 25 min já não dá
+        assertTrue(planner.search("A", "D", window.first, window.second, PlanOptions(minTransferSec = 25 * 60)).isEmpty())
+    }
+
+    @Test fun clockChangeNights() {
+        for (d in listOf(LocalDate.of(2026, 3, 29), LocalDate.of(2026, 10, 25))) {
+            val p = JourneyPlanner(listOf(PlanDay(d, listOf(PlanTrip("w", 9, "R", null, listOf(s("A", null, 8 * 3600), s("B", 9 * 3600, null)))))))
+            val j = p.search("A", "B", serviceBase(d), serviceBase(d) + 86_400).single()
+            assertEquals("08:00", hm(j.dep))
+            assertEquals(3600L, j.durationSec)
+        }
+    }
+
+    @Test fun transferRisk() {
+        assertEquals(TransferStatus.AT_RISK, transferStatus(0, 9 * 60, 12 * 60, null, 300).first)
+        assertEquals(TransferStatus.TIGHT, transferStatus(0, null, 7 * 60, null, 300).first)
+        assertEquals(TransferStatus.OK, transferStatus(0, 240, 57 * 60, null, 300).first)
+    }
+}

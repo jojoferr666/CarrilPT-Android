@@ -25,8 +25,8 @@ android {
         targetSdk = 36
         // Versão da app: versionCode tem de subir a cada publicação (1, 2, 3…);
         // versionName é o texto que aparece em "Mais" e em "Sobre".
-        versionCode = 16
-        versionName = "1.8.0"
+        versionCode = 17
+        versionName = "1.9.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"${secret("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${secret("SUPABASE_ANON_KEY")}\"")
@@ -92,4 +92,5 @@ dependencies {
     implementation(libs.maplibre)
 
     debugImplementation(libs.androidx.ui.tooling)
+    testImplementation(libs.junit)
 }

@@ -54,7 +54,13 @@ import pt.carril.app.ui.components.FlatCard
 import pt.carril.app.ui.components.ListRow
 import pt.carril.app.ui.navigation.AppNav
 import pt.carril.app.util.TimeUtils
+import androidx.compose.runtime.collectAsState
 import java.time.LocalDate
+
+/** Pedido para abrir a pesquisa do Início num modo (2 = Percurso), vindo de outro ecrã. */
+object SearchModeRequest {
+    val mode = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+}
 
 /** Pesquisa na página inicial: por número de comboio (com data) ou por estação. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,7 +68,9 @@ import java.time.LocalDate
 fun HomeSearchCard(nav: AppNav) {
     val container = LocalAppContainer.current
     val focus = LocalFocusManager.current
-    var mode by rememberSaveable { mutableStateOf(0) } // 0 = comboio, 1 = estação
+    var mode by rememberSaveable { mutableStateOf(0) } // 0 = comboio, 1 = estação, 2 = percurso
+    val modeRequest by SearchModeRequest.mode.collectAsState()
+    LaunchedEffect(modeRequest) { modeRequest?.let { mode = it; SearchModeRequest.mode.value = null } }
     var number by rememberSaveable { mutableStateOf("") }
     var dateIso by rememberSaveable { mutableStateOf(TimeUtils.today().toString()) }
     var showDate by rememberSaveable { mutableStateOf(false) }
@@ -83,17 +91,18 @@ fun HomeSearchCard(nav: AppNav) {
     }
 
     FlatCard(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pesquisar", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            SingleChoiceSegmentedButtonRow {
-                listOf("Comboio", "Estação").forEachIndexed { i, label ->
-                    SegmentedButton(
-                        selected = mode == i,
-                        onClick = { mode = i },
-                        shape = SegmentedButtonDefaults.itemShape(i, 2),
-                        label = { Text(label) },
-                    )
-                }
+        Text("Pesquisar", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(12.dp))
+        // Os três botões ocupam uma linha própria, a toda a largura: ao lado do título não cabiam.
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf("Comboio", "Estação", "Percurso").forEachIndexed { i, label ->
+                SegmentedButton(
+                    selected = mode == i,
+                    onClick = { mode = i },
+                    shape = SegmentedButtonDefaults.itemShape(i, 3),
+                    icon = {}, // sem o visto: com três botões o texto não cabia em ecrãs estreitos
+                    label = { Text(label, maxLines = 1) },
+                )
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -102,7 +111,9 @@ fun HomeSearchCard(nav: AppNav) {
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "searchMode",
         ) { m ->
-            if (m == 0) {
+            if (m == 2) {
+                RouteSearchForm(nav)
+            } else if (m == 0) {
                 Column {
                     OutlinedTextField(
                         value = number,

@@ -28,6 +28,20 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.9
+
+- **Percurso** (Início → Pesquisar → Percurso): estação de origem e de destino (com botão de inverter), dia e "Partir depois das" (por defeito agora; num dia futuro, todo o dia). Só mostra comboios de passageiros.
+- **Resultados** com ordem (partida mais próxima / mais tardia, viagem mais curta / mais longa) e filtros por tipo de comboio (AP, IC, IR, R, U, Fertagus; os escolhidos sozinhos ou combinados) e por n.º de transbordos (0, 1, 2, 3+).
+- **Transbordos** calculados no telemóvel a partir do horário planeado, com tempo mínimo (5 min, de 1 a 30) e espera máxima (120 min, de 30 a 240) em Mais → Definições de percurso. Funciona com comboios que passam a meia-noite, com transbordos para comboios do dia seguinte e nas noites de mudança de hora.
+- **Detalhe da viagem**: cada troço com as paragens e a linha planeada, o transbordo com o tempo de espera e, hoje, o estado em tempo real (ligação OK, apertada ou em risco). Se um transbordo deixar de dar, mostra a próxima ligação possível.
+- **Seguir viagem**: notificações antes de cada partida, à chegada à estação de transbordo e quando um transbordo fica em risco (com alternativa).
+- **Viagens guardadas** (separador Viagens e Mais → Viagens guardadas), só no telemóvel. Avisa se o horário de uma viagem guardada mudar.
+- **Barra com 5 separadores**: Início, Estações, Mapa, Viagens, Mais.
+- **Ocorrências no dia certo**: uma ocorrência abre o comboio no dia em que foi publicada, e a página de um comboio só mostra as ocorrências desse dia.
+- **Percurso do dia**: quando a IP indica que um comboio termina (ou começa) antes do que diz o horário da CP, a página do comboio avisa e risca as paragens que não se fazem. Se o tempo real mostrar o comboio para lá desse ponto, vale o tempo real.
+- **Correção**: a Supabase devolve no máximo 1000 linhas por pedido; a app passou a pedir página a página (nos dias úteis faltavam comboios na lista do dia).
+- **Supabase**: corre o novo `supabase/05_percursos.sql` (horário completo do dia para os percursos) e, se ainda não o fizeste, o `04_trainstatus.sql` corrigido.
+
 ### Novidades da versão 1.8
 
 - **Animação de abertura** (`res/raw/abertura.mp4`): ao abrir a app passa a animação do ícone a montar-se; a app carrega o Início por baixo, por isso aparece já completo. Toque para saltar. Não há animação quando a app abre a partir de uma notificação ou de um widget.
@@ -58,7 +72,7 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 - **Estação:** vista de painel ao estilo dos painéis da IP (botão no topo); a hora atualizada aparece em grande e a hora base riscada; nova secção "Na estação" com os serviços em grelha.
 - **Mapa:** selecionar uma estação centra o mapa nela; tocar no mini-mapa de um comboio abre sempre o separador Mapa.
 - Mapa de percurso também para comboios de mercadorias e serviço.
-- Tocar no separador já aberto (Início, Estações, Mais) volta ao topo.
+- Tocar no separador já aberto (Início, Estações, Viagens, Mais) volta ao topo.
 - **Notificações** redesenhadas: título com destino, próxima paragem e hora, até três linhas quando abertas; passagens em estações substituem a anterior.
 - **Cor dos botões:** escolhe entre verde-azulado (predefinida), azul, violeta ou rosa em Definições.
 - Corrigidos atrasos errados nos comboios Fertagus (ex.: "+7 h 49 min").
@@ -153,7 +167,7 @@ A conta do trainstatus.pt não é usada pela app. Não ponhas a palavra-passe em
 - **Material circulante** com os novos desenhos (`res/drawable-nodpi/train_*.png`) e regras por serviço: AP → CPA 4000; IC → LOC 5600 + Sorefame (Beira Alta/Baixa) ou Corail; IR Douro → LOC 1400; IR Figueira–Valença e Celta → LOC 2600 + Arco; Oeste → UDD 0450 azul; Régua–Pocinho → UTD 592; Leste (Badajoz–Entroncamento) → automotora 0350; Azambuja → UQE 3500 CP; Cascais → UQE 3250; Sintra → UQE 2400; Porto → UME 3400; restantes regionais, Algarve e Coimbra → UTE 2240. Mercadorias e serviço não mostram material.
 - **Rede ferroviária real** (OpenStreetMap via Overpass, cache local 60 dias): desenhada por cima das estradas no mapa, usada para traçar o percurso do comboio pela via (e não em linha reta) e para detetar as **estações onde o comboio passa sem parar**.
 - **Fluxo de paragens**: linha "em movimento" entre a última estação passada e a próxima; círculo azul vazio = em aproximação; círculo cheio = parado ou já passou.
-- **Separadores com deslize** (Início, Mapa, Estações, Mais). No Mapa, desliza-se sobre a barra de baixo.
+- **Separadores com deslize** (Início, Estações, Mapa, Viagens, Mais). No Mapa, desliza-se sobre a barra de baixo.
 - **Notificação** curta (ex.: "IC 520 · +4 min" / "Próxima: Aveiro ~14:32") com o logótipo CarrilPT.
 - **Widget do mapa** com estilo próprio, tamanho correto em retrato e marcadores nítidos.
 - **Partilha** com percurso, horas, atraso, próxima paragem e material.
@@ -238,6 +252,8 @@ cruzamentos previstos, suprimidos do dia e métricas de fiabilidade. O plano gr�
 8. **Contribuidor (opcional).** Corre `supabase/03_contribuidor.sql`, desliga "Allow new users to sign up"
    em *Authentication → Sign In / Providers*, cria a tua conta em *Authentication → Users → Add user*
    (com *Auto Confirm User*) e regista o UID com o `insert into carril_contributors …` (ver "Novidades da versão 1.6").
+9. **Arquivo do trainstatus e percursos.** Corre `supabase/04_trainstatus.sql` e `supabase/05_percursos.sql`
+   (pela ordem; ambos podem ser corridos de novo).
 
 **Notas.** O `local.properties` não vai para o GitHub (está no `.gitignore`). O build do GitHub
 Actions usa os segredos `SUPABASE_URL`/`SUPABASE_ANON_KEY`. Os projetos grátis do Supabase podem ser

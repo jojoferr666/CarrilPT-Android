@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val container = (application as CarrilApp).container
         // Aberta por uma notificação ou um widget: vai direta ao ecrã pedido, sem animação.
-        val fromLink = intent?.let { it.hasExtra(EXTRA_OPEN_TRAIN) || it.hasExtra(EXTRA_OPEN_STATION) || it.hasExtra(EXTRA_OPEN_MAP) } == true
+        val fromLink = intent?.let { it.hasExtra(EXTRA_OPEN_TRAIN) || it.hasExtra(EXTRA_OPEN_STATION) || it.hasExtra(EXTRA_OPEN_MAP) || it.hasExtra(EXTRA_OPEN_ROUTE) } == true
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
         val station = intent.getStringExtra(EXTRA_OPEN_STATION)
         val mapTrain = intent.getIntExtra(EXTRA_OPEN_TRAIN_ON_MAP, -1)
         val route = when {
+            intent.getStringExtra(EXTRA_OPEN_ROUTE) != null -> intent.getStringExtra(EXTRA_OPEN_ROUTE)
             intent.getBooleanExtra(EXTRA_OPEN_MAP, false) -> Routes.map(mapTrain.takeIf { it > 0 })
             train > 0 -> Routes.train(train)
             station != null -> Routes.station(station)
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(EXTRA_OPEN_STATION)
         intent.removeExtra(EXTRA_OPEN_MAP)
         intent.removeExtra(EXTRA_OPEN_TRAIN_ON_MAP)
+        intent.removeExtra(EXTRA_OPEN_ROUTE)
     }
 
     companion object {
@@ -108,5 +110,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN_STATION = "open_station"
         const val EXTRA_OPEN_MAP = "open_map"
         const val EXTRA_OPEN_TRAIN_ON_MAP = "open_train_on_map"
+        /** Rota da app a abrir (ex.: a viagem seguida). */
+        const val EXTRA_OPEN_ROUTE = "open_route"
     }
 }

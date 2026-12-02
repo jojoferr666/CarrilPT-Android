@@ -8,6 +8,15 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Pedido para mostrar um separador do ecrã principal (e, no mapa, focar um comboio). */
 data class TabRequest(val tab: Int, val train: Int?, val focus: Pair<Double, Double>? = null, val id: Long = System.nanoTime())
 
+/** Separadores do ecrã principal, pela ordem da barra. */
+object Tabs {
+    const val HOME = 0
+    const val STATIONS = 1
+    const val MAP = 2
+    const val TRIPS = 3
+    const val MORE = 4
+}
+
 object MainTabs {
     private val _request = MutableStateFlow<TabRequest?>(null)
     val request: StateFlow<TabRequest?> = _request.asStateFlow()
@@ -59,12 +68,20 @@ object Routes {
     const val ALERTS = "alerts"
     const val RELIABILITY = "reliability"
     const val RELIABILITY_ROUTES = "reliability/routes"
+    const val JOURNEYS = "journeys?from={from}&to={to}&date={date}&time={time}"
+    const val JOURNEY = "journey?key={key}"
+    const val SAVED_JOURNEYS = "journeys/saved"
+    const val JOURNEY_SETTINGS = "journeys/settings"
     const val RELIABILITY_ROUTE = "reliability/route?a={a}&b={b}&name={name}"
 
     fun map(train: Int? = null) = if (train == null) "map" else "map?train=$train"
     fun train(number: Int, date: String? = null) = "train/$number" + (date?.let { "?date=$it" } ?: "")
     fun station(code: String) = "station/${Uri.encode(code)}"
     fun trains(mode: TrainListMode) = "trains/${mode.name}"
+    /** [time] em minutos desde a meia-noite, ou nulo = agora. */
+    fun journeys(from: String, to: String, date: String, time: Int?) =
+        "journeys?from=${Uri.encode(from)}&to=${Uri.encode(to)}&date=$date&time=${time ?: -1}"
+    fun journey(key: String) = "journey?key=${Uri.encode(key)}"
     fun unit(unit: String) = "unit/${Uri.encode(unit)}"
     val topLevel = setOf(MAIN)
 }

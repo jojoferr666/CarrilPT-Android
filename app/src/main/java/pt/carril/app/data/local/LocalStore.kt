@@ -54,6 +54,20 @@ data class UnitSighting(
 @Serializable
 data class SearchEntry(val key: String, val label: String, val date: String, val count: Int = 1, val lastAt: Long = System.currentTimeMillis())
 
+/** Viagem guardada (Percurso). As horas são segundos absolutos (epoch). */
+@Serializable
+data class SavedStop(val code: String, val name: String, val platform: String? = null, val arr: Long? = null, val dep: Long? = null)
+
+@Serializable
+data class SavedLeg(val train: Int, val category: String, val headsign: String? = null, val serviceDate: String, val stops: List<SavedStop>)
+
+@Serializable
+data class SavedJourney(val key: String, val legs: List<SavedLeg>, val savedAt: Long = System.currentTimeMillis())
+
+/** Pesquisa de percurso recente. */
+@Serializable
+data class RouteSearch(val from: String, val fromName: String, val to: String, val toName: String, val lastAt: Long = System.currentTimeMillis())
+
 @Serializable
 data class LocalData(
     val contributions: List<Contribution> = emptyList(),
@@ -62,6 +76,8 @@ data class LocalData(
     val stationSearches: List<SearchEntry> = emptyList(),
     val favoriteTrains: List<Int> = emptyList(),
     val favoriteStations: List<String> = emptyList(),
+    val savedJourneys: List<SavedJourney> = emptyList(),
+    val routeSearches: List<RouteSearch> = emptyList(),
 )
 
 /**
@@ -175,7 +191,18 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
         d.copy(favoriteStations = if (code in d.favoriteStations) d.favoriteStations - code else listOf(code) + d.favoriteStations)
     }
 
-    suspend fun clearHistory() = update { d -> d.copy(trainSearches = emptyList(), stationSearches = emptyList()) }
+    suspend fun clearHistory() = update { d -> d.copy(trainSearches = emptyList(), stationSearches = emptyList(), routeSearches = emptyList()) }
+
+    /** Guarda (ou tira, se já estava) uma viagem. As que acabaram há mais de 30 dias saem. */
+    suspend fun toggleSavedJourney(j: SavedJourney) = update { d ->
+        val cutoff = System.currentTimeMillis() / 1000 - 30L * 86_400
+        val kept = d.savedJourneys.filter { (it.legs.lastOrNull()?.stops?.lastOrNull()?.arr ?: Long.MAX_VALUE) > cutoff }
+        d.copy(savedJourneys = if (kept.any { it.key == j.key }) kept.filterNot { it.key == j.key } else kept + j)
+    }
+
+    suspend fun recordRouteSearch(r: RouteSearch) = update { d ->
+        d.copy(routeSearches = (listOf(r) + d.routeSearches.filterNot { it.from == r.from && it.to == r.to }).take(6))
+    }
 
     companion object {
         /** "0365", "365", "UQE 3501" -> forma comparável. */

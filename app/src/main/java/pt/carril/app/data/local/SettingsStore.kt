@@ -45,6 +45,13 @@ data class Settings(
     val openingSound: Boolean = true,
     /** A apresentação inicial já foi vista (ou saltada). */
     val onboardingDone: Boolean = false,
+    /** Percursos: tempo mínimo de transbordo e espera máxima (minutos). */
+    val minTransferMin: Int = 5,
+    val maxWaitMin: Int = 120,
+    /** Ao seguir uma viagem: avisos de transbordo em risco, antes de cada partida e à chegada ao transbordo. */
+    val tripAlertRisk: Boolean = true,
+    val tripAlertDeparture: Boolean = true,
+    val tripAlertTransfer: Boolean = true,
 ) {
     val isContributor: Boolean get() = contributorName != null
 }
@@ -78,6 +85,11 @@ class SettingsStore(context: Context) {
         infraMode = prefs.getString(K_INFRA, null)?.let { runCatching { InfraMode.valueOf(it) }.getOrNull() } ?: InfraMode.LINES,
         openingSound = prefs.getBoolean(K_OPENING_SOUND, true),
         onboardingDone = prefs.getBoolean(K_ONBOARDING, false),
+        minTransferMin = prefs.getInt(K_MIN_TRANSFER, 5).coerceIn(1, 30),
+        maxWaitMin = prefs.getInt(K_MAX_WAIT, 120).coerceIn(30, 240),
+        tripAlertRisk = prefs.getBoolean(K_TRIP_RISK, true),
+        tripAlertDeparture = prefs.getBoolean(K_TRIP_DEP, true),
+        tripAlertTransfer = prefs.getBoolean(K_TRIP_TRANSFER, true),
     )
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) {
@@ -100,6 +112,11 @@ class SettingsStore(context: Context) {
     fun setInfraMode(v: InfraMode) = edit { putString(K_INFRA, v.name) }
     fun setOpeningSound(v: Boolean) = edit { putBoolean(K_OPENING_SOUND, v) }
     fun setOnboardingDone(v: Boolean) = edit { putBoolean(K_ONBOARDING, v) }
+    fun setMinTransfer(v: Int) = edit { putInt(K_MIN_TRANSFER, v.coerceIn(1, 30)) }
+    fun setMaxWait(v: Int) = edit { putInt(K_MAX_WAIT, v.coerceIn(30, 240)) }
+    fun setTripAlertRisk(v: Boolean) = edit { putBoolean(K_TRIP_RISK, v) }
+    fun setTripAlertDeparture(v: Boolean) = edit { putBoolean(K_TRIP_DEP, v) }
+    fun setTripAlertTransfer(v: Boolean) = edit { putBoolean(K_TRIP_TRANSFER, v) }
 
     /** Sessão do contribuidor CarrilPT (tokens do Supabase Auth, só neste dispositivo). */
     fun session(): pt.carril.app.data.remote.ContribSession? {
@@ -143,5 +160,10 @@ class SettingsStore(context: Context) {
         const val K_INFRA = "infra_mode"
         const val K_OPENING_SOUND = "opening_sound"
         const val K_ONBOARDING = "onboarding_done"
+        const val K_MIN_TRANSFER = "min_transfer_min"
+        const val K_MAX_WAIT = "max_wait_min"
+        const val K_TRIP_RISK = "trip_alert_risk"
+        const val K_TRIP_DEP = "trip_alert_departure"
+        const val K_TRIP_TRANSFER = "trip_alert_transfer"
     }
 }

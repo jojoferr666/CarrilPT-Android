@@ -32,6 +32,8 @@ import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ContactMail
 import androidx.compose.material.icons.outlined.Favorite
@@ -101,7 +103,7 @@ fun MoreScreen(nav: AppNav) {
     val settings = LocalSettings.current
     var showLogin by rememberSaveable { mutableStateOf(false) }
 
-    val listState = pt.carril.app.ui.navigation.rememberScrollToTopOn(3)
+    val listState = pt.carril.app.ui.navigation.rememberScrollToTopOn(pt.carril.app.ui.navigation.Tabs.MORE)
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Text("Mais", Modifier.padding(start = 20.dp, top = 12.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineMedium)
@@ -125,6 +127,14 @@ fun MoreScreen(nav: AppNav) {
 
             }
         }
+        item { Group("Percursos") }
+        item {
+            GroupCard {
+                MoreRow(Icons.Outlined.BookmarkBorder, "Viagens guardadas", "Guardadas só neste telemóvel") { nav.go(Routes.SAVED_JOURNEYS) }
+                RowDivider(56.dp)
+                MoreRow(Icons.Outlined.Route, "Definições de percurso", "Transbordo: mínimo ${settings.minTransferMin} min, máximo ${settings.maxWaitMin} min") { nav.go(Routes.JOURNEY_SETTINGS) }
+            }
+        }
         item { Group("Contribuidor") }
         item {
             GroupCard {
@@ -140,7 +150,7 @@ fun MoreScreen(nav: AppNav) {
             GroupCard {
                 MoreRow(Icons.Outlined.Settings, "Definições", "Tema, cor dos botões, som de abertura, tempo real e mapa") { nav.go(Routes.SETTINGS) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.School, "Ver tutorial", "Onde está cada coisa na app, em seis passos") { pt.carril.app.ui.intro.Tutorial.start() }
+                MoreRow(Icons.Outlined.School, "Ver tutorial", "Onde está cada coisa na app, em sete passos") { pt.carril.app.ui.intro.Tutorial.start() }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Slideshow, "Ver apresentação", "As principais funcionalidades, com ecrãs da app") { pt.carril.app.ui.intro.IntroRequests.showOnboarding() }
                 RowDivider(56.dp)
@@ -379,6 +389,57 @@ private fun Label(text: String) {
     )
 }
 
+/** Percursos: tempos de transbordo e avisos ao seguir uma viagem. */
+@Composable
+fun JourneySettingsScreen(nav: AppNav) {
+    val settings = LocalSettings.current
+    val store = LocalAppContainer.current.settings
+    ScreenScaffold(title = "Definições de percurso", onBack = nav::back) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
+            Label("Transbordos")
+            FlatCard(Modifier.fillMaxWidth()) {
+                MinutesSlider("Tempo mínimo", "Tempo que precisas para mudar de comboio", settings.minTransferMin, 1..30) { store.setMinTransfer(it) }
+                Spacer(Modifier.height(16.dp))
+                MinutesSlider("Espera máxima", "Ligações com mais espera não aparecem", settings.maxWaitMin, 30..240, step = 5) { store.setMaxWait(it) }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { store.setMinTransfer(5); store.setMaxWait(120) }) { Text("Repor 5 e 120 min") }
+            }
+            Label("Ao seguir uma viagem, avisar quando")
+            FlatCard(Modifier.fillMaxWidth()) {
+                SwitchRow("Transbordo em risco", "Com a próxima ligação possível, se houver", settings.tripAlertRisk) { store.setTripAlertRisk(it) }
+                Spacer(Modifier.height(14.dp))
+                SwitchRow("Antes de cada partida", "10 min antes, com a linha e o atraso", settings.tripAlertDeparture) { store.setTripAlertDeparture(it) }
+                Spacer(Modifier.height(14.dp))
+                SwitchRow("Chegada à estação de transbordo", "Diz a linha e a hora do comboio seguinte", settings.tripAlertTransfer) { store.setTripAlertTransfer(it) }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun MinutesSlider(title: String, subtitle: String, value: Int, range: IntRange, step: Int = 1, onChange: (Int) -> Unit) {
+    var v by remember(value) { mutableStateOf(value.toFloat()) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text("${v.toInt()} min", style = MaterialTheme.typography.titleMedium)
+    }
+    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    androidx.compose.material3.Slider(
+        value = v,
+        onValueChange = { v = (Math.round(it / step) * step).toFloat().coerceIn(range.first.toFloat(), range.last.toFloat()) },
+        onValueChangeFinished = { onChange(v.toInt()) },
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        steps = (range.last - range.first) / step - 1,
+    )
+}
+
 @Composable
 private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
@@ -503,9 +564,15 @@ fun PrivacyScreen(nav: AppNav) {
                 "É o servidor da CarrilPT que lê o site; a app não usa nenhuma conta do trainstatus. " +
                 "Para retirar um registo, usa o Contacto."
         )
+        Heading("Percursos e transbordos")
+        Paragraph(
+            "As viagens com transbordo são calculadas a partir dos horários planeados. A CarrilPT não vende bilhetes nem " +
+                "garante ligações: não é responsável caso, por atrasos, supressões ou outra circunstância, não seja possível " +
+                "efetuar o transbordo planeado. Confirma sempre junto da CP ou da Fertagus. As viagens guardadas ficam só no teu telemóvel."
+        )
         Heading("Localização e notificações")
         Paragraph(
-            "A app não pede nem usa a tua localização. As notificações só aparecem para os comboios que escolhes seguir."
+            "A app não pede nem usa a tua localização. As notificações só aparecem para os comboios e as viagens que escolhes seguir."
         )
         Spacer(Modifier.height(24.dp))
     }

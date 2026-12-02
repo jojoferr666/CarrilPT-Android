@@ -32,7 +32,19 @@ import org.maplibre.android.geometry.LatLng
 import pt.carril.app.CarrilApp
 import pt.carril.app.MainActivity
 import pt.carril.app.R
+import pt.carril.app.data.local.SavedJourney
 import pt.carril.app.data.model.LiveVehicle
+import pt.carril.app.data.model.ServiceCategory
+import pt.carril.app.data.rail.Journey
+import pt.carril.app.data.rail.Leg
+import pt.carril.app.data.rail.TransferStatus
+import pt.carril.app.data.repo.alternativeFrom
+import pt.carril.app.data.repo.clock
+import pt.carril.app.data.repo.legLive
+import pt.carril.app.data.repo.toJourney
+import pt.carril.app.data.repo.transfers
+import pt.carril.app.ui.navigation.Routes
+import pt.carril.app.util.AppJson
 import pt.carril.app.data.model.TrainSchedule
 import pt.carril.app.data.model.TrainStop
 import pt.carril.app.data.model.VehicleStatus
@@ -42,7 +54,7 @@ import pt.carril.app.util.TimeUtils
 import pt.carril.app.widget.WidgetUpdater
 import java.time.LocalDate
 
-data class FollowTarget(val trainNumber: Int, val date: String)
+data class FollowTarget(val trainNumber: Int, val date: String, val journey: SavedJourney? = null)
 
 /** Estado do seguimento, visível pela UI (para mostrar "A seguir" no ecrã do comboio). */
 object FollowState {
@@ -54,6 +66,13 @@ object FollowState {
         val intent = Intent(context, FollowService::class.java)
             .putExtra(FollowService.EXTRA_TRAIN, trainNumber)
             .putExtra(FollowService.EXTRA_DATE, date)
+        ContextCompat.startForegroundService(context, intent)
+    }
+
+    /** Segue uma viagem (um ou mais comboios, com transbordos). */
+    fun startJourney(context: Context, journey: SavedJourney) {
+        val intent = Intent(context, FollowService::class.java)
+            .putExtra(FollowService.EXTRA_JOURNEY, AppJson.encodeToString(SavedJourney.serializer(), journey))
         ContextCompat.startForegroundService(context, intent)
     }
 
@@ -79,6 +98,22 @@ class FollowService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopFollowing()
             return START_NOT_STICKY
+        }
+        intent?.getStringExtra(EXTRA_JOURNEY)?.let { raw ->
+            val j = runCatching { AppJson.decodeFromString(SavedJourney.serializer(), raw) }.getOrNull()
+            if (j == null || j.legs.isEmpty()) { stopFollowing(); return START_NOT_STICKY }
+            ensureChannels(this)
+            val first = j.legs.first()
+            val initial = baseBuilder(first.train, Routes.journey(j.key))
+                .setContentTitle("Viagem ${first.stops.first().name} → ${j.legs.last().stops.last().name}")
+                .setContentText("A obter o tempo real…")
+                .build()
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+            ServiceCompat.startForeground(this, ONGOING_ID, initial, type)
+            FollowState.set(FollowTarget(first.train, first.serviceDate, j))
+            loop?.cancel()
+            loop = scope.launch { followJourney(j) }
+            return START_REDELIVER_INTENT
         }
         val number = intent?.getIntExtra(EXTRA_TRAIN, -1) ?: -1
         if (number <= 0) {
@@ -228,6 +263,112 @@ class FollowService : Service() {
         }
     }
 
+    /**
+     * Viagem seguida: avisa antes de cada partida, à chegada a cada estação de transbordo e quando um
+     * transbordo deixa de dar com os atrasos atuais (com a próxima ligação possível).
+     */
+    private suspend fun followJourney(saved: SavedJourney) {
+        val c = (application as CarrilApp).container
+        val j = saved.toJourney()
+        val route = Routes.journey(saved.key)
+        val ref = j.legs.first().serviceDate
+        val departed = HashSet<Int>()
+        val arrived = HashSet<Int>()
+        val risky = HashSet<Int>()
+        val cancelledSeen = HashSet<Int>()
+        fun name(l: Leg) = "${ServiceCategory.from(l.category).short} ${l.train}"
+
+        while (scope.isActive) {
+            val s = c.settings.current
+            try {
+                c.timetable.refreshCancelled()
+                val cancelled = c.timetable.cancelledToday.value.orEmpty().map { it.train }.toSet()
+                val vehicles = c.live.fetchNow()
+                val live = j.legs.map { legLive(it, vehicles, cancelled) }
+                val now = System.currentTimeMillis() / 1000
+                fun delayOf(i: Int) = (live[i].delaySeconds ?: 0).coerceAtLeast(0)
+                fun estDep(i: Int) = j.legs[i].dep + delayOf(i)
+                fun estArr(i: Int) = j.legs[i].arr + delayOf(i)
+
+                val cur = j.legs.indices.firstOrNull { !live[it].done && now < estArr(it) + 60 }
+                if (cur == null) {
+                    notifyEvent(j.legs.last().train, "Chegaste a ${j.legs.last().to.name}", "Fim da viagem seguida.", EventKind.STATION, route)
+                    stopFollowing(); return
+                }
+                val leg = j.legs[cur]
+
+                // Chegada à estação de transbordo: diz o comboio seguinte
+                if (cur > 0 && cur - 1 !in arrived && now < estDep(cur)) {
+                    arrived += cur - 1
+                    if (s.tripAlertTransfer) {
+                        val plat = (live[cur].platform ?: leg.from.platform)?.let { " da linha $it" } ?: ""
+                        notifyEvent(leg.train, "Transbordo em ${leg.from.name}", "${name(leg)} parte às ${clock(estDep(cur), ref)}$plat.", EventKind.STATION, route)
+                    }
+                }
+                // Antes de cada partida
+                if (cur !in departed && now >= estDep(cur) - 600 && now < estDep(cur)) {
+                    departed += cur
+                    if (s.tripAlertDeparture) {
+                        val plat = (live[cur].platform ?: leg.from.platform)?.let { ", linha $it" } ?: ""
+                        val late = delayOf(cur).takeIf { it >= 60 }?.let { " · ${TimeUtils.formatDelaySeconds(it)}" } ?: ""
+                        notifyEvent(leg.train, "${name(leg)} parte às ${clock(estDep(cur), ref)}", "De ${leg.from.name}$plat$late", EventKind.STATION, route)
+                    }
+                }
+                // Comboio suprimido
+                j.legs.indices.filter { it >= cur && live[it].cancelled && it !in cancelledSeen }.forEach { i ->
+                    cancelledSeen += i
+                    val from = if (i == 0) j.legs[0].from else j.legs[i - 1].to
+                    val after = if (i == 0) now else estArr(i - 1)
+                    val alt = runCatching { alternativeFrom(c.timetable, j, from.code, after, s) }.getOrNull()
+                    notifyEvent(j.legs[i].train, "${name(j.legs[i])} suprimido", "Não dá para seguir a viagem planeada." + altText(alt, ref), EventKind.ALERT, route)
+                }
+                // Transbordos em risco (só os que ainda estão para vir)
+                transfers(j, live, s.minTransferMin * 60).forEachIndexed { i, t ->
+                    if (i + 1 < cur) return@forEachIndexed
+                    if (t.status == TransferStatus.AT_RISK) {
+                        if (s.tripAlertRisk && risky.add(i)) {
+                            val a = j.legs[i]
+                            val b = j.legs[i + 1]
+                            val alt = runCatching { alternativeFrom(c.timetable, j, a.to.code, estArr(i), s) }.getOrNull()
+                            notifyEvent(
+                                a.train, "Transbordo em risco em ${a.to.name}",
+                                "${name(a)} ${TimeUtils.formatDelaySeconds(delayOf(i)) ?: "atrasado"}: chega às ${clock(estArr(i), ref)} e o ${name(b)} parte às ${clock(estDep(i + 1), ref)}." + altText(alt, ref),
+                                EventKind.ALERT, route,
+                            )
+                        }
+                    } else {
+                        risky.remove(i)
+                    }
+                }
+
+                val status = when {
+                    live[cur].running -> "${name(leg)} até ${leg.to.name}, chegada às ${clock(estArr(cur), ref)}"
+                    else -> "Próximo: ${name(leg)} às ${clock(estDep(cur), ref)} de ${leg.from.name}"
+                }
+                val delayText = live[cur].delaySeconds?.let { if (it <= 60) "a horas" else TimeUtils.formatDelaySeconds(it) }
+                notify(
+                    ONGOING_ID,
+                    baseBuilder(leg.train, route)
+                        .setContentTitle("Viagem ${j.legs.first().from.name} → ${j.legs.last().to.name}")
+                        .setContentText(status)
+                        .setSubText(delayText)
+                        .setProgress(j.legs.size, cur, false)
+                        .build(),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Falha de rede: tenta de novo.
+            }
+            delay(s.refreshSeconds.coerceAtLeast(15) * 1_000L)
+        }
+    }
+
+    private fun altText(alt: Journey?, ref: LocalDate): String = alt?.let { a ->
+        val first = a.legs.first()
+        " Alternativa: ${ServiceCategory.from(first.category).short} ${first.train} às ${clock(a.dep, ref)}, chegada às ${clock(a.arr, ref)}."
+    } ?: ""
+
     private fun delayLine(seconds: Int?): String = when {
         seconds == null -> "Sem informação de atraso"
         seconds <= 60 -> "a horas"
@@ -292,11 +433,11 @@ class FollowService : Service() {
         notify(ONGOING_ID, builder.build())
     }
 
-    private fun baseBuilder(number: Int): NotificationCompat.Builder {
+    private fun baseBuilder(number: Int, route: String? = null): NotificationCompat.Builder {
         val open = PendingIntent.getActivity(
             this, number,
             Intent(this, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_OPEN_TRAIN, number)
+                .apply { if (route != null) putExtra(MainActivity.EXTRA_OPEN_ROUTE, route) else putExtra(MainActivity.EXTRA_OPEN_TRAIN, number) }
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -317,10 +458,11 @@ class FollowService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
     }
 
-    private fun notifyEvent(number: Int, title: String, text: String, kind: EventKind = EventKind.ALERT) {
+    private fun notifyEvent(number: Int, title: String, text: String, kind: EventKind = EventKind.ALERT, route: String? = null) {
         val open = PendingIntent.getActivity(
             this, 10_000 + number,
-            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_TRAIN, number),
+            Intent(this, MainActivity::class.java)
+                .apply { if (route != null) putExtra(MainActivity.EXTRA_OPEN_ROUTE, route) else putExtra(MainActivity.EXTRA_OPEN_TRAIN, number) },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(this, CHANNEL_EVENTS)
@@ -354,6 +496,7 @@ class FollowService : Service() {
     companion object {
         const val EXTRA_TRAIN = "train"
         const val EXTRA_DATE = "date"
+        const val EXTRA_JOURNEY = "journey"
         const val ACTION_STOP = "pt.carril.app.follow.STOP"
         const val CHANNEL_ONGOING = "follow_ongoing"
         // v2: canal novo com o som próprio da CarrilPT (o som de um canal não muda depois de criado)

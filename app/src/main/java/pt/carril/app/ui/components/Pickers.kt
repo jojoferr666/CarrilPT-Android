@@ -52,6 +52,7 @@ fun TimePickerDialog(
     initial: LocalTime,
     onDismiss: () -> Unit,
     onPick: (LocalTime) -> Unit,
+    title: String = "Hora de início",
 ) {
     val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = true)
     AlertDialog(
@@ -63,7 +64,7 @@ fun TimePickerDialog(
             }) { Text("OK") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
-        title = { Text("Hora de início") },
+        title = { Text(title) },
         text = {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {

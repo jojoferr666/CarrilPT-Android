@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Menu
@@ -53,15 +55,16 @@ private data class TabItem(val label: String, val icon: ImageVector, val selecte
 
 private val tabItems = listOf(
     TabItem("Início", Icons.Outlined.Home, Icons.Filled.Home),
-    TabItem("Mapa", Icons.Outlined.Map, Icons.Filled.Map),
     TabItem("Estações", Icons.Outlined.Place, Icons.Filled.Place),
+    TabItem("Mapa", Icons.Outlined.Map, Icons.Filled.Map),
+    TabItem("Viagens", Icons.Outlined.BookmarkBorder, Icons.Filled.Bookmark),
     TabItem("Mais", Icons.Outlined.Menu, Icons.Filled.Menu),
 )
 
-private const val MAP_PAGE = 1
+private const val MAP_PAGE = Tabs.MAP
 
 /**
- * Ecrã principal: Início, Mapa, Estações e Mais lado a lado, com deslize lateral.
+ * Ecrã principal: Início, Estações, Mapa, Viagens e Mais lado a lado, com deslize lateral.
  * No Mapa o deslize do conteúdo fica desligado (para mexer no mapa); aí troca-se de
  * separador deslizando sobre a barra de baixo, que também funciona em todos os outros.
  */
@@ -153,15 +156,16 @@ fun MainPagerScreen(nav: AppNav) {
             key = { it },
         ) { page ->
             when (page) {
-                0 -> HomeScreen(nav)
-                1 -> LiveMapScreen(
+                Tabs.HOME -> HomeScreen(nav)
+                Tabs.STATIONS -> StationsScreen(nav)
+                Tabs.MAP -> LiveMapScreen(
                     nav,
                     initialTrain = mapTrain,
                     active = pager.currentPage == MAP_PAGE,
                     onTrainHandled = { mapTrain = null },
                     focus = mapFocus,
                 )
-                2 -> StationsScreen(nav)
+                Tabs.TRIPS -> pt.carril.app.ui.journey.SavedJourneysScreen(nav, inTab = true)
                 else -> MoreScreen(nav)
             }
         }

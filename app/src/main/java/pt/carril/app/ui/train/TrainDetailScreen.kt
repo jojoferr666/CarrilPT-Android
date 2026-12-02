@@ -241,10 +241,12 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
             }
         }
         viewModelScope.launch {
-            val saved = runCatching { c.contrib.occurrences(number) }.getOrDefault(emptyList())
+            // Só as ocorrências do dia que está aberto: a de ontem não aparece no comboio de hoje.
+            val all = runCatching { c.contrib.occurrences(number) }.getOrDefault(emptyList())
+            val saved = all.filter { it.day == d }
             // + as que o trainstatus mostra agora e o arquivo ainda não tem (ex.: o arquivo só recolhe de 10 em 10 min)
-            val live = runCatching { c.rail.trainStatusHome().occurrences }.getOrDefault(emptyList())
-                .filter { o -> o.trainNumber == number && saved.none { it.fromTrainStatus && it.text.trim() == o.text.trim() } }
+            val live = if (d != TimeUtils.today()) emptyList() else runCatching { c.rail.trainStatusHome().occurrences }.getOrDefault(emptyList())
+                .filter { o -> o.trainNumber == number && all.none { it.fromTrainStatus && it.text.trim() == o.text.trim() } }
                 .mapIndexed { i, o -> pt.carril.app.data.remote.CarrilOccurrence(-1_000_000L - i, null, number, null, o.text, o.author, "trainstatus") }
             _carrilOcc.value = (live + saved).take(10)
         }
@@ -990,7 +992,7 @@ private fun situationColor(text: String?): Color? {
     val t = text?.lowercase() ?: return null
     return when {
         "suprim" in t -> BigDelay
-        "atras" in t -> SmallDelay
+        "atras" in t || "segundo a ip" in t -> SmallDelay
         "realizado" in t || "hora" in t || "circula" in t -> OnTime
         else -> null
     }

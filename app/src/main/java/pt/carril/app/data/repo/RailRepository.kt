@@ -3,6 +3,7 @@ package pt.carril.app.data.repo
 import pt.carril.app.data.remote.LtTrain
 import pt.carril.app.data.model.TrainStop
 import pt.carril.app.data.model.gtfsClock
+import pt.carril.app.data.model.GtfsStop
 import pt.carril.app.data.model.GtfsTripDetail
 import pt.carril.app.data.model.LiveVehicle
 import pt.carril.app.data.model.stillRunningNextDayAt
@@ -172,6 +173,27 @@ class RailRepository(
 
     /** Horário a partir do GTFS, com as observações/estado da IP nas paragens que coincidem. */
     private fun mergeGtfs(number: Int, date: LocalDate, g: GtfsTripDetail, ipSched: TrainSchedule?): TrainSchedule {
+        // Percurso do dia. Ordem de confiança: tempo real observado > percurso da IP > horário da CP.
+        // Ex.: o 529 que a IP faz terminar em Pombal enquanto o horário da CP continua até Campanhã.
+        val ipCodes = ipSched?.stops?.mapNotNull { it.stationCode }.orEmpty()
+        fun inIp(code: String) = ipCodes.any { StationIds.same(it, code) }
+        var keepTo = g.stops.lastIndex
+        var keepFrom = 0
+        if (ipCodes.size >= 2) {
+            val last = g.stops.indexOfLast { StationIds.same(ipCodes.last(), it.code) }
+            // só estações portuguesas (94-…): o Celta segue para Vigo, que a IP não mostra
+            fun cuttable(l: List<GtfsStop>) = l.all { it.code.startsWith("94") } && l.none { inIp(it.code) }
+            if (last in 1 until g.stops.lastIndex && cuttable(g.stops.drop(last + 1))) keepTo = last
+            val first = g.stops.indexOfFirst { StationIds.same(ipCodes.first(), it.code) }
+            if (first in 1 until keepTo && cuttable(g.stops.take(first))) keepFrom = first
+        }
+        val seen = live.state.value.vehicles.firstOrNull { v ->
+            v.trainNumber == number && (TimeUtils.parseRunDate(v.runDate)?.let { it == date } ?: true)
+        }?.lastStation?.let { code -> g.stops.indexOfFirst { StationIds.same(it.code, code) } } ?: -1
+        if (seen > keepTo) keepTo = g.stops.lastIndex      // foi visto depois do fim indicado pela IP
+        if (seen in 0 until keepFrom) keepFrom = 0
+        val cut = keepTo < g.stops.lastIndex || keepFrom > 0
+
         val stops = g.stops.mapIndexed { i, st ->
             val sec = if (i == g.stops.lastIndex) st.arrSeconds ?: st.depSeconds else st.depSeconds ?: st.arrSeconds
             val ipStop = ipSched?.stops?.firstOrNull { StationIds.same(it.stationCode, st.code) }
@@ -180,11 +202,17 @@ class RailRepository(
                 name = st.name,
                 scheduled = gtfsClock(sec),
                 passed = ipStop?.passed ?: false,
-                observations = ipStop?.observations,
+                observations = if (i < keepFrom || i > keepTo) "Suprimido hoje (fora do percurso indicado pela IP)" else ipStop?.observations,
             )
         }
-        val dep = g.stops.first().let { it.depSeconds ?: it.arrSeconds }
-        val arr = g.stops.last().let { it.arrSeconds ?: it.depSeconds }
+        val routeNote = when {
+            !cut -> null
+            keepTo < g.stops.lastIndex && keepFrom > 0 -> "Hoje só entre ${g.stops[keepFrom].name} e ${g.stops[keepTo].name}, segundo a IP"
+            keepTo < g.stops.lastIndex -> "Hoje termina em ${g.stops[keepTo].name}, segundo a IP (no horário da CP vai até ${g.stops.last().name})"
+            else -> "Hoje parte de ${g.stops[keepFrom].name}, segundo a IP (no horário da CP parte de ${g.stops.first().name})"
+        }
+        val dep = g.stops[keepFrom].let { it.depSeconds ?: it.arrSeconds }
+        val arr = g.stops[keepTo].let { it.arrSeconds ?: it.depSeconds }
         val duration = if (dep != null && arr != null && arr >= dep) {
             val m = (arr - dep) / 60
             "%dh%02d".format(m / 60, m % 60)
@@ -192,14 +220,14 @@ class RailRepository(
         return TrainSchedule(
             trainNumber = number,
             date = date.toString(),
-            origin = g.stops.first().name,
-            destination = g.stops.last().name,
+            origin = g.stops[keepFrom].name,
+            destination = g.stops[keepTo].name,
             departure = gtfsClock(dep),
             arrival = gtfsClock(arr),
             duration = ipSched?.duration ?: duration,
             operator = ipSched?.operator ?: "CP",
             serviceType = ipSched?.serviceType ?: g.category.label,
-            situation = ipSched?.situation,
+            situation = listOfNotNull(routeNote, ipSched?.situation).joinToString(" · ").ifBlank { null },
             stops = stops,
         )
     }

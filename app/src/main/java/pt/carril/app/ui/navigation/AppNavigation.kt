@@ -76,17 +76,17 @@ class AppNav(private val nav: NavHostController) {
     fun showOnMap(lat: Double, lon: Double) {
         val current = nav.currentDestination?.route
         if (current != null && current != Routes.MAIN) nav.popBackStack(Routes.MAIN, inclusive = false)
-        MainTabs.select(1, null, lat to lon)
+        MainTabs.select(Tabs.MAP, null, lat to lon)
     }
 
-    /** Mostra um separador (Início, Mapa, Estações, Mais) no ecrã principal deslizável. */
+    /** Mostra um separador (Início, Estações, Mapa, Viagens, Mais) no ecrã principal deslizável. */
     @Suppress("UNUSED_PARAMETER")
     fun topLevel(route: String, restore: Boolean = true) {
         val tab = when {
-            route.startsWith("map") -> 1
-            route == Routes.STATIONS -> 2
-            route == Routes.MORE -> 3
-            else -> 0
+            route.startsWith("map") -> Tabs.MAP
+            route == Routes.STATIONS -> Tabs.STATIONS
+            route == Routes.MORE -> Tabs.MORE
+            else -> Tabs.HOME
         }
         val train = Regex("""train=(\d+)""").find(route)?.groupValues?.get(1)?.toIntOrNull()
         val current = nav.currentDestination?.route
@@ -123,7 +123,7 @@ fun CarrilNavHost() {
             popEnterTransition = { EnterTransition.None },
             popExitTransition = { ExitTransition.None },
         ) {
-            // Início, Mapa, Estações e Mais: um só ecrã com deslize lateral.
+            // Início, Estações, Mapa, Viagens e Mais: um só ecrã com deslize lateral.
             composable(Routes.MAIN) { MainPagerScreen(nav) }
 
             composable(
@@ -151,6 +151,29 @@ fun CarrilNavHost() {
             composable(Routes.UNIT, arguments = listOf(navArgument("unit") { type = NavType.StringType })) { entry ->
                 UnitScreen(nav, unit = Uri.decode(entry.arguments?.getString("unit").orEmpty()))
             }
+            composable(
+                Routes.JOURNEYS,
+                arguments = listOf(
+                    navArgument("from") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("to") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("date") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("time") { type = NavType.IntType; defaultValue = -1 },
+                ),
+            ) { entry ->
+                val a = entry.arguments
+                pt.carril.app.ui.journey.JourneyResultsScreen(
+                    nav,
+                    from = Uri.decode(a?.getString("from").orEmpty()),
+                    to = Uri.decode(a?.getString("to").orEmpty()),
+                    date = a?.getString("date").orEmpty(),
+                    timeMin = a?.getInt("time")?.takeIf { it >= 0 },
+                )
+            }
+            composable(Routes.JOURNEY, arguments = listOf(navArgument("key") { type = NavType.StringType; defaultValue = "" })) { entry ->
+                pt.carril.app.ui.journey.JourneyDetailScreen(nav, key = Uri.decode(entry.arguments?.getString("key").orEmpty()))
+            }
+            composable(Routes.SAVED_JOURNEYS) { pt.carril.app.ui.journey.SavedJourneysScreen(nav, inTab = false) }
+            composable(Routes.JOURNEY_SETTINGS) { pt.carril.app.ui.more.JourneySettingsScreen(nav) }
             composable(Routes.FAVORITES) { pt.carril.app.ui.lists.FavoritesScreen(nav) }
             composable(Routes.SETTINGS) { SettingsScreen(nav) }
             composable(Routes.ABOUT) { AboutScreen(nav) }

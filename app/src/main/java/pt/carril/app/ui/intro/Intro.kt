@@ -208,7 +208,7 @@ private fun TutorialQuestion(onFinish: (Boolean) -> Unit) {
         Spacer(Modifier.height(24.dp))
         Text("Queres um tutorial rápido?", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text("Mostramos-te onde está cada coisa na app, em seis passos. Podes vê-lo mais tarde em Mais.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text("Mostramos-te onde está cada coisa na app, em sete passos. Podes vê-lo mais tarde em Mais.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(28.dp))
         Button(onClick = { onFinish(true) }, modifier = Modifier.fillMaxWidth()) { Text("Ver tutorial") }
         Spacer(Modifier.height(8.dp))
@@ -225,11 +225,12 @@ fun Modifier.tutorialTarget(key: String): Modifier = onGloballyPositioned { Tuto
 private data class Step(val tab: Int, val target: String?, val title: String, val text: String)
 
 private val steps = listOf(
-    Step(0, "home_search", "Pesquisa", "Escreve o número de um comboio, ou escolhe Estação para ver as partidas e chegadas."),
+    Step(0, "home_search", "Pesquisa", "Procura um comboio pelo número, uma estação, ou escolhe Percurso para ver as viagens entre duas estações, com transbordos."),
     Step(0, "home_network", "Agora na rede", "Comboios a circular, atrasados e suprimidos, atualizados a cada poucos segundos. Toca num número para ver a lista."),
-    Step(1, "nav_1", "Mapa", "Todos os comboios ao vivo. Toca num comboio para ver o percurso e o atraso; usa os filtros por tipo."),
-    Step(2, "nav_2", "Estações", "Partidas, chegadas e serviços de cada estação, com a hora atualizada e a vista de painel."),
-    Step(3, "nav_3", "Mais", "Favoritos, fiabilidade por rota, ocorrências, material circulante e definições."),
+    Step(1, "nav_1", "Estações", "Partidas, chegadas e serviços de cada estação, com a hora atualizada e a vista de painel."),
+    Step(2, "nav_2", "Mapa", "Todos os comboios ao vivo. Toca num comboio para ver o percurso e o atraso; usa os filtros por tipo."),
+    Step(3, "nav_3", "Viagens", "As viagens que guardaste e a que estás a seguir, com o estado dos transbordos."),
+    Step(4, "nav_4", "Mais", "Favoritos, fiabilidade por rota, ocorrências, material circulante e definições."),
     Step(0, null, "Seguir um comboio", "Na página de um comboio, toca no sino: recebes notificações em cada estação e quando o atraso aumenta."),
 )
 

@@ -177,7 +177,8 @@ fun OccurrencesScreen(nav: AppNav) {
                 items(carril, key = { "c-${it.id}" }) { o ->
                     pt.carril.app.ui.contrib.CarrilOccurrenceRow(
                         o,
-                        onClick = o.train?.let { n -> { nav.train(n) } },
+                        // abre o comboio no dia da ocorrência
+                        onClick = o.train?.let { n -> { nav.train(n, o.day?.toString()) } },
                         trailing = if (settings.isContributor && !o.fromTrainStatus) ({
                             IconButton(onClick = { vm.deleteOccurrence(o.id) }) { Icon(Icons.Outlined.DeleteOutline, "Apagar") }
                         }) else null,
