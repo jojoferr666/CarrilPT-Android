@@ -117,19 +117,16 @@ begin
     return;
   end if;
   insert into ts_fetches (request_id, train, service_date)
+  -- sem cabeçalhos próprios: com eles o servidor do trainstatus responde 400 ("request is badly formed")
   select net.http_get(
     url := format('https://trainstatus.pt/train/%s?date=%s', p_train, p_date),
-    headers := '{"Accept": "text/html", "User-Agent": "CarrilPT-collector"}'::jsonb,
     timeout_milliseconds := 20000), p_train, p_date;
 end $$;
 
 create or replace function ts_request_home() returns void
 language sql security definer set search_path = public as $$
   insert into ts_fetches (request_id, train, service_date)
-  select net.http_get(
-    url := 'https://trainstatus.pt/',
-    headers := '{"Accept": "text/html", "Accept-Language": "pt-PT", "User-Agent": "CarrilPT-collector"}'::jsonb,
-    timeout_milliseconds := 20000), 0, (now() at time zone 'Europe/Lisbon')::date;
+  select net.http_get(url := 'https://trainstatus.pt/', timeout_milliseconds := 20000), 0, (now() at time zone 'Europe/Lisbon')::date;
 $$;
 
 -- Lê as respostas que já chegaram (corre a cada minuto).
