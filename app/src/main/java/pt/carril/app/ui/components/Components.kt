@@ -37,7 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -324,7 +323,7 @@ fun LoadingState(modifier: Modifier = Modifier, label: String? = null) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+        CarrilLoader(size = 56.dp)
         if (label != null) {
             Spacer(Modifier.height(12.dp))
             Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -402,4 +401,31 @@ fun InfoBanner(text: String, modifier: Modifier = Modifier, icon: ImageVector? =
 @Composable
 fun FullScreenCenter(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally, content = content)
+}
+
+
+/**
+ * O indicador de "a carregar" da CarrilPT (proposta 2 das animações): um ponto ao vivo que emite
+ * duas ondas, uma a cada 0,8 s. Substitui o círculo a rodar do Material.
+ */
+@Composable
+fun CarrilLoader(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 48.dp) {
+    val color = MaterialTheme.colorScheme.primary
+    val inner = MaterialTheme.colorScheme.primaryContainer
+    val phase by androidx.compose.animation.core.rememberInfiniteTransition(label = "loader").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "phase",
+    )
+    androidx.compose.foundation.Canvas(modifier.size(size).semantics { contentDescription = "A carregar" }) {
+        val r = this.size.minDimension / 2
+        for (off in floatArrayOf(0f, 0.5f)) {
+            val q = (phase + off) % 1f
+            drawCircle(color, radius = r * (0.28f + 0.68f * q), alpha = (1f - q) * 0.9f,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = r * (0.1f * (1f - q) + 0.025f)))
+        }
+        val pulse = 1f + 0.08f * kotlin.math.sin(phase * 2f * Math.PI.toFloat())
+        drawCircle(inner, radius = r * 0.3f * pulse)
+        drawCircle(color, radius = r * 0.2f * pulse)
+    }
 }

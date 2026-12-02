@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import pt.carril.app.ui.intro.tutorialTarget
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -131,12 +132,13 @@ fun HomeScreen(nav: AppNav) {
         }
 
         // Pesquisa: comboio ou estação
-        item { HomeSearchCard(nav) }
+        item { androidx.compose.foundation.layout.Box(Modifier.tutorialTarget("home_search")) { HomeSearchCard(nav) } }
 
         // Estado da rede
         item {
             SectionHeader(
                 "Agora na rede",
+                modifier = Modifier.tutorialTarget("home_network"),
                 caption = live.updatedAt?.let { "Atualizado ${TimeUtils.relative(it)} · comboios.live e LiveTagus" } ?: live.error ?: "A carregar…",
             )
             // Calculado a partir da mesma lista de comboios que o mapa usa.

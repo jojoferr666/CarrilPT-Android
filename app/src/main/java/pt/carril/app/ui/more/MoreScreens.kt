@@ -27,6 +27,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Block
@@ -136,7 +138,11 @@ fun MoreScreen(nav: AppNav) {
         item { Group("App") }
         item {
             GroupCard {
-                MoreRow(Icons.Outlined.Settings, "Definições", "Tema, cor dos botões, tempo real e mapa") { nav.go(Routes.SETTINGS) }
+                MoreRow(Icons.Outlined.Settings, "Definições", "Tema, cor dos botões, som de abertura, tempo real e mapa") { nav.go(Routes.SETTINGS) }
+                RowDivider(56.dp)
+                MoreRow(Icons.Outlined.School, "Ver tutorial", "Onde está cada coisa na app, em seis passos") { pt.carril.app.ui.intro.Tutorial.start() }
+                RowDivider(56.dp)
+                MoreRow(Icons.Outlined.Slideshow, "Ver apresentação", "As principais funcionalidades, com ecrãs da app") { pt.carril.app.ui.intro.IntroRequests.showOnboarding() }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Info, "Sobre", "Fontes de dados e como se calcula a fiabilidade") { nav.go(Routes.ABOUT) }
                 RowDivider(56.dp)
@@ -303,6 +309,15 @@ fun SettingsScreen(nav: AppNav) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+            }
+
+            Label("Abertura")
+            FlatCard(Modifier.fillMaxWidth()) {
+                SwitchRow(
+                    "Som da animação de abertura",
+                    "Toca ao abrir a app. Fica sempre em silêncio com o telemóvel em silêncio ou a vibrar.",
+                    settings.openingSound,
+                ) { store.setOpeningSound(it) }
             }
 
             Label("Comboio seguido (notificações)")

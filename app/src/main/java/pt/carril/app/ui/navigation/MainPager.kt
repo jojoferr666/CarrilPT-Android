@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import pt.carril.app.ui.intro.tutorialTarget
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -127,6 +128,7 @@ fun MainPagerScreen(nav: AppNav) {
                         // targetPage: o indicador da barra acompanha o deslize.
                         val selected = pager.targetPage == i
                         NavigationBarItem(
+                            modifier = Modifier.tutorialTarget("nav_$i"),
                             selected = selected,
                             onClick = { if (pager.currentPage == i) TabReselect.emit(i) else go(i) },
                             icon = { Icon(if (selected) tab.selectedIcon else tab.icon, contentDescription = null) },

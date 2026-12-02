@@ -333,6 +333,7 @@ class FollowService : Service() {
             .setGroup("train-$number")
             .setTimeoutAfter(if (kind == EventKind.STATION) 30 * 60_000L else 0L)
             .setPriority(if (kind == EventKind.ALERT) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setSound(soundUri(this)) // Android 7 e anteriores (no 8+ vem do canal)
             .setContentIntent(open)
             .build()
         // Passagens em estações substituem a anterior (uma só por comboio); alertas ficam até serem vistos.
@@ -355,9 +356,13 @@ class FollowService : Service() {
         const val EXTRA_DATE = "date"
         const val ACTION_STOP = "pt.carril.app.follow.STOP"
         const val CHANNEL_ONGOING = "follow_ongoing"
-        const val CHANNEL_EVENTS = "follow_events"
+        // v2: canal novo com o som próprio da CarrilPT (o som de um canal não muda depois de criado)
+        const val CHANNEL_EVENTS = "follow_events_v2"
         private const val ONGOING_ID = 4100
         private const val EVENT_BASE_ID = 5000
+
+        /** O som das notificações da CarrilPT (res/raw/notificacao.ogg). */
+        fun soundUri(context: Context): android.net.Uri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.notificacao}")
 
         fun ensureChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -368,9 +373,13 @@ class FollowService : Service() {
                     setShowBadge(false)
                 }
             )
+            nm.deleteNotificationChannel("follow_events")
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_EVENTS, "Alertas do comboio seguido", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Chegada a estações, comboio imóvel, aumento do atraso"
+                    setSound(soundUri(context), android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 }
             )
         }

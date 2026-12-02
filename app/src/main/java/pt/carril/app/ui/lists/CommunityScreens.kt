@@ -1,5 +1,6 @@
 package pt.carril.app.ui.lists
 
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -155,8 +156,23 @@ fun OccurrencesScreen(nav: AppNav) {
             )
         },
     ) { padding ->
-        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize().padding(padding)) {
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize().padding(padding), indicator = { if (refreshing) pt.carril.app.ui.components.CarrilLoader(Modifier.align(Alignment.TopCenter).padding(top = 12.dp), size = 44.dp) }) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                // O que o trainstatus mostra agora e ainda não está no arquivo (sem dia: acabou de aparecer).
+                when (val w = web) {
+                    is Load.Loading -> if (carril.isEmpty()) item { LoadingState() }
+                    is Load.Error -> if (carril.isEmpty()) item { ErrorState(w.message, onRetry = { vm.refresh() }) }
+                    is Load.Ok -> {
+                        if (w.value.occurrences.isEmpty() && carril.isEmpty()) {
+                            item { MessageState(Icons.Outlined.WarningAmber, "Sem ocorrências", message = "Não há ocorrências registadas de momento.") }
+                        }
+                        val archived = carril.filter { it.fromTrainStatus }.map { it.text.trim() }.toSet()
+                        items(w.value.occurrences.filter { it.text.trim() !in archived }) { o ->
+                            OccurrenceRow(o, onClick = o.trainNumber?.let { n -> { nav.train(n) } })
+                            RowDivider(56.dp)
+                        }
+                    }
+                }
                 // Arquivo público (CarrilPT + trainstatus), com dia e hora, do mais recente para o mais antigo.
                 items(carril, key = { "c-${it.id}" }) { o ->
                     pt.carril.app.ui.contrib.CarrilOccurrenceRow(
@@ -167,20 +183,6 @@ fun OccurrencesScreen(nav: AppNav) {
                         }) else null,
                     )
                     RowDivider(56.dp)
-                }
-                // Enquanto o arquivo não tem nada do trainstatus, mostra o que o site tem agora (sem hora).
-                if (carril.none { it.fromTrainStatus }) when (val w = web) {
-                    is Load.Loading -> item { LoadingState() }
-                    is Load.Error -> item { ErrorState(w.message, onRetry = { vm.refresh() }) }
-                    is Load.Ok -> {
-                        if (w.value.occurrences.isEmpty() && carril.isEmpty()) {
-                            item { MessageState(Icons.Outlined.WarningAmber, "Sem ocorrências", message = "Não há ocorrências registadas de momento.") }
-                        }
-                        items(w.value.occurrences) { o ->
-                            OccurrenceRow(o, onClick = o.trainNumber?.let { n -> { nav.train(n) } })
-                            RowDivider(56.dp)
-                        }
-                    }
                 }
             }
         }

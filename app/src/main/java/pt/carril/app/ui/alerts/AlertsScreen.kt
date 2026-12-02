@@ -1,5 +1,6 @@
 package pt.carril.app.ui.alerts
 
+import androidx.compose.ui.Alignment
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.webkit.WebView
@@ -122,7 +123,7 @@ fun AlertsScreen(nav: AppNav) {
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Avisos CP") })
             }
             if (tab == 0) {
-                PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.load() }, modifier = Modifier.fillMaxSize()) {
+                PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.load() }, modifier = Modifier.fillMaxSize(), indicator = { if (refreshing) pt.carril.app.ui.components.CarrilLoader(Modifier.align(Alignment.TopCenter).padding(top = 12.dp), size = 44.dp) }) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                         item { SectionTitle("Alertas ferroviários") }
                         when (val ra = rail) {

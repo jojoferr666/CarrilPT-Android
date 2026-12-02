@@ -2,5 +2,7 @@
 <resources>
     <color name="brand">#0F766E</color>
     <color name="splash_bg">#FAFAF9</color>
+    <!-- fundo do ecrã de arranque: o mesmo da animação de abertura, em qualquer tema -->
+    <color name="opening_bg">#111413</color>
     <color name="white">#FFFFFF</color>
 </resources>

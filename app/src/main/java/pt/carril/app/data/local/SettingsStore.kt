@@ -41,6 +41,10 @@ data class Settings(
     val delayAlertMinutes: Int = 5,
     val realtimeSource: RealtimeSource = RealtimeSource.GTFS_RT,
     val infraMode: InfraMode = InfraMode.LINES,
+    /** Som da animação de abertura. */
+    val openingSound: Boolean = true,
+    /** A apresentação inicial já foi vista (ou saltada). */
+    val onboardingDone: Boolean = false,
 ) {
     val isContributor: Boolean get() = contributorName != null
 }
@@ -72,6 +76,8 @@ class SettingsStore(context: Context) {
         delayAlertMinutes = prefs.getInt(K_DELAY_ALERT, 5).coerceIn(1, 60),
         realtimeSource = prefs.getString(K_RT_SOURCE, null)?.let { runCatching { RealtimeSource.valueOf(it) }.getOrNull() } ?: RealtimeSource.GTFS_RT,
         infraMode = prefs.getString(K_INFRA, null)?.let { runCatching { InfraMode.valueOf(it) }.getOrNull() } ?: InfraMode.LINES,
+        openingSound = prefs.getBoolean(K_OPENING_SOUND, true),
+        onboardingDone = prefs.getBoolean(K_ONBOARDING, false),
     )
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) {
@@ -92,6 +98,8 @@ class SettingsStore(context: Context) {
     fun setDelayAlertMinutes(v: Int) = edit { putInt(K_DELAY_ALERT, v.coerceIn(1, 60)) }
     fun setRealtimeSource(v: RealtimeSource) = edit { putString(K_RT_SOURCE, v.name) }
     fun setInfraMode(v: InfraMode) = edit { putString(K_INFRA, v.name) }
+    fun setOpeningSound(v: Boolean) = edit { putBoolean(K_OPENING_SOUND, v) }
+    fun setOnboardingDone(v: Boolean) = edit { putBoolean(K_ONBOARDING, v) }
 
     /** Sessão do contribuidor CarrilPT (tokens do Supabase Auth, só neste dispositivo). */
     fun session(): pt.carril.app.data.remote.ContribSession? {
@@ -133,5 +141,7 @@ class SettingsStore(context: Context) {
         const val K_DELAY_ALERT = "delay_alert_minutes"
         const val K_RT_SOURCE = "realtime_source"
         const val K_INFRA = "infra_mode"
+        const val K_OPENING_SOUND = "opening_sound"
+        const val K_ONBOARDING = "onboarding_done"
     }
 }

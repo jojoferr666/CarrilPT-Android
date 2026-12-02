@@ -28,6 +28,15 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.8
+
+- **Animação de abertura** (`res/raw/abertura.mp4`): ao abrir a app passa a animação do ícone a montar-se; a app carrega o Início por baixo, por isso aparece já completo. Toque para saltar. Não há animação quando a app abre a partir de uma notificação ou de um widget.
+- **Som da abertura** pode ser desligado em Definições → Abertura (fica sempre em silêncio com o telemóvel em silêncio ou a vibrar).
+- **Novo indicador de carregamento**: um ponto ao vivo que emite ondas, em vez do círculo a rodar.
+- **Primeira abertura**: apresentação com ecrãs da app e, no fim, a opção de ver um tutorial que destaca as zonas da app passo a passo. Pode-se saltar a qualquer momento. Ambos estão em Mais ("Ver tutorial", "Ver apresentação").
+- **Som próprio nas notificações** do comboio seguido (`res/raw/notificacao.ogg`). Usa um canal novo ("Alertas do comboio seguido"); o antigo é apagado.
+- A página de cada comboio mostra também as ocorrências que o trainstatus tem agora e o arquivo ainda não guardou.
+
 ### Novidades da versão 1.7.2
 
 > **Atualizar o Supabase:** corre `supabase/04_trainstatus.sql` no SQL Editor (depois do 01, 02 e 03). Substitui a versão da 1.7.1 e pode ser corrido de novo.

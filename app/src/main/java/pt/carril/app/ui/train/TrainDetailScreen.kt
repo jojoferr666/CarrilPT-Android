@@ -240,7 +240,14 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                 if (it == null && !d.isAfter(TimeUtils.today())) runCatching { c.contrib.checkTrainStatusUnit(number, d) }
             }
         }
-        viewModelScope.launch { runCatching { c.contrib.occurrences(number) }.onSuccess { _carrilOcc.value = it.take(10) } }
+        viewModelScope.launch {
+            val saved = runCatching { c.contrib.occurrences(number) }.getOrDefault(emptyList())
+            // + as que o trainstatus mostra agora e o arquivo ainda não tem (ex.: o arquivo só recolhe de 10 em 10 min)
+            val live = runCatching { c.rail.trainStatusHome().occurrences }.getOrDefault(emptyList())
+                .filter { o -> o.trainNumber == number && saved.none { it.fromTrainStatus && it.text.trim() == o.text.trim() } }
+                .mapIndexed { i, o -> pt.carril.app.data.remote.CarrilOccurrence(-1_000_000L - i, null, number, null, o.text, o.author, "trainstatus") }
+            _carrilOcc.value = (live + saved).take(10)
+        }
         viewModelScope.launch { runCatching { c.contrib.trainUnitHistory(number) }.onSuccess { _publicHistory.value = it } }
     }
 
@@ -1580,7 +1587,7 @@ private fun CrossingsHeader(state: Load<List<Crossing>>?, automatic: Boolean, li
             }
         }
         when {
-            state is Load.Loading -> androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            state is Load.Loading -> pt.carril.app.ui.components.CarrilLoader(size = 32.dp)
             !automatic || state is Load.Error ->
                 androidx.compose.material3.TextButton(onClick = onLoad) { Text(if (state == null) "Ver" else "Atualizar") }
         }

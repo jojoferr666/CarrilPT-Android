@@ -7,7 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -27,6 +34,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as CarrilApp).container
+        // Aberta por uma notificação ou um widget: vai direta ao ecrã pedido, sem animação.
+        val fromLink = intent?.let { it.hasExtra(EXTRA_OPEN_TRAIN) || it.hasExtra(EXTRA_OPEN_STATION) || it.hasExtra(EXTRA_OPEN_MAP) } == true
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
@@ -48,7 +57,23 @@ class MainActivity : ComponentActivity() {
                     LocalSettings provides settings,
                     LocalDarkTheme provides dark,
                 ) {
-                    CarrilNavHost()
+                    // 0 = animação de abertura, 1 = apresentação (primeira vez), 2 = app
+                    var phase by rememberSaveable { mutableIntStateOf(if (savedInstanceState == null && !fromLink) 0 else 2) }
+                    val showIntro by pt.carril.app.ui.intro.IntroRequests.onboarding.collectAsStateWithLifecycle()
+                    LaunchedEffect(showIntro) { if (showIntro) { pt.carril.app.ui.intro.IntroRequests.consume(); phase = 1 } }
+                    Box(Modifier.fillMaxSize()) {
+                        // A app monta-se logo: os pedidos do Início correm enquanto a animação passa.
+                        CarrilNavHost()
+                        pt.carril.app.ui.intro.TutorialOverlay()
+                        if (phase == 1) pt.carril.app.ui.intro.Onboarding { tutorial ->
+                            container.settings.setOnboardingDone(true)
+                            phase = 2
+                            if (tutorial) pt.carril.app.ui.intro.Tutorial.start()
+                        }
+                        if (phase == 0) pt.carril.app.ui.intro.OpeningVideo(settings.openingSound) {
+                            phase = if (container.settings.current.onboardingDone) 2 else 1
+                        }
+                    }
                 }
             }
         }
