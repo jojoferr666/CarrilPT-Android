@@ -139,6 +139,11 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     /** Comboios que param aqui no dia (horário GTFS no Supabase). */
     val services: StateFlow<List<StationService>?> = _services.asStateFlow()
 
+    // Declarado antes do init: o init chama load(), que já o usa.
+    private val _refreshing = MutableStateFlow(false)
+    /** Há um pedido em curso (o botão de atualizar roda). */
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+
     init {
         viewModelScope.launch { c.local.recordStationSearch(code, name.value) }
         load()
@@ -262,10 +267,6 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
         _refreshing.value = true
         job?.invokeOnCompletion { if (job?.isActive != true) _refreshing.value = false }
     }
-
-    private val _refreshing = MutableStateFlow(false)
-    /** Há um pedido em curso (o botão de atualizar roda). */
-    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
     fun toggleFavorite() = viewModelScope.launch { c.local.toggleFavoriteStation(code) }
 
