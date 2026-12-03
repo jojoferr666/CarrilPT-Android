@@ -44,6 +44,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -301,13 +304,13 @@ fun RollingStockScreen(nav: AppNav) {
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, capitalization = KeyboardCapitalization.Characters),
             )
             Spacer(Modifier.height(12.dp))
-            androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 val labels = listOf("Em serviço", "Recentes", "Por modelo")
                 labels.forEachIndexed { i, label ->
-                    androidx.compose.material3.SegmentedButton(
+                    SegmentedButton(
                         selected = pager.targetPage == i,
                         onClick = { pagerScope.launch { pager.animateScrollToPage(i) } },
-                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, labels.size),
+                        shape = SegmentedButtonDefaults.itemShape(i, labels.size),
                         label = { Text(label, maxLines = 1) },
                     )
                 }
