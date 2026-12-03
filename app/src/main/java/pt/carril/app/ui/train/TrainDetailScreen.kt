@@ -789,7 +789,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                         caption = "${sched.stops.size} estações · horário da Infraestruturas de Portugal",
                     )
                 }
-                if (path?.passing?.any { it.isNotEmpty() } == true) item {
+                if (path?.passing?.values?.any { it.isNotEmpty() } == true) item {
                     Row(
                         Modifier.fillMaxWidth().clickable { showPassing = !showPassing }.padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
