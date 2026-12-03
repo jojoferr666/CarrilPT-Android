@@ -171,11 +171,15 @@ fun TrainMap(
 
     LaunchedEffect(mapView) {
         mapView.getMapAsync { m ->
+            val attributionMarginPx = (6 * context.resources.displayMetrics.density).toInt()
             m.uiSettings.apply {
                 isTiltGesturesEnabled = false
                 isLogoEnabled = false
                 isAttributionEnabled = true
                 isCompassEnabled = true
+                // "i" da atribuição no canto inferior direito (à esquerda ficava por baixo do resumo).
+                attributionGravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
+                setAttributionMargins(attributionMarginPx, attributionMarginPx, attributionMarginPx, attributionMarginPx)
             }
             m.cameraPosition = CameraPosition.Builder().target(PortugalCenter).zoom(5.7).build()
             m.addOnMapClickListener { point ->

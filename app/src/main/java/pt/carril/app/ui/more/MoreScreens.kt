@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ContactMail
@@ -127,14 +128,6 @@ fun MoreScreen(nav: AppNav) {
 
             }
         }
-        item { Group("Percursos") }
-        item {
-            GroupCard {
-                MoreRow(Icons.Outlined.BookmarkBorder, "Viagens guardadas", "Guardadas só neste telemóvel") { nav.go(Routes.SAVED_JOURNEYS) }
-                RowDivider(56.dp)
-                MoreRow(Icons.Outlined.Route, "Definições de percurso", "Transbordo: mínimo ${settings.minTransferMin} min, máximo ${settings.maxWaitMin} min") { nav.go(Routes.JOURNEY_SETTINGS) }
-            }
-        }
         item { Group("Contribuidor") }
         item {
             GroupCard {
@@ -148,7 +141,7 @@ fun MoreScreen(nav: AppNav) {
         item { Group("App") }
         item {
             GroupCard {
-                MoreRow(Icons.Outlined.Settings, "Definições", "Tema, cor dos botões, som de abertura, tempo real e mapa") { nav.go(Routes.SETTINGS) }
+                MoreRow(Icons.Outlined.Settings, "Definições", "Tema, cor dos botões, som de abertura, tempo real, mapa e percursos") { nav.go(Routes.SETTINGS) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.School, "Ver tutorial", "Onde está cada coisa na app, em sete passos") { pt.carril.app.ui.intro.Tutorial.start() }
                 RowDivider(56.dp)
@@ -157,6 +150,8 @@ fun MoreScreen(nav: AppNav) {
                 MoreRow(Icons.Outlined.Info, "Sobre", "Fontes de dados e como se calcula a fiabilidade") { nav.go(Routes.ABOUT) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Policy, "Privacidade", "O que fica no telemóvel e o que é pedido à internet") { nav.go(Routes.PRIVACY) }
+                RowDivider(56.dp)
+                MoreRow(Icons.Outlined.Gavel, "Termos de utilização", "App independente; horários indicativos") { nav.go(Routes.TERMS) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.ContactMail, "Contacto", "Erros e sugestões") { nav.go(Routes.CONTACT) }
                 RowDivider(56.dp)
@@ -292,7 +287,7 @@ fun SettingsScreen(nav: AppNav) {
                 ) { v -> store.setIncludeFertagus(v); container.live.refresh() }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS da CP e da Fertagus, suprimidos do dia e fiabilidade (CP). Tempo real: comboios.live (CP) e LiveTagus (Fertagus)."
+                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS da CP e da Fertagus, suprimidos do dia e fiabilidade (CP, Fertagus e internacionais). Tempo real: comboios.live (CP) e LiveTagus (Fertagus)."
                     else "Base de dados (Supabase): não configurada — vê o README para a ligar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -347,11 +342,14 @@ fun SettingsScreen(nav: AppNav) {
                 Choice(listOf(3, 5, 10, 15), settings.delayAlertMinutes, { "+$it min" }) { store.setDelayAlertMinutes(it) }
             }
 
+            SectionTitle("Percursos")
+            JourneySettingsContent(settings, store)
+
             Label("Dados")
             FlatCard(Modifier.fillMaxWidth()) {
                 Text("Histórico de pesquisas", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "Usado para \"mais pesquisados\" e recentes. Fica apenas neste dispositivo.",
+                    "Usado para os recentes da pesquisa. Fica apenas neste dispositivo.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -379,6 +377,12 @@ private fun Choice(options: List<Int>, selected: Int, label: (Int) -> String, on
     }
 }
 
+/** Título de um grupo de definições (ex.: "Percursos"). */
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, Modifier.padding(top = 28.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+}
+
 @Composable
 private fun Label(text: String) {
     Text(
@@ -402,24 +406,30 @@ fun JourneySettingsScreen(nav: AppNav) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
-            Label("Transbordos")
-            FlatCard(Modifier.fillMaxWidth()) {
-                MinutesSlider("Tempo mínimo", "Tempo que precisas para mudar de comboio", settings.minTransferMin, 1..30) { store.setMinTransfer(it) }
-                Spacer(Modifier.height(16.dp))
-                MinutesSlider("Espera máxima", "Ligações com mais espera não aparecem", settings.maxWaitMin, 30..240, step = 5) { store.setMaxWait(it) }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { store.setMinTransfer(5); store.setMaxWait(120) }) { Text("Repor 5 e 120 min") }
-            }
-            Label("Ao seguir uma viagem, avisar quando")
-            FlatCard(Modifier.fillMaxWidth()) {
-                SwitchRow("Transbordo em risco", "Com a próxima ligação possível, se houver", settings.tripAlertRisk) { store.setTripAlertRisk(it) }
-                Spacer(Modifier.height(14.dp))
-                SwitchRow("Antes de cada partida", "10 min antes, com a linha e o atraso", settings.tripAlertDeparture) { store.setTripAlertDeparture(it) }
-                Spacer(Modifier.height(14.dp))
-                SwitchRow("Chegada à estação de transbordo", "Diz a linha e a hora do comboio seguinte", settings.tripAlertTransfer) { store.setTripAlertTransfer(it) }
-            }
+            JourneySettingsContent(settings, store)
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+/** Secção "Percursos" (nas Definições): transbordos e avisos ao seguir uma viagem. */
+@Composable
+private fun JourneySettingsContent(settings: pt.carril.app.data.local.Settings, store: pt.carril.app.data.local.SettingsStore) {
+    Label("Transbordos")
+    FlatCard(Modifier.fillMaxWidth()) {
+        MinutesSlider("Tempo mínimo", "Tempo que precisas para mudar de comboio", settings.minTransferMin, 1..30) { store.setMinTransfer(it) }
+        Spacer(Modifier.height(16.dp))
+        MinutesSlider("Espera máxima", "Ligações com mais espera não aparecem", settings.maxWaitMin, 30..240, step = 5) { store.setMaxWait(it) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { store.setMinTransfer(5); store.setMaxWait(120) }) { Text("Repor 5 e 120 min") }
+    }
+    Label("Ao seguir uma viagem, avisar quando")
+    FlatCard(Modifier.fillMaxWidth()) {
+        SwitchRow("Transbordo em risco", "Com a próxima ligação possível, se houver", settings.tripAlertRisk) { store.setTripAlertRisk(it) }
+        Spacer(Modifier.height(14.dp))
+        SwitchRow("Antes de cada partida", "10 min antes, com a linha e o atraso", settings.tripAlertDeparture) { store.setTripAlertDeparture(it) }
+        Spacer(Modifier.height(14.dp))
+        SwitchRow("Chegada à estação de transbordo", "Diz a linha e a hora do comboio seguinte", settings.tripAlertTransfer) { store.setTripAlertTransfer(it) }
     }
 }
 
@@ -539,23 +549,38 @@ fun AboutScreen(nav: AppNav) {
 
 @Composable
 fun PrivacyScreen(nav: AppNav) {
+    val context = LocalContext.current
     TextPage(nav, "Privacidade") {
         Paragraph("O CarrilPT não tem publicidade nem ferramentas de análise, e não precisas de conta para o usar.")
+        Heading("Responsável")
+        Paragraph(
+            "O responsável pelo tratamento dos dados é quem publica a CarrilPT. Para qualquer pedido sobre os teus dados, " +
+                "escreve para ${Config.CONTACT_EMAIL}."
+        )
         Heading("No teu telemóvel")
         Paragraph(
-            "Favoritos, pesquisas recentes, comboios que segues, definições e o histórico de material circulante ficam só " +
-                "no teu telemóvel e são apagados se desinstalares a app."
+            "Favoritos, pesquisas recentes, comboios que segues, viagens guardadas, definições e o histórico de material " +
+                "circulante ficam só no teu telemóvel e são apagados se desinstalares a app. As viagens guardadas que já " +
+                "terminaram há mais de 30 dias são apagadas automaticamente ao abrir a app."
         )
         Heading("Pedidos à internet")
         Paragraph(
-            "Para mostrar a informação, a app faz pedidos diretos a infraestruturasdeportugal.pt, comboios.live, livetagus.pt, " +
-                "trainstatus.pt, openstreetmap.org, tiles.openfreemap.org e à base de dados Supabase do projeto. Como qualquer " +
-                "site, estes serviços podem registar o teu endereço IP."
+            "Para mostrar a informação, a app faz pedidos diretos a: infraestruturasdeportugal.pt (horários e alertas), " +
+                "comboios.live (tempo real da CP), livetagus.pt (Fertagus), trainstatus.pt, cp.pt (avisos), " +
+                "overpass-api.de e overpass.kumi.systems (rede ferroviária do OpenStreetMap), tiles.openfreemap.org (mapa) " +
+                "e à base de dados Supabase do projeto. Como qualquer site, estes serviços recebem o teu endereço IP e podem " +
+                "registá-lo segundo as suas próprias regras. A app não envia o teu nome, email nem localização."
+        )
+        Heading("Base legal")
+        Paragraph(
+            "O endereço IP é tratado por ser necessário para te mostrar o que pedes (execução do serviço que usas). " +
+                "Os dados do contribuidor são tratados com base no seu consentimento, ao criar a conta e publicar."
         )
         Heading("Contribuidor")
         Paragraph(
-            "Só o contribuidor da CarrilPT tem conta. A palavra-passe não fica guardada no telemóvel, só a sessão. As unidades " +
-                "e ocorrências que publica ficam visíveis para todos, com o nome indicado, o dia e a hora."
+            "Só o contribuidor da CarrilPT tem conta. A palavra-passe não fica guardada no telemóvel; a sessão fica cifrada e " +
+                "fora das cópias de segurança. As unidades e ocorrências que publica ficam visíveis para todos, com o nome " +
+                "indicado, o dia e a hora, enquanto o contribuidor não as apagar."
         )
         Heading("Arquivo do trainstatus.pt")
         Paragraph(
@@ -563,6 +588,17 @@ fun PrivacyScreen(nav: AppNav) {
                 "página inicial (com o nome do autor e o dia) e a unidade indicada em cada comboio que alguém abre na app. " +
                 "É o servidor da CarrilPT que lê o site; a app não usa nenhuma conta do trainstatus. " +
                 "Para retirar um registo, usa o Contacto."
+        )
+        Heading("Quanto tempo se guarda")
+        Paragraph(
+            "Tempo real em bruto dos comboios: 90 dias. Resumo diário de pontualidade (sem dados pessoais): sem prazo. " +
+                "Registo técnico das tarefas do servidor: 7 dias. Unidades e ocorrências publicadas: até serem apagadas."
+        )
+        Heading("Os teus direitos")
+        Paragraph(
+            "Podes pedir acesso, retificação ou apagamento dos teus dados, e opor-te ao seu tratamento, escrevendo para " +
+                "${Config.CONTACT_EMAIL}. Tens também o direito de apresentar reclamação à Comissão Nacional de Proteção de " +
+                "Dados (CNPD, www.cnpd.pt)."
         )
         Heading("Percursos e transbordos")
         Paragraph(
@@ -574,6 +610,38 @@ fun PrivacyScreen(nav: AppNav) {
         Paragraph(
             "A app não pede nem usa a tua localização. As notificações só aparecem para os comboios e as viagens que escolhes seguir."
         )
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = { openUrl(context, Config.PRIVACY_URL) }) { Text("Política de privacidade completa") }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Termos de utilização curtos (a versão publicada está em [Config.TERMS_URL]). */
+@Composable
+fun TermsScreen(nav: AppNav) {
+    val context = LocalContext.current
+    TextPage(nav, "Termos de utilização") {
+        Paragraph(
+            "A CarrilPT é uma app independente e gratuita. Não é afiliada, patrocinada nem aprovada pela CP, pela " +
+                "Infraestruturas de Portugal, pela Fertagus nem por nenhum dos sites de onde vêm os dados."
+        )
+        Heading("Horários e tempo real")
+        Paragraph(
+            "Os horários, atrasos, posições e previsões são indicativos e podem estar errados, incompletos ou atrasados. " +
+                "Confirma sempre junto da CP, da Fertagus ou nas estações antes de viajar. A CarrilPT não vende bilhetes."
+        )
+        Heading("Responsabilidade")
+        Paragraph(
+            "A app é fornecida tal como está. Não nos responsabilizamos por perdas de ligação, atrasos ou outros prejuízos " +
+                "resultantes do uso da informação mostrada."
+        )
+        Heading("Contribuições")
+        Paragraph(
+            "Quem publica unidades ou ocorrências é responsável pelo que escreve e deve escrever apenas informação verdadeira " +
+                "e sem dados pessoais de terceiros."
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = { openUrl(context, Config.TERMS_URL) }) { Text("Ver versão publicada") }
         Spacer(Modifier.height(24.dp))
     }
 }

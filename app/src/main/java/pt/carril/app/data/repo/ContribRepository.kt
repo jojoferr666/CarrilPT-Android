@@ -72,6 +72,7 @@ class ContribRepository(private val api: ContribApi, private val settings: Setti
     suspend fun checkTrainStatusUnit(train: Int, date: LocalDate) { if (enabled) api.checkTrainStatusUnit(train, date) }
 
     suspend fun setUnits(train: Int, date: LocalDate, units: List<String>, model: String?, dep: String? = null) {
+        validateUnits(units, model)
         api.setUnits(token(), train, date, units, model, dep)
         synchronized(unitCache) { unitCache.remove(train to date) }
     }
@@ -84,7 +85,29 @@ class ContribRepository(private val api: ContribApi, private val settings: Setti
     suspend fun occurrences(train: Int? = null): List<CarrilOccurrence> =
         if (enabled) api.occurrences(train = train) else emptyList()
 
-    suspend fun addOccurrence(text: String, train: Int?, station: String?) = api.addOccurrence(token(), text, train, station)
+    suspend fun addOccurrence(text: String, train: Int?, station: String?) {
+        validateOccurrence(text)
+        api.addOccurrence(token(), text, train, station)
+    }
 
     suspend fun deleteOccurrence(id: Long) = api.deleteOccurrence(token(), id)
+
+    companion object {
+        const val MAX_UNITS = 6
+        const val MAX_UNIT_LEN = 12
+        const val MAX_MODEL_LEN = 40
+        const val MAX_OCCURRENCE_LEN = 280
+
+        /** Os mesmos limites que a base de dados aplica (06_limpeza.sql). */
+        fun validateUnits(units: List<String>, model: String?) {
+            require(units.isNotEmpty()) { "Indica pelo menos uma unidade." }
+            require(units.size <= MAX_UNITS) { "No máximo $MAX_UNITS unidades." }
+            require(units.all { it.trim().length in 1..MAX_UNIT_LEN }) { "Cada unidade tem no máximo $MAX_UNIT_LEN caracteres." }
+            require((model?.length ?: 0) <= MAX_MODEL_LEN) { "O modelo tem no máximo $MAX_MODEL_LEN caracteres." }
+        }
+
+        fun validateOccurrence(text: String) {
+            require(text.trim().length in 1..MAX_OCCURRENCE_LEN) { "A ocorrência tem de ter entre 1 e $MAX_OCCURRENCE_LEN caracteres." }
+        }
+    }
 }

@@ -99,7 +99,15 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
             }.getOrNull()
             if (stored != null) _data.value = stored
             loaded.complete(Unit)
+            // Viagens que terminaram há mais de 30 dias saem ao abrir a app (política de privacidade).
+            update { d -> d.copy(savedJourneys = recentJourneys(d.savedJourneys)) }
         }
+    }
+
+    /** Viagens guardadas que terminaram há menos de 30 dias. */
+    private fun recentJourneys(list: List<SavedJourney>): List<SavedJourney> {
+        val cutoff = System.currentTimeMillis() / 1000 - 30L * 86_400
+        return list.filter { (it.legs.lastOrNull()?.stops?.lastOrNull()?.arr ?: Long.MAX_VALUE) > cutoff }
     }
 
     private suspend fun update(transform: (LocalData) -> LocalData) {
@@ -195,8 +203,7 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
 
     /** Guarda (ou tira, se já estava) uma viagem. As que acabaram há mais de 30 dias saem. */
     suspend fun toggleSavedJourney(j: SavedJourney) = update { d ->
-        val cutoff = System.currentTimeMillis() / 1000 - 30L * 86_400
-        val kept = d.savedJourneys.filter { (it.legs.lastOrNull()?.stops?.lastOrNull()?.arr ?: Long.MAX_VALUE) > cutoff }
+        val kept = recentJourneys(d.savedJourneys)
         d.copy(savedJourneys = if (kept.any { it.key == j.key }) kept.filterNot { it.key == j.key } else kept + j)
     }
 

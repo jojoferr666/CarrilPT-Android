@@ -103,6 +103,10 @@ data class TrainReliability(
     val firstDay: String?,
 )
 
+/** Pontualidade num dia da semana (1 = segunda … 7 = domingo; feriados contam como domingo). */
+@Immutable
+data class WeekdayReliability(val dow: Int, val runs: Int, val cancelled: Int, val onTimePct: Double?, val avgFinalDelay: Int?)
+
 @Immutable
 data class StationDelay(val seq: Int, val code: String, val name: String, val samples: Int, val avgDelay: Int?, val p90Delay: Int?)
 

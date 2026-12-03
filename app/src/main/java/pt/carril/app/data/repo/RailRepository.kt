@@ -9,6 +9,7 @@ import pt.carril.app.data.model.LiveVehicle
 import pt.carril.app.data.model.stillRunningNextDayAt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
@@ -79,6 +80,9 @@ suspend inline fun <T> loadCatching(block: () -> T): Load<T> = try {
     Load.Error(e.userMessage())
 }
 
+/** Tempo máximo à espera da IP quando já há horário GTFS. */
+private const val IP_TIMEOUT_MS = 8_000L
+
 class RailRepository(
     private val ip: InfraestruturasApi,
     private val liveApi: ComboiosLiveApi,
@@ -113,7 +117,7 @@ class RailRepository(
      * a IP (paragens já feitas, horas previstas, supressões) quando a IP responde. Mercadorias,
      * serviço e Fertagus (fora do GTFS): só IP.
      */
-    suspend fun train(number: Int, date: LocalDate): TrainSchedule? = coroutineScope {
+    suspend fun train(number: Int, date: LocalDate, onPartial: ((TrainSchedule) -> Unit)? = null): TrainSchedule? = coroutineScope {
         val gt = async { timetable.trip(number, date) }
         val ipRes = async {
             try { Result.success(ip.train(number, date)) }
@@ -125,13 +129,29 @@ class RailRepository(
         val ft = live.ftTrains.value[number]?.takeIf { it.runDate == date }
         if (g == null || g.stops.size < 2) {
             val ipSched = ipRes.await()
-            if (ipSched.isFailure && ft != null) return@coroutineScope withLiveNames(fromLiveTagus(number, date, ft))
-            return@coroutineScope ipSched.getOrThrow()?.let { withLiveNames(if (ft != null) applyLiveTagus(it, ft) else it) }
+            if (ipSched.isFailure && ft != null) return@coroutineScope withLiveNames(fromLiveTagus(number, date, ft)).also { rememberTrain(number, date, it) }
+            return@coroutineScope ipSched.getOrThrow()?.let { withLiveNames(if (ft != null) applyLiveTagus(it, ft) else it) }?.also { rememberTrain(number, date, it) }
         }
-        val fromIp = ipRes.await().getOrNull()
+        // As paragens do horário aparecem logo; a IP (passagens, horas previstas) chega depois.
+        if (onPartial != null && !ipRes.isCompleted) {
+            val first = mergeGtfs(number, date, g, null)
+            onPartial(withLiveNames(if (ft != null) applyLiveTagus(first, ft) else first))
+        }
+        // A IP às vezes demora muito: ao fim de [IP_TIMEOUT_MS] segue sem ela.
+        val fromIp = withTimeoutOrNull(IP_TIMEOUT_MS) { ipRes.await().getOrNull() }
+        if (!ipRes.isCompleted) ipRes.cancel()
         val merged = mergeGtfs(number, date, g, fromIp)
-        withLiveNames(if (ft != null) applyLiveTagus(merged, ft) else merged)
+        withLiveNames(if (ft != null) applyLiveTagus(merged, ft) else merged).also { rememberTrain(number, date, it) }
     }
+
+    private val trainCache = object : LinkedHashMap<Pair<Int, LocalDate>, TrainSchedule>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Int, LocalDate>, TrainSchedule>?) = size > 40
+    }
+
+    private fun rememberTrain(number: Int, date: LocalDate, s: TrainSchedule) = synchronized(trainCache) { trainCache[number to date] = s }
+
+    /** Última versão vista do horário (mostrada logo ao abrir, enquanto se atualiza). */
+    fun cachedTrain(number: Int, date: LocalDate): TrainSchedule? = synchronized(trainCache) { trainCache[number to date] }
 
     /** Passagens e horas previstas do LiveTagus nas paragens de um horário da Fertagus. */
     private fun applyLiveTagus(s: TrainSchedule, ft: LtTrain): TrainSchedule = s.copy(
@@ -243,15 +263,20 @@ class RailRepository(
         )
     }
 
-    /** Mercadorias e serviço numa estação (só a IP os tem). Lança erro se ambos falharem. */
+    /**
+     * Mercadorias, serviço e internacionais (Celta) numa estação: só a IP os tem, o horário GTFS
+     * da CP não. Lança erro se todos falharem.
+     */
     suspend fun freightAndService(nodeId: Long, from: LocalDateTime, hours: Long): StationBoard = coroutineScope {
         val to = from.plusHours(hours)
         val freight = async { firstNonEmptyOrError(InfraestruturasApi.FREIGHT_TYPES) { t -> ip.stationBoard(nodeId, from, to, t) } }
         val service = async { firstNonEmptyOrError(InfraestruturasApi.SERVICE_TYPES) { t -> ip.stationBoard(nodeId, from, to, t) } }
+        val intl = async { firstNonEmptyOrError(InfraestruturasApi.INTERNATIONAL_TYPES) { t -> ip.stationBoard(nodeId, from, to, t) } }
         val f = freight.await()
         val sv = service.await()
-        if (f.isFailure && sv.isFailure) throw f.exceptionOrNull()!!
-        val parts = listOfNotNull(f.getOrNull(), sv.getOrNull())
+        val i = intl.await()
+        if (f.isFailure && sv.isFailure && i.isFailure) throw f.exceptionOrNull()!!
+        val parts = listOfNotNull(f.getOrNull(), sv.getOrNull(), i.getOrNull())
         live.ensureStations()
         fun fix(id: Long?, fallback: String) = live.station(id)?.name ?: fallback
         StationBoard(

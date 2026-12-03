@@ -202,6 +202,22 @@ class SupabaseApi(baseUrl: String, private val key: String) {
             )
         }?.takeIf { it.daysObserved + it.daysCancelled > 0 }
 
+    private fun weekdays(rows: List<JsonObject>): List<pt.carril.app.data.model.WeekdayReliability> = rows.mapNotNull { o ->
+        pt.carril.app.data.model.WeekdayReliability(
+            dow = o.int("dow") ?: return@mapNotNull null,
+            runs = o.int("runs") ?: 0,
+            cancelled = o.int("cancelled") ?: 0,
+            onTimePct = o.double("on_time_pct"),
+            avgFinalDelay = o.int("avg_final_delay"),
+        )
+    }
+
+    suspend fun trainWeekdays(train: Int, days: Int = 90) =
+        weekdays(rpc("train_weekdays", buildJsonObject { put("p_train", train); put("p_days", days) }))
+
+    suspend fun routeWeekdays(a: String, b: String, days: Int = 90) =
+        weekdays(rpc("route_weekdays", buildJsonObject { put("p_a", a); put("p_b", b); put("p_days", days) }))
+
     suspend fun trainStationDelays(train: Int, days: Int = 30): List<StationDelay> =
         rpc("train_station_delays", buildJsonObject { put("p_train", train); put("p_days", days) }).mapNotNull { o ->
             StationDelay(

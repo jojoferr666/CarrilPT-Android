@@ -56,4 +56,21 @@ class JourneyPlannerTest {
         assertEquals(TransferStatus.TIGHT, transferStatus(0, null, 7 * 60, null, 300).first)
         assertEquals(TransferStatus.OK, transferStatus(0, 240, 57 * 60, null, 300).first)
     }
+
+    @Test fun internationalFromIp() {
+        val t = ipPlanTrip(421, listOf(
+            Triple("94-2006", "PORTO CAMPANHA", "23:30"),
+            Triple("94-9999", "Sem hora", null),
+            Triple("94-7005", "VALENCA", "00:50"),
+        ), mapOf("94-2006" to "Porto Campanhã"))!!
+        assertEquals("IN", t.category)
+        assertEquals("Porto Campanhã", t.stops.first().name)
+        assertEquals(2, t.stops.size)
+        assertEquals(86_400 + 50 * 60, t.stops.last().arr)
+        // Entra no planeador como outro comboio qualquer
+        val p = JourneyPlanner(listOf(PlanDay(today, listOf(t))))
+        val j = p.search("94-2006", "94-7005", serviceBase(today), serviceBase(today) + 2 * 86_400).single()
+        assertEquals("00:50", hm(j.arr))
+        assertTrue(ipPlanTrip(1, listOf(Triple("94-2006", "X", "10:00")), emptyMap()) == null)
+    }
 }

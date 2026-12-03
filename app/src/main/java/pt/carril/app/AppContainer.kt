@@ -25,12 +25,12 @@ class AppContainer(val context: Context) {
 
     private val liveApi = ComboiosLiveApi()
     val supabase = SupabaseApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
-    val timetable = TimetableRepository(supabase)
+    private val ipApi = InfraestruturasApi()
+    val timetable = TimetableRepository(supabase, ipApi)
     val contrib = pt.carril.app.data.repo.ContribRepository(
         pt.carril.app.data.remote.ContribApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY),
         settings,
     )
-    private val ipApi = InfraestruturasApi()
     private val web = TrainStatusWeb()
 
     val live = LiveRepository(liveApi, timetable, local, settings, context.cacheDir, appScope)

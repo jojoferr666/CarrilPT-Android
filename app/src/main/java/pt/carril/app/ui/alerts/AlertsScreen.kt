@@ -250,9 +250,22 @@ private fun CpAlertsWeb() {
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) { loading = true }
                         override fun onPageFinished(view: WebView?, url: String?) { loading = false }
+
+                        /** Só páginas da CP (https) ficam aqui; o resto abre no browser. */
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                            val uri = request?.url ?: return true
+                            val host = uri.host.orEmpty().lowercase()
+                            if (uri.scheme == "https" && (host == "cp.pt" || host.endsWith(".cp.pt"))) return false
+                            if (uri.scheme == "https" || uri.scheme == "http") {
+                                runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            }
+                            return true
+                        }
                     }
                     loadUrl(AlertsApi.CP_ALERTS_PAGE)
                 }

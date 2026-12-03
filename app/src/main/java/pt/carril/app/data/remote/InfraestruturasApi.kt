@@ -189,6 +189,8 @@ class InfraestruturasApi(private val baseUrl: String = BASE_URL) {
         /** Filtros "Todos de Mercadorias" e "Todos de Serviços" do site da IP (com variantes por segurança). */
         val FREIGHT_TYPES = listOf("MERCADORIAS")
         val SERVICE_TYPES = listOf("SERVIÇO", "SERVICO")
+        /** Celta (Porto–Vigo) e outros internacionais: não estão no horário GTFS da CP. */
+        val INTERNATIONAL_TYPES = listOf("INTERNACIONAL")
 
         private val lowerWords = setOf("de", "da", "do", "das", "dos", "e", "a", "o")
 

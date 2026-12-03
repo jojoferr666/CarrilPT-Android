@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -88,6 +90,8 @@ import kotlinx.coroutines.withContext
 import pt.carril.app.AppContainer
 import pt.carril.app.data.local.SavedJourney
 import pt.carril.app.data.model.ServiceCategory
+import androidx.compose.material.icons.outlined.Info
+import pt.carril.app.ui.components.InfoBanner
 import pt.carril.app.data.rail.Journey
 import pt.carril.app.data.rail.JourneyPlanner
 import pt.carril.app.data.rail.LISBON
@@ -143,7 +147,7 @@ enum class JourneySort(val label: String) {
 }
 
 /** Filtros: categorias (vazio = todas) e n.º de transbordos (3 = 3 ou mais; vazio = todos). */
-val JOURNEY_CATEGORIES = listOf("AP", "IC", "IR", "R", "U", "FT")
+val JOURNEY_CATEGORIES = listOf("AP", "IC", "IR", "R", "U", "FT", "IN")
 
 class JourneyResultsViewModel(
     private val c: AppContainer,
@@ -160,6 +164,8 @@ class JourneyResultsViewModel(
     var sort by mutableStateOf(JourneySort.NEAREST)
     var categories by mutableStateOf<Set<String>>(emptySet()); private set
     var transferCounts by mutableStateOf<Set<Int>>(emptySet())
+    /** A IP não respondeu: as viagens deste dia não incluem os internacionais (Celta). */
+    var intlUnavailable by mutableStateOf(false); private set
     var state by mutableStateOf<Load<List<Journey>>>(Load.Loading); private set
     val isToday: Boolean get() = date == TimeUtils.today()
     private var planner: JourneyPlanner? = null
@@ -175,7 +181,9 @@ class JourneyResultsViewModel(
                 if (isToday) c.timetable.refreshCancelled()
                 // a véspera entra nas pesquisas de hoje (comboios que ainda circulam depois da meia-noite)
                 val days = listOfNotNull(date.minusDays(1).takeIf { isToday }, date, date.plusDays(1))
-                val p = withContext(Dispatchers.Default) { JourneyPlanner(c.timetable.planDays(days)) }
+                val planDays = c.timetable.planDays(days)
+                intlUnavailable = planDays.any { it.date == date && it.intlUnavailable }
+                val p = withContext(Dispatchers.Default) { JourneyPlanner(planDays) }
                 planner = p
                 compute(p)
             }
@@ -257,7 +265,7 @@ fun JourneyResultsScreen(nav: AppNav, from: String, to: String, date: String, ti
                 FilterChip(selected = vm.timeMin != null, onClick = { showTime = true }, label = { Text("Hora") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null, Modifier.size(18.dp)) })
             }
             when (val s = vm.state) {
-                Load.Loading -> LoadingState(label = "A calcular as viagens…")
+                Load.Loading -> pt.carril.app.ui.components.SkeletonRows(header = false, rows = 6)
                 is Load.Error -> ErrorState(s.message, onRetry = vm::load)
                 is Load.Ok -> {
                     val list = vm.visible(s.value) { live.of(it) }
@@ -269,6 +277,9 @@ fun JourneyResultsScreen(nav: AppNav, from: String, to: String, date: String, ti
                         )
                     } else {
                         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (vm.intlUnavailable) item {
+                                InfoBanner("Sem o horário do Celta para este dia (a IP não respondeu). As viagens mostradas não incluem comboios internacionais.", icon = Icons.Outlined.Info)
+                            }
                             item {
                                 Text(
                                     "${list.size} viagens · transbordos com pelo menos ${settings.minTransferMin} min",
@@ -326,7 +337,7 @@ private fun FilterSheet(vm: JourneyResultsViewModel, onDismiss: () -> Unit) {
                     FilterChip(
                         selected = code in cats,
                         onClick = { cats = if (code in cats) cats - code else cats + code },
-                        label = { Text(if (code == "FT") "Fertagus" else code) },
+                        label = { Text(when (code) { "FT" -> "Fertagus"; "IN" -> "Internacional"; else -> code }) },
                         leadingIcon = { Box(Modifier.size(10.dp).background(cat.color, RoundedCornerShape(3.dp))) },
                     )
                 }
@@ -381,11 +392,20 @@ fun rememberLive(enabled: Boolean): LiveLookup {
 // ---------- Cartão de uma viagem ----------
 
 @Composable
-fun JourneyCard(j: Journey, live: LiveLookup?, minTransferMin: Int, note: String? = null, onClick: () -> Unit) {
+fun JourneyCard(j: Journey, live: LiveLookup?, minTransferMin: Int, note: String? = null, showRoute: Boolean = false, onClick: () -> Unit) {
     val ref = j.legs.first().serviceDate
     val lives = live?.all(j)
     val tr = transfers(j, lives, minTransferMin * 60)
     FlatCard(Modifier.fillMaxWidth(), onClick = onClick, contentPadding = PaddingValues(14.dp)) {
+        if (showRoute) {
+            Text(
+                "${j.legs.first().from.name} → ${j.legs.last().to.name}",
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(clock(j.dep, ref), style = MaterialTheme.typography.headlineSmall)
             Text(
@@ -595,7 +615,7 @@ fun JourneyDetailScreen(nav: AppNav, key: String) {
             }
             item {
                 Text(
-                    "Transbordos calculados com o horário planeado e um mínimo de ${settings.minTransferMin} min (Mais › Definições de percurso). " +
+                    "Transbordos calculados com o horário planeado e um mínimo de ${settings.minTransferMin} min (Mais › Definições › Percursos). " +
                         "A CarrilPT não vende bilhetes nem garante ligações.",
                     Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodySmall,
@@ -698,9 +718,16 @@ private fun LegCard(leg: Leg, live: LegLive?, ref: LocalDate, onTrain: () -> Uni
                 middle.forEach { StopRow(it, ref, delay, strong = false, first = false, last = false) }
             }
             if (middle.size > 2) {
-                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.padding(start = 64.dp)) {
-                    Text(if (expanded) "Esconder paragens" else "Mais ${middle.size} paragens")
-                    Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+                // A linha continua ao lado do botão, como na página do comboio.
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(56.dp))
+                    Box(Modifier.width(20.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                    }
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text(if (expanded) "Esconder paragens" else "Mais ${middle.size} paragens")
+                        Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -712,8 +739,8 @@ private fun LegCard(leg: Leg, live: LegLive?, ref: LocalDate, onTrain: () -> Uni
 private fun StopRow(s: LegStop, ref: LocalDate, delaySec: Int, strong: Boolean, first: Boolean, last: Boolean, livePlatform: String? = null) {
     val t = (if (first) s.dep else s.arr) ?: s.dep ?: s.arr ?: return
     val line = MaterialTheme.colorScheme.primary
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(56.dp)) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.width(56.dp).heightIn(min = 44.dp), verticalArrangement = Arrangement.Center) {
             Text(
                 clock(t, ref),
                 style = if (strong) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
@@ -722,8 +749,12 @@ private fun StopRow(s: LegStop, ref: LocalDate, delaySec: Int, strong: Boolean, 
             )
             if (delaySec > 60 && strong) Text(clock(t + delaySec, ref), style = MaterialTheme.typography.labelMedium, color = SmallDelay)
         }
-        Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
-            if (strong) Box(Modifier.size(12.dp).border(2.dp, line, CircleShape)) else Box(Modifier.size(6.dp).background(line, CircleShape))
+        // Linha contínua entre as paragens do troço (como na página do comboio).
+        Box(Modifier.width(20.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            if (!first) Box(Modifier.align(Alignment.TopCenter).width(2.dp).fillMaxHeight(0.5f).background(line))
+            if (!last) Box(Modifier.align(Alignment.BottomCenter).width(2.dp).fillMaxHeight(0.5f).background(line))
+            if (strong) Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.surfaceContainerLow, CircleShape).border(2.dp, line, CircleShape))
+            else Box(Modifier.size(8.dp).background(line, CircleShape))
         }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
@@ -773,7 +804,7 @@ private fun shareJourney(context: android.content.Context, j: Journey) {
     context.startActivity(android.content.Intent.createChooser(send, "Partilhar viagem"))
 }
 
-// ---------- Viagens guardadas (separador Viagens e Mais) ----------
+// ---------- Viagens guardadas (separador Viagens) ----------
 
 class SavedJourneysViewModel(private val c: AppContainer) : ViewModel() {
     /** Viagens cujo horário já não bate com o atual (chave → aviso). */
@@ -789,6 +820,8 @@ class SavedJourneysViewModel(private val c: AppContainer) : ViewModel() {
             val out = HashMap(changed)
             for (s in todo) {
                 for (leg in s.legs) {
+                    // Internacionais (Celta) vêm da IP, não do GTFS: não há horário do GTFS para comparar.
+                    if (leg.category == "IN") continue
                     val d = LocalDate.parse(leg.serviceDate)
                     val trip = runCatching { c.timetable.trip(leg.train, d) }.getOrNull()
                     val note = when {
@@ -830,17 +863,17 @@ fun SavedJourneysScreen(nav: AppNav, inTab: Boolean) {
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (inTab) {
                 item {
-                    OutlinedButton(
+                    Button(
                         onClick = { SearchModeRequest.mode.value = 2; MainTabs.select(Tabs.HOME) },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Planear uma viagem") }
+                    ) { Text("Planear viagem") }
                 }
             }
             if (followed != null) {
                 item { SectionLabel("A seguir agora") }
                 item {
                     val j = followed.toJourney()
-                    JourneyCard(j, live, settings.minTransferMin) { JourneyCache.put(j); nav.go(Routes.journey(j.key)) }
+                    JourneyCard(j, live, settings.minTransferMin, showRoute = true) { JourneyCache.put(j); nav.go(Routes.journey(j.key)) }
                 }
             }
             item {
@@ -865,7 +898,7 @@ fun SavedJourneysScreen(nav: AppNav, inTab: Boolean) {
                 val d = epochToLocal(j.dep).toLocalDate()
                 if (d != lastDate) { lastDate = d; item(key = "d$d$past") { SectionLabel(TimeUtils.niceDate(d)) } }
                 item(key = s.key) {
-                    JourneyCard(j, live.takeIf { !past }, settings.minTransferMin, note = vm.changed[s.key].takeIf { !past }) {
+                    JourneyCard(j, live.takeIf { !past }, settings.minTransferMin, note = vm.changed[s.key].takeIf { !past }, showRoute = true) {
                         JourneyCache.put(j); nav.go(Routes.journey(j.key))
                     }
                 }

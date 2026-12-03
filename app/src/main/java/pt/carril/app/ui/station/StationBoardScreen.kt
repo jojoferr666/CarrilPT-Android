@@ -6,6 +6,8 @@ import kotlinx.coroutines.async
 import pt.carril.app.data.model.VehicleStatus
 import pt.carril.app.data.repo.GtfsBoard
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -141,6 +143,16 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     init {
         viewModelScope.launch { c.local.recordStationSearch(code, name.value) }
         load()
+        viewModelScope.launch {
+            _result.collect { r -> if (r is Load.Ok && r.value.board != null) synchronized(boardCache) { boardCache[cacheKey()] = r.value } }
+        }
+    }
+
+    companion object {
+        /** Últimos quadros vistos nesta sessão da app. */
+        private val boardCache = object : LinkedHashMap<String, BoardResult>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BoardResult>?) = size > 20
+        }
     }
 
     private fun loadServices(d: LocalDate) {
@@ -193,9 +205,13 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     fun setTime(t: LocalTime?) { _time.value = t; _hours.value = windowHours; load() }
     fun more() { _hours.value = (_hours.value + windowHours).coerceAtMost(24); load() }
 
+    private fun cacheKey() = "$code|${_date.value}|${_time.value}|${_hours.value}"
+
     fun load() {
         job?.cancel()
-        _result.value = Load.Loading
+        // Abre logo com o último quadro visto (mesma estação, dia, hora e janela) e atualiza por cima.
+        val key = cacheKey()
+        _result.value = synchronized(boardCache) { boardCache[key] }?.let { Load.Ok(it) } ?: Load.Loading
         loadServices(_date.value)
         job = viewModelScope.launch {
             val now = TimeUtils.now().toLocalDateTime()
@@ -227,7 +243,7 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
                         BoardResult(
                             finish(GtfsBoard.merge(board, (extra as? Load.Ok)?.value)),
                             null,
-                            (extra as? Load.Error)?.let { "Mercadorias e serviço indisponíveis de momento (IP: ${it.message})." },
+                            (extra as? Load.Error)?.let { "Mercadorias, serviço e internacionais indisponíveis de momento (IP: ${it.message})." },
                         )
                     )
                     return@launch
@@ -330,7 +346,13 @@ fun StationBoardScreen(nav: AppNav, code: String) {
     val facilities by vm.facilities.collectAsStateWithLifecycle()
     val freightDay by vm.freightDay.collectAsStateWithLifecycle()
     LaunchedEffect(servicesTab, date) { if (servicesTab) vm.loadServicesTab() }
-    var groups by rememberSaveable { mutableStateOf(setOf(TrainGroup.PASSENGERS.name, TrainGroup.FREIGHT.name, TrainGroup.SERVICE.name)) }
+    var groups by rememberSaveable { mutableStateOf(setOf(TrainGroup.PASSENGERS.name, TrainGroup.FREIGHT.name, TrainGroup.SERVICE.name, INTL)) }
+    // Separadores pela ordem do ecrã: Serviços, Partidas, Chegadas, Todos (deslizar muda de separador).
+    val tabIndex = if (servicesTab) 0 else BoardDirection.entries.indexOf(direction) + 1
+    fun selectTab(i: Int) {
+        val k = i.coerceIn(0, BoardDirection.entries.size)
+        if (k == 0) servicesTab = true else { servicesTab = false; direction = BoardDirection.entries[k - 1] }
+    }
     var showDate by rememberSaveable { mutableStateOf(false) }
     var showTime by rememberSaveable { mutableStateOf(false) }
 
@@ -355,7 +377,17 @@ fun StationBoardScreen(nav: AppNav, code: String) {
             IconButton(onClick = { vm.load() }) { Icon(Icons.Outlined.Refresh, "Atualizar") }
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).pointerInput(tabIndex) {
+                var dx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dx = 0f },
+                    onDragEnd = { if (dx < -SWIPE_PX) selectTab(tabIndex + 1) else if (dx > SWIPE_PX) selectTab(tabIndex - 1) },
+                    onDragCancel = { dx = 0f },
+                ) { _, d -> dx += d }
+            },
+            contentPadding = PaddingValues(bottom = 32.dp),
+        ) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     // "Serviços" primeiro, depois partidas, chegadas e ambos.
@@ -393,6 +425,11 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                                 label = { Text(g.label) },
                             )
                         }
+                        FilterChip(
+                            selected = INTL in groups,
+                            onClick = { groups = if (INTL in groups) groups - INTL else groups + INTL },
+                            label = { Text("Internacional") },
+                        )
                     }
                     Spacer(Modifier.height(4.dp))
                 }
@@ -410,7 +447,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
             }
 
             when (val r = result) {
-                is Load.Loading -> item { LoadingState(label = "A carregar quadro…") }
+                is Load.Loading -> item { pt.carril.app.ui.components.SkeletonRows(header = false, rows = 9) }
                 is Load.Error -> item { ErrorState(r.message, onRetry = { vm.load() }) }
                 is Load.Ok -> {
                     val board = r.value.board
@@ -423,7 +460,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                             BoardDirection.DEPARTURES -> board.departures.map { BoardItem(it, true) }
                             BoardDirection.ARRIVALS -> board.arrivals.map { BoardItem(it, false) }
                             BoardDirection.ALL -> mergeArrivalsDepartures(board.departures, board.arrivals)
-                        }.filter { it.entry.category.group.name in groups }
+                        }.filter { if (it.entry.category == ServiceCategory.INTERNACIONAL) INTL in groups else it.entry.category.group.name in groups }
 
                         if (entries.isEmpty()) {
                             item {
@@ -482,6 +519,10 @@ fun StationBoardScreen(nav: AppNav, code: String) {
     if (showDate) DatePickerSheet(date, onDismiss = { showDate = false }, onPick = { vm.setDate(it) })
     if (showTime) TimePickerDialog(time ?: LocalTime.now(TimeUtils.Lisbon), onDismiss = { showTime = false }, onPick = { vm.setTime(it) })
 }
+
+/** Filtro "Internacional" (Celta): é de passageiros, mas tem o seu próprio filtro. */
+private const val INTL = "INTERNACIONAL"
+private const val SWIPE_PX = 120f
 
 /** "24-11-2026" -> "2026-11-24" */
 private fun ipDateToIso(d: String): String? {

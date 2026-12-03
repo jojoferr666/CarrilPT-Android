@@ -28,6 +28,25 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.10
+
+> **Atualizar o Supabase:** corre `supabase/06_limpeza.sql` no SQL Editor (depois do 01 a 05; pode ser corrido de novo).
+
+- **Celta (Porto–Vigo)** e outros internacionais: aparecem nas partidas e chegadas das estações (vêm da IP, porque o horário GTFS da CP não os tem), com o novo filtro **Internacional**. Entram também no **planeador de viagens** (até Valença ou até onde a IP indicar), com o filtro "Internacional". Se um dia o GTFS os incluir, a app passa a usar o GTFS sem pedir nada à IP.
+- **Fiabilidade da Fertagus e do Celta**: o Supabase pede o LiveTagus de 2 em 2 minutos e guarda o atraso da Fertagus em cada estação; o atraso do Celta vem da lista do comboios.live que já era pedida a cada minuto. O resumo noturno passa a incluir as categorias FT e IN.
+- **Fiabilidade por dia da semana** na página do comboio e no detalhe de cada rota: só os dias em que o comboio circula e com pelo menos 3 viagens observadas; os feriados nacionais contam como domingo.
+- **Carregamento mais rápido**: as páginas abrem com um esqueleto e enchem-se à medida que os dados chegam; as paragens de um comboio aparecem sem esperar pela IP (que tem no máximo 8 s); comboios e quadros já vistos abrem logo com a última versão e atualizam por cima. As ações do contribuidor aparecem de imediato (e são desfeitas se o pedido falhar).
+- **Início**: o modo de pesquisa escolhido fica preenchido na cor da app; atalhos **Recentes** em Comboio, Estação e Percurso; títulos "Pesquisar", "Agora na rede" e "Alertas" maiores. Saem "Favoritos" e "mais pesquisados" do Início (os favoritos continuam em Mais → Favoritos).
+- **Mapa**: o "i" da atribuição passa para o canto inferior direito.
+- **Viagens**: botão "Planear viagem" na cor da app; cada viagem guardada mostra origem → destino; no detalhe, as paragens de cada troço ficam ligadas por uma linha contínua.
+- **Definições → Percursos**: os tempos de transbordo e os avisos ao seguir uma viagem passaram de Mais para as Definições.
+- **Comboio**: interruptor "Mostrar estações sem paragem".
+- **Estação**: desliza para a esquerda/direita para mudar entre Serviços, Partidas, Chegadas e Todos.
+- **Material circulante**: resumo das unidades em serviço, barra por família, cartões por família com o desenho (tocar filtra a lista) e o desenho de cada unidade nas listas. A pesquisa, "Em serviço agora" e "Vistas recentemente" ficam como estavam.
+- **Base de dados**: o registo das tarefas do cron fica só 7 dias (era a tabela que mais crescia); o tempo real em bruto fica 90 dias (o atraso por estação na página do comboio passa a usar 90 dias).
+- **Segurança**: a sessão do contribuidor fica cifrada (Android Keystore) e fora das cópias de segurança; limites de tamanho nas unidades, no modelo e nas ocorrências (também na base de dados); cada contribuidor só altera ou apaga o que publicou; as notificações só podem abrir ecrãs de viagem; na vista dos avisos da CP, links para fora do site da CP abrem no browser.
+- **Privacidade e termos**: política de privacidade completa (`docs/privacidade.html`) e termos de utilização (`docs/termos.html`) para publicar no GitHub Pages, e ecrã novo **Mais → Termos de utilização**. Saiu o servidor Overpass maps.mail.ru. As viagens guardadas com mais de 30 dias são apagadas ao abrir a app.
+
 ### Novidades da versão 1.9
 
 - **Percurso** (Início → Pesquisar → Percurso): estação de origem e de destino (com botão de inverter), dia e "Partir depois das" (por defeito agora; num dia futuro, todo o dia). Só mostra comboios de passageiros.
@@ -254,11 +273,12 @@ cruzamentos previstos, suprimidos do dia e métricas de fiabilidade. O plano gr�
    (com *Auto Confirm User*) e regista o UID com o `insert into carril_contributors …` (ver "Novidades da versão 1.6").
 9. **Arquivo do trainstatus e percursos.** Corre `supabase/04_trainstatus.sql` e `supabase/05_percursos.sql`
    (pela ordem; ambos podem ser corridos de novo).
+10. **Limpeza, Fertagus, Celta e dias da semana.** Corre `supabase/06_limpeza.sql` (pode ser corrido de novo).
 
 **Notas.** O `local.properties` não vai para o GitHub (está no `.gitignore`). O build do GitHub
 Actions usa os segredos `SUPABASE_URL`/`SUPABASE_ANON_KEY`. Os projetos grátis do Supabase podem ser
 pausados após 1 semana sem atividade: se isso acontecer, reativa-o no painel. Os eventos em bruto ficam
-120 dias; o resumo diário fica para sempre (é pequeno).
+90 dias; o resumo diário fica para sempre (é pequeno); o registo do cron fica 7 dias.
 
 **Voltar atrás.** Na app: *Definições → Tempo real → Só comboios.live*. Para parar a recolha:
 `select cron.unschedule(jobname) from cron.job where jobname like 'carril-%';`. Para exportar as
@@ -317,8 +337,13 @@ No ecrã de um comboio em circulação, toca em **Notificar** (ou no sino). A ap
 
 Edita `app/src/main/java/pt/carril/app/Config.kt`:
 
-- `CONTACT_EMAIL` — o teu email (ecrã Contacto);
-- `REPO_URL` — o endereço do teu repositório.
+- `CONTACT_EMAIL` — o teu email (ecrã Contacto e privacidade);
+- `REPO_URL` — o endereço do teu repositório;
+- `PRIVACY_URL` e `TERMS_URL` — onde publicaste `docs/privacidade.html` e `docs/termos.html`.
+
+Em `docs/privacidade.html` e `docs/termos.html`, troca os campos assinalados (`[O teu nome]`, `[o-teu-email@exemplo.pt]`)
+e publica a pasta `docs` no GitHub Pages (*Settings → Pages → Branch: main, pasta /docs*). O endereço da política de
+privacidade é o que a Play Store pede.
 
 Para a Play Store, cria uma keystore própria e configura `signingConfig` em `app/build.gradle.kts`.
 

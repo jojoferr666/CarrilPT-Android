@@ -166,8 +166,14 @@ class RouteTrainsViewModel(private val c: AppContainer, private val a: String, p
     val days: StateFlow<Int> = _days.asStateFlow()
     private val _data = MutableStateFlow<Load<List<RouteTrain>>>(Load.Loading)
     val data: StateFlow<Load<List<RouteTrain>>> = _data.asStateFlow()
+    private val _weekdays = MutableStateFlow<List<pt.carril.app.data.model.WeekdayReliability>?>(null)
+    /** Por dia da semana (sempre 90 dias, independente do filtro de dias). */
+    val weekdays: StateFlow<List<pt.carril.app.data.model.WeekdayReliability>?> = _weekdays.asStateFlow()
 
-    init { load() }
+    init {
+        load()
+        viewModelScope.launch { _weekdays.value = runCatching { c.timetable.routeWeekdays(a, b) }.getOrDefault(emptyList()) }
+    }
 
     fun setDays(d: Int) { _days.value = d; load() }
 
@@ -184,8 +190,16 @@ fun RouteTrainsScreen(nav: AppNav, a: String, b: String, name: String) {
     val vm = appViewModel(key = "route-$a-$b") { RouteTrainsViewModel(it, a, b) }
     val days by vm.days.collectAsStateWithLifecycle()
     val data by vm.data.collectAsStateWithLifecycle()
+    val weekdays by vm.weekdays.collectAsStateWithLifecycle()
     ScreenScaffold(title = name, subtitle = "Pontualidade de cada comboio", onBack = nav::back) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 32.dp)) {
+            weekdays?.let { w ->
+                item {
+                    pt.carril.app.ui.components.FlatCard(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+                        pt.carril.app.ui.components.WeekdayBars(w)
+                    }
+                }
+            }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf(7, 30, 90)) { d -> FilterChip(selected = days == d, onClick = { vm.setDays(d) }, label = { Text("$d dias") }) }

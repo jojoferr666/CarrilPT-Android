@@ -59,6 +59,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,6 +100,7 @@ import pt.carril.app.data.rail.TrainPath
 import pt.carril.app.data.rail.TrainRouter
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.maplibre.android.geometry.LatLng
 import pt.carril.app.AppContainer
@@ -208,6 +210,9 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
     private val _reliability = MutableStateFlow<Pair<TrainReliability?, List<StationDelay>>?>(null)
     /** Fiabilidade nos últimos 30 dias (null = a carregar / sem Supabase). */
     val reliability: StateFlow<Pair<TrainReliability?, List<StationDelay>>?> = _reliability.asStateFlow()
+    private val _weekdays = MutableStateFlow<List<pt.carril.app.data.model.WeekdayReliability>>(emptyList())
+    /** Pontualidade por dia da semana (últimos 90 dias). */
+    val weekdays: StateFlow<List<pt.carril.app.data.model.WeekdayReliability>> = _weekdays.asStateFlow()
 
     fun loadCrossings(schedule: TrainSchedule, fromIndex: Int) {
         if (predictsCrossings) { loadCandidates(force = true); return }
@@ -257,27 +262,62 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
     /** Unidades que fizeram este comboio, guardadas no Supabase (CarrilPT e trainstatus). */
     val publicHistory: StateFlow<List<pt.carril.app.data.remote.UnitContribution>> = _publicHistory.asStateFlow()
 
+    private val _contribError = MutableStateFlow<String?>(null)
+    /** Falha ao gravar uma contribuição (a alteração mostrada logo é desfeita). */
+    val contribError: StateFlow<String?> = _contribError.asStateFlow()
+    fun clearContribError() { _contribError.value = null }
+
+    /**
+     * Ações do contribuidor mostradas logo (otimistas): o ecrã muda de imediato e o pedido segue
+     * em segundo plano; se falhar, volta ao que estava e aparece o erro. Os dados inválidos são
+     * recusados antes de mudar o ecrã (a mensagem aparece no próprio diálogo).
+     */
     suspend fun saveUnits(model: pt.carril.app.data.model.TrainModel?, units: List<String>) {
+        pt.carril.app.data.repo.ContribRepository.validateUnits(units, model?.name)
         val d = _date.value
         val dep = ((_schedule.value as? Load.Ok)?.value as? TrainSchedule)?.departure?.take(5)
-        c.contrib.setUnits(number, d, units, model?.name, dep)
-        loadContrib(d, force = true)
+        val before = _carrilUnit.value
+        _carrilUnit.value = d to pt.carril.app.data.remote.UnitContribution(number, d, units, model?.name, c.settings.current.contributorName, dep)
+        viewModelScope.launch {
+            runCatching { c.contrib.setUnits(number, d, units, model?.name, dep) }
+                .onSuccess { loadContrib(d, force = true) }
+                .onFailure { _carrilUnit.value = before; _contribError.value = "Não foi possível guardar a unidade: ${it.message}" }
+        }
     }
 
     suspend fun deleteUnits() {
         val d = _date.value
-        c.contrib.deleteUnits(number, d)
-        loadContrib(d, force = true)
+        val before = _carrilUnit.value
+        _carrilUnit.value = d to null
+        viewModelScope.launch {
+            runCatching { c.contrib.deleteUnits(number, d) }
+                .onSuccess { loadContrib(d, force = true) }
+                .onFailure { _carrilUnit.value = before; _contribError.value = "Não foi possível apagar a unidade: ${it.message}" }
+        }
     }
 
     suspend fun addOccurrence(text: String, train: Int?, station: String?) {
-        c.contrib.addOccurrence(text, train, station)
-        loadContrib(_date.value)
+        pt.carril.app.data.repo.ContribRepository.validateOccurrence(text)
+        val before = _carrilOcc.value
+        if (train == number) {
+            val now = java.time.OffsetDateTime.now(TimeUtils.Lisbon).toString()
+            _carrilOcc.value = listOf(pt.carril.app.data.remote.CarrilOccurrence(-System.currentTimeMillis(), now, train, station, text.trim(), c.settings.current.contributorName)) + before
+        }
+        viewModelScope.launch {
+            runCatching { c.contrib.addOccurrence(text, train, station) }
+                .onSuccess { loadContrib(_date.value) }
+                .onFailure { _carrilOcc.value = before; _contribError.value = "Não foi possível publicar a ocorrência: ${it.message}" }
+        }
     }
 
-    fun deleteOccurrence(id: Long) = viewModelScope.launch {
-        runCatching { c.contrib.deleteOccurrence(id) }
-        loadContrib(_date.value)
+    fun deleteOccurrence(id: Long) {
+        val before = _carrilOcc.value
+        _carrilOcc.value = before.filter { it.id != id }
+        viewModelScope.launch {
+            runCatching { c.contrib.deleteOccurrence(id) }
+                .onSuccess { loadContrib(_date.value) }
+                .onFailure { _carrilOcc.value = before; _contribError.value = "Não foi possível apagar a ocorrência: ${it.message}" }
+        }
     }
 
     private val _tsUnit = MutableStateFlow<Pair<LocalDate, String?>?>(null)
@@ -422,11 +462,18 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
 
     fun load(silent: Boolean = false) {
         job?.cancel()
-        if (!silent || _schedule.value !is Load.Ok) _schedule.value = Load.Loading
         val d = _date.value
+        // Abre logo com a última versão vista (se houver) e atualiza por cima.
+        if (!silent || _schedule.value !is Load.Ok) _schedule.value = c.rail.cachedTrain(number, d)?.let { Load.Ok(it) } ?: Load.Loading
         job = viewModelScope.launch {
-            val result = loadCatching { c.rail.train(number, d) }
-            if (!(silent && result is Load.Error)) _schedule.value = result
+            val result = loadCatching {
+                c.rail.train(number, d) { partial ->
+                    // Paragens do horário sem esperar pela IP (só se ainda não há nada no ecrã).
+                    if (_schedule.value !is Load.Ok) _schedule.value = Load.Ok(partial)
+                }
+            }
+            // Com algo já no ecrã, um erro de atualização não o apaga.
+            if (!(result is Load.Error && _schedule.value is Load.Ok)) _schedule.value = result
         }
         if (!silent && _tsUnit.value?.first != d) viewModelScope.launch {
             val u = c.rail.contributedUnit(number, d)
@@ -452,13 +499,14 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
             viewModelScope.launch {
                 val g = c.timetable.trip(number, d)
                 _gtfs.value = g
-                // Fiabilidade só para comboios de passageiros da CP: sem Fertagus (não é recolhida)
-                // e sem mercadorias/serviço (não estão no GTFS, ou seja, g == null).
-                val fertagus = g?.category == ServiceCategory.FERTAGUS || c.live.ftTrains.value.containsKey(number)
-                if (_reliability.value == null && !fertagus && g != null && g.category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS) {
-                    val r = runCatching { c.timetable.trainReliability(number) }.getOrNull()
-                    val s = runCatching { c.timetable.trainStationDelays(number) }.getOrDefault(emptyList())
-                    _reliability.value = r to s
+                // Fiabilidade dos comboios de passageiros: CP, Fertagus e internacionais (Celta, que
+                // não está no GTFS: g == null). Mercadorias e serviço ficam de fora no ecrã.
+                if (_reliability.value == null && (g == null || g.category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS)) {
+                    val r = async { runCatching { c.timetable.trainReliability(number) }.getOrNull() }
+                    val s = async { runCatching { c.timetable.trainStationDelays(number) }.getOrDefault(emptyList()) }
+                    val w = async { runCatching { c.timetable.trainWeekdays(number) }.getOrDefault(emptyList()) }
+                    _reliability.value = r.await() to s.await()
+                    _weekdays.value = w.await()
                 }
             }
             loadCandidates(force = true)
@@ -483,6 +531,12 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val crossings by vm.crossings.collectAsStateWithLifecycle()
     val gtfs by vm.gtfs.collectAsStateWithLifecycle()
     val reliability by vm.reliability.collectAsStateWithLifecycle()
+    val weekdays by vm.weekdays.collectAsStateWithLifecycle()
+    val contribError by vm.contribError.collectAsStateWithLifecycle()
+    val toastContext = LocalContext.current
+    LaunchedEffect(contribError) {
+        contribError?.let { android.widget.Toast.makeText(toastContext, it, android.widget.Toast.LENGTH_LONG).show(); vm.clearContribError() }
+    }
     val path by vm.path.collectAsStateWithLifecycle()
     val railGraph by vm.railGraph.collectAsStateWithLifecycle()
     val allLive by vm.allVehicles.collectAsStateWithLifecycle()
@@ -498,6 +552,8 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val settings = LocalSettings.current
     val context = LocalContext.current
     var showDate by rememberSaveable { mutableStateOf(false) }
+    // Estações onde o comboio passa sem parar (calculadas pela rede ferroviária).
+    var showPassing by rememberSaveable { mutableStateOf(true) }
 
     // "isToday" = esta data é a do comboio que circula agora (pode ser ontem, se passar a meia-noite).
     val isToday = date == runningDate
@@ -602,7 +658,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                         }
                     }
                     liveVehicle != null -> LiveOnlyHeader(liveVehicle)
-                    schedule is Load.Loading -> LoadingState(label = "A obter horário…")
+                    schedule is Load.Loading -> pt.carril.app.ui.components.SkeletonRows(contentInset = false)
                     schedule is Load.Error -> {
                         ErrorState((schedule as Load.Error).message, onRetry = { vm.load() })
                     }
@@ -733,6 +789,15 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                         caption = "${sched.stops.size} estações · horário da Infraestruturas de Portugal",
                     )
                 }
+                if (path?.passing?.any { it.isNotEmpty() } == true) item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { showPassing = !showPassing }.padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Mostrar estações sem paragem", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.Switch(checked = showPassing, onCheckedChange = { showPassing = it })
+                    }
+                }
                 item {
                     CrossingsHeader(
                         state = crossings,
@@ -792,7 +857,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     }
                     if (i == sched.stops.lastIndex) return@forEachIndexed
                     // Troço i → i+1: estações onde passa sem parar e, se for o caso, o comboio em andamento.
-                    val passing = path?.passing?.get(i).orEmpty()
+                    val passing = if (showPassing) path?.passing?.get(i).orEmpty() else emptyList()
                     val segmentDone = sched.stops[i + 1].passed ||
                         (isToday && liveVehicle != null && (i + 1 <= lastDone || (stoppedAt != null && i < stoppedAt)))
                     val nextName = sched.stops[i + 1].name
@@ -827,7 +892,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
             reliability?.takeIf { category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS }?.let { (rel, perStation) ->
                 item {
                     SectionHeader("Fiabilidade", caption = "Últimos 30 dias · dados recolhidos pelo CarrilPT")
-                    ReliabilityCard(rel, perStation)
+                    ReliabilityCard(rel, perStation, weekdays)
                 }
             }
 
@@ -1422,7 +1487,7 @@ private fun RouteLegend(modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDelay>) {
+private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDelay>, weekdays: List<pt.carril.app.data.model.WeekdayReliability>) {
     FlatCard(Modifier.fillMaxWidth()) {
         if (rel == null || rel.daysObserved == 0) {
             Text(
@@ -1431,6 +1496,10 @@ private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDela
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (weekdays.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                pt.carril.app.ui.components.WeekdayBars(weekdays)
+            }
             return@FlatCard
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1448,10 +1517,12 @@ private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDela
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(14.dp))
+        pt.carril.app.ui.components.WeekdayBars(weekdays)
         val worst = perStation.filter { it.samples >= 3 && (it.avgDelay ?: 0) > 60 }.sortedByDescending { it.avgDelay }.take(3)
         if (worst.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Text("Onde mais atrasa", style = MaterialTheme.typography.labelLarge)
+            Text("Onde mais atrasa (90 dias)", style = MaterialTheme.typography.labelLarge)
             worst.forEach { st ->
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Text(st.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))

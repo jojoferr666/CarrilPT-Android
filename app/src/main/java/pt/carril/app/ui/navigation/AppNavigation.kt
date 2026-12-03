@@ -178,6 +178,7 @@ fun CarrilNavHost() {
             composable(Routes.SETTINGS) { SettingsScreen(nav) }
             composable(Routes.ABOUT) { AboutScreen(nav) }
             composable(Routes.PRIVACY) { PrivacyScreen(nav) }
+            composable(Routes.TERMS) { pt.carril.app.ui.more.TermsScreen(nav) }
             composable(Routes.CONTACT) { ContactScreen(nav) }
             composable(Routes.ALERTS) { AlertsScreen(nav) }
             composable(Routes.RELIABILITY) { pt.carril.app.ui.lists.ReliabilityScreen(nav) }

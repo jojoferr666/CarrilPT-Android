@@ -62,6 +62,14 @@ data class Settings(
  */
 class SettingsStore(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    /**
+     * Sessão do contribuidor num ficheiro à parte: fica fora das cópias de segurança
+     * (res/xml/backup_rules.xml e data_extraction_rules.xml) e os tokens vão cifrados ([SecretBox]).
+     */
+    private val sessionPrefs: SharedPreferences = context.getSharedPreferences(SESSION_FILE, Context.MODE_PRIVATE)
+
+    init { migrateSession() }
+
     private val _settings = MutableStateFlow(read())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
@@ -72,8 +80,8 @@ class SettingsStore(context: Context) {
         accent = prefs.getString(K_ACCENT, null)?.let { runCatching { AccentColor.valueOf(it) }.getOrNull() } ?: AccentColor.TEAL,
         includeFertagus = prefs.getBoolean(K_FERTAGUS, true),
         refreshSeconds = prefs.getInt(K_REFRESH, 10).coerceIn(5, 60),
-        contributorName = prefs.getString(K_NAME, null)?.takeIf { prefs.getString(K_TOKEN_REFRESH, null) != null },
-        contributorEmail = prefs.getString(K_EMAIL, null),
+        contributorName = sessionPrefs.getString(K_NAME, null)?.takeIf { sessionPrefs.getString(K_TOKEN_REFRESH, null) != null },
+        contributorEmail = sessionPrefs.getString(K_EMAIL, null),
         showTrainLabels = prefs.getBoolean(K_LABELS, true),
         showRailLines = prefs.getBoolean(K_RAIL, true),
         smoothMarkers = prefs.getBoolean(K_SMOOTH, true),
@@ -118,27 +126,53 @@ class SettingsStore(context: Context) {
     fun setTripAlertDeparture(v: Boolean) = edit { putBoolean(K_TRIP_DEP, v) }
     fun setTripAlertTransfer(v: Boolean) = edit { putBoolean(K_TRIP_TRANSFER, v) }
 
-    /** Sessão do contribuidor CarrilPT (tokens do Supabase Auth, só neste dispositivo). */
+    /** Sessão do contribuidor CarrilPT (tokens do Supabase Auth, só neste dispositivo, cifrados). */
     fun session(): pt.carril.app.data.remote.ContribSession? {
-        val access = prefs.getString(K_ACCESS, null) ?: return null
-        val refresh = prefs.getString(K_TOKEN_REFRESH, null) ?: return null
-        return pt.carril.app.data.remote.ContribSession(access, refresh, prefs.getLong(K_EXPIRES, 0), prefs.getString(K_EMAIL, null))
+        val access = sessionPrefs.getString(K_ACCESS, null)?.let(SecretBox::decrypt) ?: return null
+        val refresh = sessionPrefs.getString(K_TOKEN_REFRESH, null)?.let(SecretBox::decrypt) ?: return null
+        return pt.carril.app.data.remote.ContribSession(access, refresh, sessionPrefs.getLong(K_EXPIRES, 0), sessionPrefs.getString(K_EMAIL, null))
     }
 
-    fun setSession(session: pt.carril.app.data.remote.ContribSession?, name: String? = current.contributorName) = edit {
-        remove(K_CODE) // código local antigo (versões ≤ 1.5)
-        if (session == null) {
-            remove(K_ACCESS); remove(K_TOKEN_REFRESH); remove(K_EXPIRES); remove(K_NAME)
-        } else {
-            putString(K_ACCESS, session.accessToken)
-            putString(K_TOKEN_REFRESH, session.refreshToken)
-            putLong(K_EXPIRES, session.expiresAt)
-            session.email?.let { putString(K_EMAIL, it) }
-            if (name.isNullOrBlank()) remove(K_NAME) else putString(K_NAME, name.trim())
+    fun setSession(session: pt.carril.app.data.remote.ContribSession?, name: String? = current.contributorName) {
+        sessionPrefs.edit().apply {
+            if (session == null) {
+                remove(K_ACCESS); remove(K_TOKEN_REFRESH); remove(K_EXPIRES); remove(K_NAME)
+            } else {
+                putString(K_ACCESS, SecretBox.encrypt(session.accessToken))
+                putString(K_TOKEN_REFRESH, SecretBox.encrypt(session.refreshToken))
+                putLong(K_EXPIRES, session.expiresAt)
+                session.email?.let { putString(K_EMAIL, it) }
+                if (name.isNullOrBlank()) remove(K_NAME) else putString(K_NAME, name.trim())
+            }
+        }.commit()
+        _settings.value = read()
+    }
+
+    /** Versões ≤ 1.9 guardavam a sessão em claro nas definições: passa-a para o ficheiro cifrado. */
+    private fun migrateSession() {
+        if (!prefs.contains(K_TOKEN_REFRESH) && !prefs.contains(K_ACCESS) && !prefs.contains(K_NAME) && !prefs.contains(K_EMAIL) && !prefs.contains(K_CODE)) return
+        val access = prefs.getString(K_ACCESS, null)
+        val refresh = prefs.getString(K_TOKEN_REFRESH, null)
+        val name = prefs.getString(K_NAME, null)
+        val email = prefs.getString(K_EMAIL, null)
+        val expires = prefs.getLong(K_EXPIRES, 0)
+        runCatching {
+            sessionPrefs.edit().apply {
+                email?.let { putString(K_EMAIL, it) }
+                if (access != null && refresh != null) {
+                    putString(K_ACCESS, SecretBox.encrypt(access))
+                    putString(K_TOKEN_REFRESH, SecretBox.encrypt(refresh))
+                    putLong(K_EXPIRES, expires)
+                    name?.let { putString(K_NAME, it) }
+                }
+            }.commit()
         }
+        prefs.edit().remove(K_ACCESS).remove(K_TOKEN_REFRESH).remove(K_EXPIRES).remove(K_NAME).remove(K_EMAIL).remove(K_CODE).commit()
     }
 
     private companion object {
+        /** Também em res/xml/backup_rules.xml e data_extraction_rules.xml. */
+        const val SESSION_FILE = "contrib_session"
         const val K_THEME = "theme"
         const val K_ACCENT = "accent"
         const val K_FERTAGUS = "fertagus"

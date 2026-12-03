@@ -146,6 +146,21 @@ private fun UnitImage(unit: FleetUnit, onClick: (() -> Unit)?) {
     }
 }
 
+/** Desenho lateral de um modelo, à altura [height] (sem nome nem número). Nada se não houver desenho. */
+@Composable
+fun UnitDrawing(model: pt.carril.app.data.model.TrainModel, height: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val res = trainImageRes(model.image) ?: return
+    val bitmap: ImageBitmap = ImageBitmap.imageResource(res)
+    val aspect = bitmap.width.toFloat() / bitmap.height.toFloat()
+    Image(
+        bitmap = bitmap,
+        contentDescription = model.name,
+        contentScale = ContentScale.FillHeight,
+        filterQuality = FilterQuality.High,
+        modifier = modifier.height(height).width(height * aspect),
+    )
+}
+
 /** Mantido por compatibilidade com ecrãs que só passam a lista de unidades. */
 @Composable
 fun CompositionSection(

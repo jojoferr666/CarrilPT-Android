@@ -1,6 +1,9 @@
 package pt.carril.app.ui.lists
 
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -120,14 +123,32 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
         runCatching { c.contrib.occurrences() }.onSuccess { _carril.value = it }
     }
 
+    private val _error = MutableStateFlow<String?>(null)
+    /** Falha ao gravar (a alteração mostrada logo é desfeita). */
+    val error: StateFlow<String?> = _error.asStateFlow()
+    fun clearError() { _error.value = null }
+
+    /** Otimista: aparece logo na lista; se o pedido falhar, sai e mostra o erro. */
     suspend fun addOccurrence(text: String, train: Int?, station: String?) {
-        c.contrib.addOccurrence(text, train, station)
-        refreshCarril()
+        pt.carril.app.data.repo.ContribRepository.validateOccurrence(text)
+        val before = _carril.value
+        val now = java.time.OffsetDateTime.now(TimeUtils.Lisbon).toString()
+        _carril.value = listOf(pt.carril.app.data.remote.CarrilOccurrence(-System.currentTimeMillis(), now, train, station, text.trim(), c.settings.current.contributorName)) + before
+        viewModelScope.launch {
+            runCatching { c.contrib.addOccurrence(text, train, station) }
+                .onSuccess { refreshCarril() }
+                .onFailure { _carril.value = before; _error.value = "Não foi possível publicar a ocorrência: ${it.message}" }
+        }
     }
 
-    fun deleteOccurrence(id: Long) = viewModelScope.launch {
-        runCatching { c.contrib.deleteOccurrence(id) }
-        refreshCarril()
+    fun deleteOccurrence(id: Long) {
+        val before = _carril.value
+        _carril.value = before.filter { it.id != id }
+        viewModelScope.launch {
+            runCatching { c.contrib.deleteOccurrence(id) }
+                .onSuccess { refreshCarril() }
+                .onFailure { _carril.value = before; _error.value = "Não foi possível apagar a ocorrência: ${it.message}" }
+        }
     }
 }
 
@@ -135,6 +156,11 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
 @Composable
 fun OccurrencesScreen(nav: AppNav) {
     val vm = appViewModel { CommunityViewModel(it) }
+    val saveError by vm.error.collectAsStateWithLifecycle()
+    val toastContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(saveError) {
+        saveError?.let { android.widget.Toast.makeText(toastContext, it, android.widget.Toast.LENGTH_LONG).show(); vm.clearError() }
+    }
     val web by vm.web.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val carril by vm.carril.collectAsStateWithLifecycle()
@@ -228,6 +254,14 @@ fun RollingStockScreen(nav: AppNav) {
             .sortedByDescending { it.second }
     }
 
+    // Famílias em serviço agora (por modelo), da maior para a menor.
+    val families = remember(inService) {
+        inService.groupBy { (u, v) -> pt.carril.app.data.model.FleetCatalog.identify(u, v.agencyId).model }
+            .map { (model, list) -> Family(model, list.size, list.first().second.category.color) }
+            .sortedByDescending { it.count }
+    }
+    var family by rememberSaveable { mutableStateOf<String?>(null) }
+
     ScreenScaffold(title = "Material circulante", subtitle = "Unidades em serviço e histórico", onBack = nav::back) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             OutlinedTextField(
@@ -252,8 +286,23 @@ fun RollingStockScreen(nav: AppNav) {
                         RowDivider(56.dp)
                     }
                 }
-                val filteredService = inService.filter { key.isEmpty() || unitKey(it.first).startsWith(key) }
-                item { Header("Em serviço agora (${filteredService.size})") }
+                if (key.isEmpty() && inService.isNotEmpty()) {
+                    item {
+                        FleetHero(
+                            units = inService.size,
+                            trains = inService.map { it.second.trainNumber }.distinct().size,
+                            families = families,
+                        )
+                    }
+                    item {
+                        FamilyCards(families, selected = family, onSelect = { family = if (family == it) null else it })
+                    }
+                }
+                val filteredService = inService.filter { (u, v) ->
+                    (key.isEmpty() || unitKey(u).startsWith(key)) &&
+                        (family == null || pt.carril.app.data.model.FleetCatalog.identify(u, v.agencyId).model.name == family)
+                }
+                item { Header("Em serviço agora (${filteredService.size})" + (family?.let { " · $it" } ?: "")) }
                 if (filteredService.isEmpty()) {
                     item {
                         Text(
@@ -269,7 +318,7 @@ fun RollingStockScreen(nav: AppNav) {
                         modifier = Modifier.animateItem(),
                         title = "${fu.model.code} · ${fu.number}",
                         subtitle = "Comboio ${v.trainNumber} · ${v.origin?.name ?: "—"} → ${v.destination?.name ?: "—"}",
-                        leading = { Icon(Icons.Outlined.ViewModule, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        leading = { UnitLeading(fu.model) },
                         onClick = { nav.unit(unit) },
                     )
                     RowDivider(56.dp)
@@ -282,6 +331,7 @@ fun RollingStockScreen(nav: AppNav) {
                         ListRow(
                             title = "${fu.model.code} · ${fu.number}",
                             subtitle = "Última vez: ${runCatching { TimeUtils.niceDate(LocalDate.parse(lastDate)) }.getOrDefault(lastDate)} · $trains comboio(s)",
+                            leading = { UnitLeading(fu.model) },
                             onClick = { nav.unit(unit) },
                         )
                         RowDivider()
@@ -404,6 +454,82 @@ fun UnitScreen(nav: AppNav, unit: String) {
                 }
             }
         }
+    }
+}
+
+/** Família (modelo) de material circulante com o n.º de unidades em serviço. */
+private data class Family(val model: pt.carril.app.data.model.TrainModel, val count: Int, val color: androidx.compose.ui.graphics.Color)
+
+/** Resumo no topo: unidades em serviço e barra com o peso de cada família. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FleetHero(units: Int, trains: Int, families: List<Family>) {
+    FlatCard(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("$units", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.padding(bottom = 6.dp)) {
+                Text("unidades em serviço agora", style = MaterialTheme.typography.bodyMedium)
+                Text("em $trains comboio${if (trains == 1) "" else "s"} · ${families.size} família${if (families.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        // Barra: cada família com a largura proporcional ao n.º de unidades em serviço.
+        Row(Modifier.fillMaxWidth().height(10.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))) {
+            families.forEachIndexed { i, f ->
+                androidx.compose.foundation.layout.Box(
+                    Modifier.weight(f.count.toFloat()).fillMaxSize()
+                        .background(f.color.copy(alpha = if (i % 2 == 0) 1f else 0.7f)),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            families.forEachIndexed { i, f ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(8.dp).background(f.color.copy(alpha = if (i % 2 == 0) 1f else 0.7f), androidx.compose.foundation.shape.CircleShape))
+                    Spacer(Modifier.width(4.dp))
+                    Text("${f.model.code} ${f.count}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/** Cartões por família, com o desenho; tocar filtra a lista "Em serviço agora". */
+@Composable
+private fun FamilyCards(families: List<Family>, selected: String?, onSelect: (String) -> Unit) {
+    androidx.compose.foundation.lazy.LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(families, key = { it.model.name }) { f ->
+            val on = selected == f.model.name
+            androidx.compose.material3.Surface(
+                onClick = { onSelect(f.model.name) },
+                shape = MaterialTheme.shapes.medium,
+                color = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(Modifier.width(150.dp).padding(12.dp)) {
+                    androidx.compose.foundation.layout.Box(Modifier.height(30.dp).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.CenterStart) {
+                        pt.carril.app.ui.components.UnitDrawing(f.model, 26.dp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(f.model.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text("${f.count} em serviço", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/** Desenho pequeno da unidade à esquerda de cada linha (ícone se não houver desenho). */
+@Composable
+private fun UnitLeading(model: pt.carril.app.data.model.TrainModel) {
+    androidx.compose.foundation.layout.Box(Modifier.width(56.dp).height(24.dp).clipToBounds(), contentAlignment = Alignment.CenterStart) {
+        if (pt.carril.app.ui.components.trainImageRes(model.image) != null) pt.carril.app.ui.components.UnitDrawing(model, 18.dp)
+        else Icon(Icons.Outlined.ViewModule, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

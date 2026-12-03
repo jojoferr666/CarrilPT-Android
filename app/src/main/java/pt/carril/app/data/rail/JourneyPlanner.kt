@@ -34,8 +34,31 @@ data class PlanTrip(
     val stops: List<PlanStop>,
 )
 
-/** Horário de um dia de serviço. */
-class PlanDay(val date: LocalDate, val trips: List<PlanTrip>)
+/**
+ * Horário de um dia de serviço. [intlUnavailable]: não foi possível juntar os internacionais
+ * (Celta) da IP a este dia.
+ */
+class PlanDay(val date: LocalDate, val trips: List<PlanTrip>, val intlUnavailable: Boolean = false)
+
+/**
+ * Comboio internacional (Celta) a partir do horário da IP, que só dá uma hora por estação
+ * ("HH:mm"). [stops]: (código "94-7005", nome, hora). Os nomes das estações que já existem no
+ * GTFS ([names]) ficam iguais aos dos outros comboios. Devolve null com menos de duas paragens.
+ */
+fun ipPlanTrip(train: Int, stops: List<Triple<String, String, String?>>, names: Map<String, String>): PlanTrip? {
+    var prev = -1
+    var add = 0
+    val out = stops.mapNotNull { (code, name, hhmm) ->
+        val m = hhmm?.let { Regex("""^(\d{1,2}):(\d{2})""").find(it.trim()) } ?: return@mapNotNull null
+        var s = m.groupValues[1].toInt() * 3600 + m.groupValues[2].toInt() * 60 + add
+        // passou a meia-noite
+        if (prev >= 0 && s < prev - 6 * 3600) { add += 86_400; s += 86_400 }
+        prev = s
+        PlanStop(code, names[code] ?: name, s, s, null)
+    }
+    if (out.size < 2) return null
+    return PlanTrip("IP_$train", train, "IN", out.last().name, out)
+}
 
 /** Uma paragem já em hora absoluta. */
 data class LegStop(val code: String, val name: String, val platform: String?, val arr: Long?, val dep: Long?)

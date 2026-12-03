@@ -20,6 +20,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import pt.carril.app.data.rail.LatLon
 import pt.carril.app.data.rail.PlanDay
+import pt.carril.app.data.rail.PlanTrip
+import pt.carril.app.data.rail.ipPlanTrip
+import pt.carril.app.data.remote.InfraestruturasApi
 import pt.carril.app.data.remote.SupabaseApi
 import pt.carril.app.util.TimeUtils
 import java.time.LocalDate
@@ -28,7 +31,7 @@ import java.time.LocalDate
  * Horários do GTFS e métricas, a partir do Supabase, com cache em memória.
  * Todas as funções devolvem vazio/nulo (sem rebentar) se o Supabase não estiver configurado.
  */
-class TimetableRepository(private val api: SupabaseApi) {
+class TimetableRepository(private val api: SupabaseApi, private val ip: InfraestruturasApi? = null) {
     val enabled: Boolean get() = api.enabled
 
     private val mutex = Mutex()
@@ -57,20 +60,47 @@ class TimetableRepository(private val api: SupabaseApi) {
         return list
     }
 
-    /** Horário completo (com paragens) dos dias pedidos, para o planeador de viagens. */
+    /**
+     * Horário completo (com paragens) dos dias pedidos, para o planeador de viagens: o GTFS e,
+     * da IP, os internacionais (Celta) que o GTFS não tem.
+     */
     suspend fun planDays(dates: List<LocalDate>): List<PlanDay> = coroutineScope {
         check(enabled) { "Sem base de dados de horários" }
         dates.map { d ->
             async {
-                mutex.withLock { planDayCache[d] }
-                    ?: PlanDay(d, api.dayTimetable(d)).also { day ->
-                        mutex.withLock {
-                            if (planDayCache.size > 5) planDayCache.keys.filter { it !in dates }.forEach { planDayCache.remove(it) }
-                            planDayCache[d] = day
-                        }
+                mutex.withLock { planDayCache[d] } ?: run {
+                    val gtfs = api.dayTimetable(d)
+                    val intl = runCatching { internationalTrips(d, gtfs) }
+                    val day = PlanDay(d, gtfs + intl.getOrDefault(emptyList()), intlUnavailable = intl.isFailure)
+                    // Sem os internacionais, tenta outra vez na próxima pesquisa.
+                    if (!day.intlUnavailable) mutex.withLock {
+                        if (planDayCache.size > 5) planDayCache.keys.filter { it !in dates }.forEach { planDayCache.remove(it) }
+                        planDayCache[d] = day
                     }
+                    day
+                }
             }
         }.awaitAll()
+    }
+
+    /**
+     * Internacionais do dia [d] pela IP: os comboios "Internacional" que passam em Valença e
+     * que o GTFS não tem (se um dia o GTFS os tiver, usa-se o GTFS e não se pede nada à IP).
+     */
+    private suspend fun internationalTrips(d: LocalDate, gtfs: List<PlanTrip>): List<PlanTrip> = coroutineScope {
+        val ip = ip ?: return@coroutineScope emptyList()
+        val board = ip.stationBoard(VALENCA_NODE, d.atStartOfDay(), d.atTime(23, 59), InfraestruturasApi.INTERNATIONAL_TYPES.first())
+        val inGtfs = gtfs.mapTo(HashSet()) { it.train }
+        val numbers = (board.departures + board.arrivals).map { it.trainNumber }.distinct().filter { it !in inGtfs }
+        if (numbers.isEmpty()) return@coroutineScope emptyList()
+        val names = HashMap<String, String>()
+        gtfs.forEach { t -> t.stops.forEach { names.putIfAbsent(it.code, it.name) } }
+        numbers.map { n ->
+            async {
+                val s = ip.train(n, d) ?: return@async null
+                ipPlanTrip(n, s.stops.mapNotNull { st -> st.stationCode?.let { Triple(it, st.name, st.scheduled) } }, names)
+            }
+        }.awaitAll().filterNotNull()
     }
 
     /** Garante o horário de hoje em [today] (com recuo de 5 min após uma falha). */
@@ -134,8 +164,14 @@ class TimetableRepository(private val api: SupabaseApi) {
     suspend fun trainReliability(train: Int): TrainReliability? =
         if (!enabled) null else api.trainReliability(train)
 
-    suspend fun trainStationDelays(train: Int): List<StationDelay> =
-        if (!enabled) emptyList() else api.trainStationDelays(train)
+    suspend fun trainStationDelays(train: Int, days: Int = 90): List<StationDelay> =
+        if (!enabled) emptyList() else api.trainStationDelays(train, days)
+
+    suspend fun trainWeekdays(train: Int): List<pt.carril.app.data.model.WeekdayReliability> =
+        if (!enabled) emptyList() else api.trainWeekdays(train)
+
+    suspend fun routeWeekdays(a: String, b: String): List<pt.carril.app.data.model.WeekdayReliability> =
+        if (!enabled) emptyList() else api.routeWeekdays(a, b)
 
     suspend fun overview(days: Int = 30): List<CategoryReliability> =
         if (!enabled) emptyList() else api.reliabilityOverview(days)
@@ -148,4 +184,9 @@ class TimetableRepository(private val api: SupabaseApi) {
 
     suspend fun routeTrains(a: String, b: String, days: Int): List<pt.carril.app.data.model.RouteTrain> =
         if (!enabled) emptyList() else api.routeTrains(a, b, days)
+
+    companion object {
+        /** Valença (94-7005): todos os Celta passam aqui. */
+        const val VALENCA_NODE = 9_407_005L
+    }
 }

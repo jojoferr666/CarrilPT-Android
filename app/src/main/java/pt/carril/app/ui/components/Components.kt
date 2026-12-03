@@ -150,6 +150,8 @@ fun SectionHeader(
     caption: String? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    /** Título maior (secções principais do Início). */
+    large: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -158,7 +160,7 @@ fun SectionHeader(
         verticalAlignment = Alignment.Bottom,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
             if (caption != null) {
                 Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -427,5 +429,52 @@ fun CarrilLoader(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.D
         val pulse = 1f + 0.08f * kotlin.math.sin(phase * 2f * Math.PI.toFloat())
         drawCircle(inner, radius = r * 0.3f * pulse)
         drawCircle(color, radius = r * 0.2f * pulse)
+    }
+}
+
+/**
+ * Esqueleto da página enquanto os dados chegam: blocos cinzentos com a forma das linhas
+ * que vão aparecer (hora + nome + detalhe), a pulsar devagar.
+ */
+@Composable
+fun SkeletonRows(modifier: Modifier = Modifier, rows: Int = 8, header: Boolean = true, contentInset: Boolean = true) {
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeleton")
+    val alpha by pulse.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.9f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(900),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "skeletonAlpha",
+    )
+    val block = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha)
+    @Composable
+    fun Bar(width: androidx.compose.ui.unit.Dp?, height: androidx.compose.ui.unit.Dp, weight: Modifier = Modifier) {
+        Box(
+            weight.then(if (width != null) Modifier.width(width) else Modifier)
+                .height(height)
+                .background(block, MaterialTheme.shapes.extraSmall),
+        )
+    }
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = if (contentInset) 16.dp else 0.dp, vertical = 8.dp).semantics { contentDescription = "A carregar" },
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (header) {
+            Bar(180.dp, 22.dp)
+            Bar(120.dp, 14.dp)
+            Spacer(Modifier.height(4.dp))
+        }
+        repeat(rows) { i ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Bar(44.dp, 16.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Bar(if (i % 3 == 0) 200.dp else 150.dp, 14.dp)
+                    Bar(if (i % 2 == 0) 110.dp else 90.dp, 10.dp)
+                }
+            }
+        }
     }
 }

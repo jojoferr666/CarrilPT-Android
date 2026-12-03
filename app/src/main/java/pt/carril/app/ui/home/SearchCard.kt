@@ -52,6 +52,7 @@ import pt.carril.app.ui.LocalAppContainer
 import pt.carril.app.ui.components.DatePickerSheet
 import pt.carril.app.ui.components.FlatCard
 import pt.carril.app.ui.components.ListRow
+import pt.carril.app.ui.components.Pill
 import pt.carril.app.ui.navigation.AppNav
 import pt.carril.app.util.TimeUtils
 import androidx.compose.runtime.collectAsState
@@ -77,6 +78,8 @@ fun HomeSearchCard(nav: AppNav) {
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<StationResult>>(emptyList()) }
     val date = LocalDate.parse(dateIso)
+    val recent by container.local.data.collectAsState()
+    val stationNames by container.live.stationsByCode.collectAsState()
 
     LaunchedEffect(query) {
         if (query.trim().length < 2) { results = emptyList(); return@LaunchedEffect }
@@ -91,7 +94,7 @@ fun HomeSearchCard(nav: AppNav) {
     }
 
     FlatCard(Modifier.fillMaxWidth()) {
-        Text("Pesquisar", style = MaterialTheme.typography.titleMedium)
+        Text("Pesquisar", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(12.dp))
         // Os três botões ocupam uma linha própria, a toda a largura: ao lado do título não cabiam.
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -102,6 +105,11 @@ fun HomeSearchCard(nav: AppNav) {
                     shape = SegmentedButtonDefaults.itemShape(i, 3),
                     icon = {}, // sem o visto: com três botões o texto não cabia em ecrãs estreitos
                     label = { Text(label, maxLines = 1) },
+                    // Escolhido: preenchido na cor da app.
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = MaterialTheme.colorScheme.primary,
+                        activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 )
             }
         }
@@ -136,6 +144,13 @@ fun HomeSearchCard(nav: AppNav) {
                         }
                         Spacer(Modifier.weight(1f))
                         Button(onClick = { searchTrain() }, enabled = number.isNotBlank()) { Text("Pesquisar") }
+                    }
+                    val trains = recent.trainSearches.sortedByDescending { it.lastAt }.distinctBy { it.key }.take(RECENT_MAX)
+                    if (trains.isNotEmpty()) RecentRow {
+                        trains.forEach { e ->
+                            val n = e.key.toIntOrNull() ?: return@forEach
+                            Pill("Comboio $n", icon = Icons.Outlined.Train, onClick = { focus.clearFocus(); nav.train(n) })
+                        }
                     }
                 }
             } else {
@@ -180,6 +195,12 @@ fun HomeSearchCard(nav: AppNav) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val stations = recent.stationSearches.sortedByDescending { it.lastAt }.distinctBy { it.key }.take(RECENT_MAX)
+                        if (stations.isNotEmpty()) RecentRow {
+                            stations.forEach { e ->
+                                Pill(stationNames[e.key]?.name ?: e.label, icon = Icons.Outlined.Place, onClick = { focus.clearFocus(); nav.station(e.key) })
+                            }
+                        }
                     }
                 }
             }
@@ -189,4 +210,19 @@ fun HomeSearchCard(nav: AppNav) {
     if (showDate) {
         DatePickerSheet(initial = date, onDismiss = { showDate = false }, onPick = { dateIso = it.toString() })
     }
+}
+
+private const val RECENT_MAX = 6
+
+/** Atalhos "Recentes" por baixo da pesquisa (como no Percurso). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun RecentRow(content: @Composable () -> Unit) {
+    Spacer(Modifier.height(14.dp))
+    Text("Recentes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(6.dp))
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) { content() }
 }

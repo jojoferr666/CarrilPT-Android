@@ -91,7 +91,8 @@ class MainActivity : ComponentActivity() {
         val station = intent.getStringExtra(EXTRA_OPEN_STATION)
         val mapTrain = intent.getIntExtra(EXTRA_OPEN_TRAIN_ON_MAP, -1)
         val route = when {
-            intent.getStringExtra(EXTRA_OPEN_ROUTE) != null -> intent.getStringExtra(EXTRA_OPEN_ROUTE)
+            // Só ecrãs de viagem guardada (as notificações do seguimento): outra app não pode abrir ecrãs arbitrários.
+            intent.getStringExtra(EXTRA_OPEN_ROUTE)?.takeIf { isAllowedRoute(it) } != null -> intent.getStringExtra(EXTRA_OPEN_ROUTE)
             intent.getBooleanExtra(EXTRA_OPEN_MAP, false) -> Routes.map(mapTrain.takeIf { it > 0 })
             train > 0 -> Routes.train(train)
             station != null -> Routes.station(station)
@@ -112,5 +113,12 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN_TRAIN_ON_MAP = "open_train_on_map"
         /** Rota da app a abrir (ex.: a viagem seguida). */
         const val EXTRA_OPEN_ROUTE = "open_route"
+
+        /** "journey?key=…" com uma chave de viagem (ver Journey.key): mais nada. */
+        fun isAllowedRoute(route: String): Boolean {
+            if (!route.startsWith("journey?key=") || route.length > 600) return false
+            val key = android.net.Uri.decode(route.removePrefix("journey?key="))
+            return Regex("""^[0-9]+@\d{4}-\d{2}-\d{2}:[0-9A-Za-z_:-]+-[0-9A-Za-z_:-]+(\|[0-9]+@\d{4}-\d{2}-\d{2}:[0-9A-Za-z_:-]+-[0-9A-Za-z_:-]+)*$""").matches(key)
+        }
     }
 }

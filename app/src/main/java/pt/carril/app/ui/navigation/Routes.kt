@@ -64,6 +64,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val ABOUT = "about"
     const val PRIVACY = "privacy"
+    const val TERMS = "terms"
     const val CONTACT = "contact"
     const val ALERTS = "alerts"
     const val RELIABILITY = "reliability"

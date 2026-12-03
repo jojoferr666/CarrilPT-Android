@@ -101,12 +101,9 @@ fun HomeScreen(nav: AppNav) {
     val cancelledToday by vm.cancelledToday.collectAsStateWithLifecycle()
     val web by vm.web.collectAsStateWithLifecycle()
     val alerts by vm.alerts.collectAsStateWithLifecycle()
-    val local by vm.local.collectAsStateWithLifecycle()
-    val stationNames by vm.stationNames.collectAsStateWithLifecycle()
 
 
     val webData = (web as? Load.Ok)?.value
-    val todayIso = TimeUtils.today().format(TimeUtils.isoDate)
 
     val listState = pt.carril.app.ui.navigation.rememberScrollToTopOn(0)
     LazyColumn(
@@ -139,6 +136,7 @@ fun HomeScreen(nav: AppNav) {
             SectionHeader(
                 "Agora na rede",
                 modifier = Modifier.tutorialTarget("home_network"),
+                large = true,
                 caption = live.updatedAt?.let { "Atualizado ${TimeUtils.relative(it)} · comboios.live e LiveTagus" } ?: live.error ?: "A carregar…",
             )
             // Calculado a partir da mesma lista de comboios que o mapa usa.
@@ -170,12 +168,13 @@ fun HomeScreen(nav: AppNav) {
             }
         }
 
-        // Alertas da IP (só os que ainda não estão normalizados)
+        // Alertas (da IP; só os que ainda não estão normalizados)
         (alerts as? Load.Ok)?.value?.filter { it.level != pt.carril.app.data.remote.AlertLevel.NORMALIZED }?.take(3)?.takeIf { it.isNotEmpty() }?.let { active ->
             item {
                 SectionHeader(
-                    "Alertas da IP",
-                    caption = "Constrangimentos na rede ferroviária",
+                    "Alertas",
+                    caption = "Constrangimentos na rede ferroviária (IP)",
+                    large = true,
                     actionLabel = "Ver todos",
                     onAction = { nav.go(Routes.ALERTS) },
                 )
@@ -188,43 +187,6 @@ fun HomeScreen(nav: AppNav) {
             }
         }
 
-        // Favoritos
-        if (local.favoriteTrains.isNotEmpty() || local.favoriteStations.isNotEmpty()) {
-            item {
-                SectionHeader("Favoritos")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    local.favoriteTrains.forEach { n -> Pill("Comboio $n", icon = Icons.Outlined.Train, onClick = { nav.train(n) }) }
-                    local.favoriteStations.forEach { code ->
-                        val name = stationNames[code]?.name ?: code
-                        Pill(name, onClick = { nav.station(code) })
-                    }
-                }
-            }
-        }
-
-        // Comboios mais pesquisados (por ti, nesta app)
-        item {
-            val top = local.trainSearches.filter { it.date == todayIso }.sortedByDescending { it.count }.take(10)
-            SectionHeader("Comboios mais pesquisados hoje", caption = "As tuas pesquisas")
-            ChipsOrEmpty(
-                items = top.map { "${it.key} · ${it.count}×" to it.key.toIntOrNull() },
-                empty = "Ainda não pesquisaste comboios hoje.",
-                onClick = { n -> nav.train(n) },
-            )
-        }
-
-        // Estações mais pesquisadas (por ti, nesta app)
-        item {
-            val top = local.stationSearches.filter { it.date == todayIso }.sortedByDescending { it.count }.take(10)
-            SectionHeader("Estações mais pesquisadas hoje", caption = "As tuas pesquisas")
-            if (top.isEmpty()) {
-                EmptyLine("Ainda não pesquisaste estações hoje.")
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    top.forEach { e -> Pill("${stationNames[e.key]?.name ?: e.label} · ${e.count}×", onClick = { nav.station(e.key) }) }
-                }
-            }
-        }
     }
 
 }
@@ -238,23 +200,6 @@ fun OccurrenceRow(o: pt.carril.app.data.model.Occurrence, onClick: (() -> Unit)?
         trailing = if (onClick != null) ({ Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline) }) else null,
         onClick = onClick,
     )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChipsOrEmpty(items: List<Pair<String, Int?>>, empty: String, onClick: (Int) -> Unit) {
-    if (items.isEmpty()) {
-        EmptyLine(empty)
-        return
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.forEach { (label, n) -> Pill(label, icon = Icons.Outlined.Train, onClick = n?.let { num -> { onClick(num) } }) }
-    }
-}
-
-@Composable
-private fun EmptyLine(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 private fun String.leadingNumber(): Int? = Regex("""^\s*(\d{2,6})""").find(this)?.groupValues?.get(1)?.toIntOrNull()
