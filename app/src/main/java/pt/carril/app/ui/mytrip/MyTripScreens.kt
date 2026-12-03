@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.GpsNotFixed
 import androidx.compose.material.icons.outlined.GpsOff
+import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -88,6 +89,7 @@ import pt.carril.app.ui.navigation.AppNav
 import pt.carril.app.ui.theme.BigDelay
 import pt.carril.app.ui.theme.OnTime
 import pt.carril.app.ui.theme.SmallDelay
+import pt.carril.app.ui.navigation.Routes
 import pt.carril.app.util.TimeUtils
 import java.time.LocalDate
 import java.time.YearMonth
@@ -431,6 +433,9 @@ fun TripStatsScreen(nav: AppNav) {
     val scope = rememberCoroutineScope()
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     val trips = data.trips.sortedByDescending { it.depPlanned }
+    // Códigos da IP ("ip-<nó>") passam a código de estação, para abrir a estação ou pesquisar o percurso.
+    fun stationCode(raw: String): String = c.live.station(raw)?.code
+        ?: raw.removePrefix("ip-").toLongOrNull()?.let { c.live.stationsByNode.value[it]?.code } ?: raw
     ScreenScaffold(title = "As minhas viagens", subtitle = "Só neste telemóvel", onBack = nav::back) { padding ->
         if (trips.isEmpty()) {
             MessageState(
@@ -480,11 +485,11 @@ fun TripStatsScreen(nav: AppNav) {
                 }
             }
             item { SectionHeader("Onde entraste") }
-            item { Ranking(st.boarded) }
+            item { Ranking(st.boarded) { nav.station(stationCode(it)) } }
             item { SectionHeader("Onde saíste") }
-            item { Ranking(st.alighted) }
+            item { Ranking(st.alighted) { nav.station(stationCode(it)) } }
             item { SectionHeader("Comboios mais usados") }
-            item { Ranking(st.trains) }
+            item { Ranking(st.trains) { key -> key.toIntOrNull()?.let { nav.train(it) } } }
             item {
                 SectionHeader("Recordes")
                 FlatCard(Modifier.fillMaxWidth()) {
@@ -492,11 +497,18 @@ fun TripStatsScreen(nav: AppNav) {
                     st.worst?.let { r -> Text("Maior atraso: ${(r.arrDelaySec ?: 0) / 60} min, ${r.fromName} → ${r.toName} (${TimeUtils.niceDate(LocalDate.parse(r.date))})", style = MaterialTheme.typography.bodyMedium) }
                 }
             }
-            item { SectionHeader("Recentes") }
+            item { SectionHeader("Recentes", caption = "Toca para pesquisar outra vez o percurso") }
             trips.take(10).forEach { r ->
                 item {
                     val ref = LocalDate.parse(r.date)
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Repetir: da primeira estação à última da viagem (com transbordos), para hoje, a partir de agora.
+                    val legs = r.journeyKey?.let { k -> trips.filter { it.journeyKey == k } } ?: listOf(r)
+                    val from = legs.minBy { it.depPlanned }.fromCode
+                    val to = legs.maxBy { it.arrPlanned }.toCode
+                    Row(
+                        Modifier.fillMaxWidth().clickable { nav.go(Routes.journeys(stationCode(from), stationCode(to), TimeUtils.today().toString(), null)) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         ServiceBadge(ServiceCategory.from(r.category))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -507,6 +519,7 @@ fun TripStatsScreen(nav: AppNav) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Icon(Icons.Outlined.Replay, "Repetir viagem", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -526,17 +539,24 @@ fun TripStatsScreen(nav: AppNav) {
 }
 
 @Composable
-private fun Ranking(rows: List<Pair<String, Int>>) {
+private fun Ranking(rows: List<Rank>, onClick: (String) -> Unit) {
     FlatCard(Modifier.fillMaxWidth()) {
         if (rows.isEmpty()) Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        rows.forEach { (name, n) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        rows.forEach { (name, n, key) ->
+            Row(Modifier.fillMaxWidth().clickable { onClick(key) }.padding(vertical = 6.dp)) {
                 Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("$n×", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
+
+/** Linha de um ranking: [key] é o código da estação ou o número do comboio. */
+private data class Rank(val label: String, val n: Int, val key: String)
+
+/** Conta por chave e mostra o nome mais recente de cada uma (as 5 mais frequentes). */
+private fun rank(trips: List<TripRecord>, key: (TripRecord) -> String, label: (TripRecord) -> String): List<Rank> =
+    trips.groupBy(key).map { (k, g) -> Rank(label(g.maxBy { it.depPlanned }), g.size, k) }.sortedByDescending { it.n }.take(5)
 
 private fun hoursText(minutes: Long): String = if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60}"
 
@@ -550,9 +570,9 @@ private class TripStats(
     val onTimePct: Int?,
     val avgDelayMin: Int?,
     val months: List<Pair<YearMonth, Int>>,
-    val boarded: List<Pair<String, Int>>,
-    val alighted: List<Pair<String, Int>>,
-    val trains: List<Pair<String, Int>>,
+    val boarded: List<Rank>,
+    val alighted: List<Rank>,
+    val trains: List<Rank>,
     val longest: TripRecord?,
     val worst: TripRecord?,
 )
@@ -577,9 +597,9 @@ private fun stats(trips: List<TripRecord>): TripStats {
         onTimePct = arrivals.takeIf { it.isNotEmpty() }?.let { a -> a.count { it <= 300 } * 100 / a.size },
         avgDelayMin = withDelay.takeIf { it.isNotEmpty() }?.let { d -> d.map { it.coerceAtLeast(0) }.average().toInt() / 60 },
         months = months,
-        boarded = trips.groupingBy { it.fromName }.eachCount().entries.sortedByDescending { it.value }.take(5).map { it.key to it.value },
-        alighted = trips.groupingBy { it.toName }.eachCount().entries.sortedByDescending { it.value }.take(5).map { it.key to it.value },
-        trains = trips.groupingBy { "${ServiceCategory.from(it.category).short} ${it.train}" }.eachCount().entries.sortedByDescending { it.value }.take(5).map { it.key to it.value },
+        boarded = rank(trips, { TripMath.normCode(it.fromCode) ?: it.fromCode }, { it.fromName }),
+        alighted = rank(trips, { TripMath.normCode(it.toCode) ?: it.toCode }, { it.toName }),
+        trains = rank(trips, { "${it.train}" }, { "${ServiceCategory.from(it.category).short} ${it.train}" }),
         longest = trips.maxByOrNull { it.km ?: ((it.arrPlanned - it.depPlanned) / 600.0) },
         worst = trips.filter { (it.arrDelaySec ?: 0) > 60 }.maxByOrNull { it.arrDelaySec ?: 0 },
     )

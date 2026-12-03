@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
@@ -234,6 +235,13 @@ private fun unitsToday(sightings: List<pt.carril.app.data.local.UnitSighting>): 
 fun unitKey(raw: String): String =
     raw.uppercase().replace("UQE", "").filter { it.isLetterOrDigit() }.trimStart('0')
 
+/** Série de uma unidade (ex.: "UQE 2400", "LOC 5600"); a UQE 3500 da Fertagus é uma série à parte da CP. */
+private fun seriesOf(model: pt.carril.app.data.model.TrainModel): String =
+    if (model == pt.carril.app.data.model.FleetCatalog.UQE3500FT) model.name else model.code
+
+/** Unidade já observada: última viagem (comboio e dia) e n.º de viagens (comboio + dia). */
+private data class SeenUnit(val unit: String, val fleet: pt.carril.app.data.model.FleetUnit, val lastTrain: Int, val lastDate: String, val trips: Int)
+
 @Composable
 fun RollingStockScreen(nav: AppNav) {
     val vm = appViewModel { CommunityViewModel(it) }
@@ -253,6 +261,19 @@ fun RollingStockScreen(nav: AppNav) {
             .map { (unit, list) -> Triple(unit, list.maxOf { it.date }, list.map { it.trainNumber }.distinct().size) }
             .sortedByDescending { it.second }
     }
+    // Por série: todas as do catálogo, cada uma com as unidades já observadas.
+    val seen = remember(local.sightings) {
+        local.sightings.groupBy { unitKey(it.unit) to it.agencyId.uppercase() }.values.map { list ->
+            val last = list.maxWith(compareBy({ it.date }, { it.lastSeenAt }))
+            SeenUnit(last.unit, pt.carril.app.data.model.FleetCatalog.identify(last.unit, last.agencyId), last.trainNumber, last.date, list.map { it.trainNumber to it.date }.distinct().size)
+        }
+    }
+    val series = remember(seen) {
+        val bySeries = seen.groupBy { seriesOf(it.fleet.model) }
+        pt.carril.app.data.model.FleetCatalog.models.distinctBy { seriesOf(it) }
+            .map { m -> m to bySeries[seriesOf(m)].orEmpty().sortedBy { it.fleet.number.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE } }
+    }
+    var selectedSeries by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Famílias em serviço agora (por modelo), da maior para a menor.
     val families = remember(inService) {
@@ -261,6 +282,10 @@ fun RollingStockScreen(nav: AppNav) {
             .sortedByDescending { it.count }
     }
     var family by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Separadores: Em serviço, Vistas recentemente, Por modelo (deslizar acompanha o dedo, como na estação).
+    val pager = androidx.compose.foundation.pager.rememberPagerState { 3 }
+    val pagerScope = rememberCoroutineScope()
 
     ScreenScaffold(title = "Material circulante", subtitle = "Unidades em serviço e histórico", onBack = nav::back) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
@@ -275,6 +300,19 @@ fun RollingStockScreen(nav: AppNav) {
                 shape = MaterialTheme.shapes.small,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, capitalization = KeyboardCapitalization.Characters),
             )
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                val labels = listOf("Em serviço", "Recentes", "Por modelo")
+                labels.forEachIndexed { i, label ->
+                    androidx.compose.material3.SegmentedButton(
+                        selected = pager.targetPage == i,
+                        onClick = { pagerScope.launch { pager.animateScrollToPage(i) } },
+                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, labels.size),
+                        label = { Text(label, maxLines = 1) },
+                    )
+                }
+            }
+            androidx.compose.foundation.pager.HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { page ->
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 if (key.isNotEmpty()) {
                     item {
@@ -286,6 +324,8 @@ fun RollingStockScreen(nav: AppNav) {
                         RowDivider(56.dp)
                     }
                 }
+                when (page) {
+                0 -> {
                 if (key.isEmpty() && inService.isNotEmpty()) {
                     item {
                         FleetHero(
@@ -323,20 +363,74 @@ fun RollingStockScreen(nav: AppNav) {
                     )
                     RowDivider(56.dp)
                 }
+                }
+                1 -> {
                 val filteredRecent = recent.filter { key.isEmpty() || unitKey(it.first).startsWith(key) }.take(100)
-                if (filteredRecent.isNotEmpty()) {
-                    item { Header("Vistas recentemente") }
-                    items(filteredRecent, key = { "r-${it.first}" }) { (unit, lastDate, trains) ->
-                        val fu = pt.carril.app.data.model.FleetCatalog.identify(unit)
-                        ListRow(
-                            title = "${fu.model.code} · ${fu.number}",
-                            subtitle = "Última vez: ${runCatching { TimeUtils.niceDate(LocalDate.parse(lastDate)) }.getOrDefault(lastDate)} · $trains comboio(s)",
-                            leading = { UnitLeading(fu.model) },
-                            onClick = { nav.unit(unit) },
+                item { Header("Vistas recentemente") }
+                if (filteredRecent.isEmpty()) {
+                    item {
+                        Text(
+                            "Ainda sem unidades vistas. O histórico é construído sempre que uma unidade aparece em tempo real, e pelas contribuições.",
+                            Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        RowDivider()
                     }
                 }
+                items(filteredRecent, key = { "r-${it.first}" }) { (unit, lastDate, trains) ->
+                    val fu = pt.carril.app.data.model.FleetCatalog.identify(unit)
+                    ListRow(
+                        title = "${fu.model.code} · ${fu.number}",
+                        subtitle = "Última vez: ${runCatching { TimeUtils.niceDate(LocalDate.parse(lastDate)) }.getOrDefault(lastDate)} · $trains comboio(s)",
+                        leading = { UnitLeading(fu.model) },
+                        onClick = { nav.unit(unit) },
+                    )
+                    RowDivider()
+                }
+                }
+                else -> {
+                val open = series.firstOrNull { seriesOf(it.first) == selectedSeries }
+                if (open == null) {
+                    item { Header("Séries") }
+                    items(series, key = { "m-${seriesOf(it.first)}" }) { (model, units) ->
+                        val n = units.count { key.isEmpty() || unitKey(it.unit).startsWith(key) }
+                        ListRow(
+                            title = seriesOf(model),
+                            subtitle = if (n == 0) "Nenhuma unidade observada" else "$n unidade${if (n == 1) "" else "s"} observada${if (n == 1) "" else "s"}",
+                            leading = { UnitLeading(model) },
+                            onClick = { selectedSeries = seriesOf(model) },
+                        )
+                        RowDivider(56.dp)
+                    }
+                } else {
+                    val (model, all) = open
+                    val units = all.filter { key.isEmpty() || unitKey(it.unit).startsWith(key) }
+                    item {
+                        ListRow(
+                            title = "Todas as séries",
+                            leading = { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = MaterialTheme.colorScheme.primary) },
+                            onClick = { selectedSeries = null },
+                        )
+                        RowDivider(56.dp)
+                    }
+                    item { Header("${seriesOf(model)} (${units.size})") }
+                    if (units.isEmpty()) {
+                        item {
+                            Text("Ainda nenhuma unidade desta série foi observada.", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    items(units, key = { "u-${it.unit}" }) { u ->
+                        ListRow(
+                            title = "${u.fleet.model.code} · ${u.fleet.number}",
+                            subtitle = "Última viagem: comboio ${u.lastTrain}, ${runCatching { TimeUtils.niceDate(LocalDate.parse(u.lastDate)) }.getOrDefault(u.lastDate)} · ${u.trips} viage${if (u.trips == 1) "m" else "ns"}",
+                            leading = { UnitLeading(u.fleet.model) },
+                            onClick = { nav.unit(u.unit) },
+                        )
+                        RowDivider(56.dp)
+                    }
+                }
+                }
+                }
+            }
             }
         }
     }
@@ -362,6 +456,23 @@ fun UnitScreen(nav: AppNav, unit: String) {
     val carrilHistory by androidx.compose.runtime.produceState(emptyList<pt.carril.app.data.remote.UnitContribution>(), unit) {
         value = runCatching { container.contrib.unitHistory(unit) }.getOrDefault(emptyList())
     }
+    // Rota e hora de partida pelo horário de hoje do mesmo número de comboio.
+    // shortcut: usa o horário de hoje para qualquer dia (um comboio que só circule noutros dias fica sem rota/hora); pedir o GTFS de cada dia se fizer falta.
+    val todayTrips by androidx.compose.runtime.produceState(emptyMap<Int, pt.carril.app.data.model.TimetableTrip>()) {
+        value = runCatching { container.timetable.ensureToday() }.getOrDefault(emptyMap())
+    }
+    fun route(train: Int, origin: String? = null, destination: String? = null): String? {
+        val t = todayTrips[train]
+        val a = origin ?: t?.originName
+        val b = destination ?: t?.destinationName
+        return if (a != null || b != null) "${a ?: "—"} → ${b ?: "—"}" else null
+    }
+    // Segundos desde a meia-noite da partida (horário), senão a hora a que foi visto.
+    fun depSec(s: pt.carril.app.data.local.UnitSighting): Int = todayTrips[s.trainNumber]?.depSeconds
+        ?: java.time.Instant.ofEpochMilli(s.seenAt).atZone(TimeUtils.Lisbon).toLocalTime().toSecondOfDay()
+    val publicHistory = carrilHistory.sortedWith(
+        compareByDescending<pt.carril.app.data.remote.UnitContribution> { it.date }.thenByDescending { it.dep ?: todayTrips[it.train]?.departure ?: "" },
+    )
 
     ScreenScaffold(title = "${fleet.model.code} · ${fleet.number}", subtitle = fleet.model.description, onBack = nav::back) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
@@ -395,10 +506,11 @@ fun UnitScreen(nav: AppNav, unit: String) {
                 item {
                     SectionHeader("Registos públicos", caption = "Serviços desta unidade indicados na CarrilPT e no trainstatus.pt")
                     FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                        carrilHistory.forEachIndexed { i, h ->
+                        publicHistory.forEachIndexed { i, h ->
                             ListRow(
                                 title = "Comboio ${h.train}",
                                 subtitle = listOfNotNull(
+                                    route(h.train),
                                     TimeUtils.niceDate(h.date) + (h.dep?.let { ", partida às $it" } ?: ""),
                                     h.units.takeIf { it.size > 1 }?.joinToString(" + "),
                                     h.author,
@@ -407,7 +519,7 @@ fun UnitScreen(nav: AppNav, unit: String) {
                                 leading = { Icon(Icons.Outlined.Train, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 onClick = { nav.train(h.train, h.date.toString()) },
                             )
-                            if (i < carrilHistory.lastIndex) RowDivider(56.dp)
+                            if (i < publicHistory.lastIndex) RowDivider(56.dp)
                         }
                     }
                 }
@@ -435,12 +547,13 @@ fun UnitScreen(nav: AppNav, unit: String) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                        val trips = list.distinctBy { it.trainNumber }
+                        // Por hora de partida, a mais tardia (ou a planeada mais tarde) em cima.
+                        val trips = list.distinctBy { it.trainNumber }.sortedByDescending { depSec(it) }
                         trips.forEachIndexed { i, s ->
                             ListRow(
                                 title = "Comboio ${s.trainNumber}" + (s.service?.let { " · $it" } ?: ""),
                                 subtitle = listOfNotNull(
-                                    if (s.origin != null || s.destination != null) "${s.origin ?: "—"} → ${s.destination ?: "—"}" else null,
+                                    route(s.trainNumber, s.origin, s.destination),
                                     if (s.source == pt.carril.app.data.local.UnitSighting.SOURCE_LIVE) {
                                         if (s.lastSeenAt - s.seenAt > 60_000) "visto ${hhmm(s.seenAt)}–${hhmm(s.lastSeenAt)}" else "visto às ${hhmm(s.seenAt)}"
                                     } else s.source,

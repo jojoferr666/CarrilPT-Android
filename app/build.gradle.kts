@@ -25,8 +25,8 @@ android {
         targetSdk = 36
         // Versão da app: versionCode tem de subir a cada publicação (1, 2, 3…);
         // versionName é o texto que aparece em "Mais" e em "Sobre".
-        versionCode = 19
-        versionName = "1.11.0"
+        versionCode = 20
+        versionName = "1.12.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"${secret("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${secret("SUPABASE_ANON_KEY")}\"")

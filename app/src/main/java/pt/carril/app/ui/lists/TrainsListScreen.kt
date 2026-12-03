@@ -75,6 +75,9 @@ class LiveListViewModel(private val c: AppContainer) : ViewModel() {
             val y = runCatching { c.timetable.trips(today.minusDays(1)) }.getOrNull().orEmpty()
                 .filter { (it.arrSeconds ?: 0) >= 86_400 }.map { it to today.minusDays(1) }
             _timetable.value = (y + t).takeIf { it.isNotEmpty() }
+            // Os internacionais (Celta) não estão no GTFS: vêm da IP e juntam-se depois, sem atrasar a lista.
+            val intl = runCatching { c.timetable.internationalTimetable(today, t.mapTo(HashSet()) { it.first.train }) }.getOrNull().orEmpty()
+            if (intl.isNotEmpty()) _timetable.value = (_timetable.value.orEmpty() + intl.map { it to today }).sortedBy { it.first.depSeconds ?: 0 }
         }
         viewModelScope.launch { c.timetable.refreshCancelled() }
     }

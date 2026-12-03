@@ -28,6 +28,15 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.12
+
+> Não há SQL novo nem mudanças em `docs/`.
+
+- **As minhas viagens**: ícone próprio (mala) em **Mais**; tocar numa estação de "Onde entraste/saíste" abre a estação, num comboio de "Comboios mais usados" abre o comboio, e numa viagem de "Recentes" pesquisa outra vez o percurso (para hoje, a partir de agora).
+- **Todos os comboios**: inclui os internacionais (Celta), que vêm da IP porque não estão no GTFS.
+- **Material circulante**: separadores **Em serviço**, **Recentes** e **Por modelo** (todas as séries; em cada uma, as unidades já vistas com a última viagem e o n.º de viagens).
+- **Página da unidade**: os serviços de cada dia ficam por hora de partida (mais tarde em cima) e os registos públicos mostram também a rota.
+
 ### Novidades da versão 1.11
 
 > Não há SQL novo nesta versão. Volta a publicar `docs/privacidade.html` e `docs/termos.html` (mudaram por causa da localização).

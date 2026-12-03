@@ -12,6 +12,7 @@ import pt.carril.app.data.model.CategoryReliability
 import pt.carril.app.data.model.GtfsTripDetail
 import pt.carril.app.data.model.StationDelay
 import pt.carril.app.data.model.StationService
+import pt.carril.app.data.model.ServiceCategory
 import pt.carril.app.data.model.TimetableTrip
 import pt.carril.app.data.model.TrainReliability
 import pt.carril.app.data.model.WorstTrain
@@ -70,7 +71,9 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
             async {
                 mutex.withLock { planDayCache[d] } ?: run {
                     val gtfs = api.dayTimetable(d)
-                    val intl = runCatching { internationalTrips(d, gtfs) }
+                    val names = HashMap<String, String>()
+                    gtfs.forEach { t -> t.stops.forEach { names.putIfAbsent(it.code, it.name) } }
+                    val intl = runCatching { internationalTrips(d, gtfs.mapTo(HashSet()) { it.train }, names) }
                     val day = PlanDay(d, gtfs + intl.getOrDefault(emptyList()), intlUnavailable = intl.isFailure)
                     // Sem os internacionais, tenta outra vez na próxima pesquisa.
                     if (!day.intlUnavailable) mutex.withLock {
@@ -87,14 +90,11 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
      * Internacionais do dia [d] pela IP: os comboios "Internacional" que passam em Valença e
      * que o GTFS não tem (se um dia o GTFS os tiver, usa-se o GTFS e não se pede nada à IP).
      */
-    private suspend fun internationalTrips(d: LocalDate, gtfs: List<PlanTrip>): List<PlanTrip> = coroutineScope {
+    private suspend fun internationalTrips(d: LocalDate, inGtfs: Set<Int>, names: Map<String, String>): List<PlanTrip> = coroutineScope {
         val ip = ip ?: return@coroutineScope emptyList()
         val board = ip.stationBoard(VALENCA_NODE, d.atStartOfDay(), d.atTime(23, 59), InfraestruturasApi.INTERNATIONAL_TYPES.first())
-        val inGtfs = gtfs.mapTo(HashSet()) { it.train }
         val numbers = (board.departures + board.arrivals).map { it.trainNumber }.distinct().filter { it !in inGtfs }
         if (numbers.isEmpty()) return@coroutineScope emptyList()
-        val names = HashMap<String, String>()
-        gtfs.forEach { t -> t.stops.forEach { names.putIfAbsent(it.code, it.name) } }
         numbers.map { n ->
             async {
                 val s = ip.train(n, d) ?: return@async null
@@ -102,6 +102,18 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
             }
         }.awaitAll().filterNotNull()
     }
+
+    /** Internacionais do dia [d] (Celta, pela IP) que não estão em [inGtfs], no formato da lista de comboios. */
+    suspend fun internationalTimetable(d: LocalDate, inGtfs: Set<Int>): List<TimetableTrip> =
+        internationalTrips(d, inGtfs, emptyMap()).map { p ->
+            val a = p.stops.first()
+            val b = p.stops.last()
+            TimetableTrip(
+                train = p.train, tripId = p.tripId, category = ServiceCategory.INTERNACIONAL, line = null, headsign = p.headsign,
+                originCode = a.code, originName = a.name, destinationCode = b.code, destinationName = b.name,
+                depSeconds = a.dep, arrSeconds = b.arr, nStops = p.stops.size, shapeId = null,
+            )
+        }
 
     /** Garante o horário de hoje em [today] (com recuo de 5 min após uma falha). */
     suspend fun ensureToday(): Map<Int, TimetableTrip> {

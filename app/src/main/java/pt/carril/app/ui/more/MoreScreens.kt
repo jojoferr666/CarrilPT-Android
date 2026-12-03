@@ -1,6 +1,7 @@
 package pt.carril.app.ui.more
 
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Luggage
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -114,7 +115,7 @@ fun MoreScreen(nav: AppNav) {
             GroupCard {
                 MoreRow(Icons.Outlined.Star, "Favoritos", "Os teus comboios e estações") { nav.go(Routes.FAVORITES) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.Insights, "As minhas viagens", "Quilómetros, estações e pontualidade (só neste telemóvel)") { nav.go(Routes.TRIP_STATS) }
+                MoreRow(Icons.Outlined.Luggage, "As minhas viagens", "Quilómetros, estações e pontualidade (só neste telemóvel)") { nav.go(Routes.TRIP_STATS) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Train, "Comboios", "Todos os comboios de hoje") { nav.trains(TrainListMode.ALL) }
                 RowDivider(56.dp)
