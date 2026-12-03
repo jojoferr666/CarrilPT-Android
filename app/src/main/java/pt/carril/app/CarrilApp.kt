@@ -13,7 +13,9 @@ class CarrilApp : Application() {
         super.onCreate()
         MapLibre.getInstance(this)
         container = AppContainer(this)
+        pt.carril.app.util.NetworkStatus.start(this)
         FollowService.ensureChannels(this)
+        pt.carril.app.follow.MyTripService.ensureChannels(this)
         // Atualiza widgets e regista o material circulante (histórico) a cada 15 min.
         WidgetWorker.schedule(this)
     }

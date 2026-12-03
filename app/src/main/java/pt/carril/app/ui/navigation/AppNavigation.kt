@@ -179,6 +179,8 @@ fun CarrilNavHost() {
             composable(Routes.ABOUT) { AboutScreen(nav) }
             composable(Routes.PRIVACY) { PrivacyScreen(nav) }
             composable(Routes.TERMS) { pt.carril.app.ui.more.TermsScreen(nav) }
+            composable(Routes.MYTRIP) { pt.carril.app.ui.mytrip.MyTripScreen(nav) }
+            composable(Routes.TRIP_STATS) { pt.carril.app.ui.mytrip.TripStatsScreen(nav) }
             composable(Routes.CONTACT) { ContactScreen(nav) }
             composable(Routes.ALERTS) { AlertsScreen(nav) }
             composable(Routes.RELIABILITY) { pt.carril.app.ui.lists.ReliabilityScreen(nav) }

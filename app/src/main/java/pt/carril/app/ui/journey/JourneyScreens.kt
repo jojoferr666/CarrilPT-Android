@@ -91,6 +91,8 @@ import pt.carril.app.AppContainer
 import pt.carril.app.data.local.SavedJourney
 import pt.carril.app.data.model.ServiceCategory
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Train
+import androidx.compose.material.icons.outlined.CloudOff
 import pt.carril.app.ui.components.InfoBanner
 import pt.carril.app.data.rail.Journey
 import pt.carril.app.data.rail.JourneyPlanner
@@ -265,7 +267,10 @@ fun JourneyResultsScreen(nav: AppNav, from: String, to: String, date: String, ti
                 FilterChip(selected = vm.timeMin != null, onClick = { showTime = true }, label = { Text("Hora") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null, Modifier.size(18.dp)) })
             }
             when (val s = vm.state) {
-                Load.Loading -> pt.carril.app.ui.components.SkeletonRows(header = false, rows = 6)
+                Load.Loading -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val sk = pt.carril.app.ui.components.skeletonColor()
+                    repeat(4) { pt.carril.app.ui.components.SkeletonJourneyCard(sk) }
+                }
                 is Load.Error -> ErrorState(s.message, onRetry = vm::load)
                 is Load.Ok -> {
                     val list = vm.visible(s.value) { live.of(it) }
@@ -519,10 +524,13 @@ fun JourneyDetailScreen(nav: AppNav, key: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val data by c.local.data.collectAsStateWithLifecycle()
-    val follow by FollowState.target.collectAsStateWithLifecycle()
+    val follows by FollowState.targets.collectAsStateWithLifecycle()
+    val online by pt.carril.app.util.NetworkStatus.online.collectAsStateWithLifecycle()
+    val myTripStarter = pt.carril.app.ui.mytrip.rememberMyTripStarter(nav)
+    val follow = follows.firstOrNull { it.journey?.key == key }
     val saved = data.savedJourneys.firstOrNull { it.key == key }
     val journey = remember(key, saved, follow) {
-        JourneyCache[key] ?: saved?.toJourney() ?: follow?.journey?.takeIf { it.key == key }?.toJourney()
+        JourneyCache[key] ?: saved?.toJourney() ?: follow?.journey?.toJourney()
     }
     if (journey == null) {
         ScreenScaffold(title = "Viagem", onBack = nav::back) { p ->
@@ -536,7 +544,7 @@ fun JourneyDetailScreen(nav: AppNav, key: String) {
     val live = rememberLive(enabled = isLiveWindow)
     val lives = live.all(journey)
     val tr = transfers(journey, lives, settings.minTransferMin * 60)
-    val following = follow?.journey?.key == key
+    val following = follow != null
     val vm = appViewModel(key = "journey:$key") { JourneyDetailViewModel(it) }
 
     // Transbordo em risco ou comboio suprimido: procura a próxima ligação a partir desse ponto.
@@ -555,13 +563,16 @@ fun JourneyDetailScreen(nav: AppNav, key: String) {
         subtitle = "${journey.legs.first().from.name} → ${journey.legs.last().to.name}",
         onBack = nav::back,
         actions = {
-            IconButton(onClick = { scope.launch { c.local.toggleSavedJourney(journey.toSaved()) } }) {
+            IconButton(onClick = { scope.launch { c.local.toggleSavedJourney(journey.toSaved()); c.prefetchOffline() } }) {
                 Icon(if (saved != null) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (saved != null) "Tirar das guardadas" else "Guardar viagem")
             }
             IconButton(onClick = { shareJourney(context, journey) }) { Icon(Icons.Outlined.Share, "Partilhar") }
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!online) item {
+                InfoBanner("Sem rede: a mostrar o horário planeado. Os atrasos e as linhas em tempo real voltam quando houver rede.", icon = Icons.Outlined.CloudOff)
+            }
             item {
                 FlatCard(Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.Bottom) {
@@ -585,7 +596,7 @@ fun JourneyDetailScreen(nav: AppNav, key: String) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { scope.launch { c.local.toggleSavedJourney(journey.toSaved()) } }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { scope.launch { c.local.toggleSavedJourney(journey.toSaved()); c.prefetchOffline() } }, modifier = Modifier.weight(1f)) {
                         Icon(if (saved != null) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(if (saved != null) "Guardada" else "Guardar")
@@ -593,7 +604,7 @@ fun JourneyDetailScreen(nav: AppNav, key: String) {
                     // Seguir: até 3 h antes da partida e enquanto a viagem não acabou
                     val canFollow = nowSec >= journey.dep - 3 * 3600 && nowSec < journey.arr + 1800
                     Button(
-                        onClick = { if (following) FollowState.stop(context) else FollowState.startJourney(context, saved ?: journey.toSaved()) },
+                        onClick = { if (follow != null) FollowState.stop(context, follow.key) else FollowState.startJourney(context, saved ?: journey.toSaved()) },
                         enabled = following || canFollow,
                         modifier = Modifier.weight(1f),
                     ) {
@@ -605,6 +616,28 @@ fun JourneyDetailScreen(nav: AppNav, key: String) {
                 if (!following && nowSec < journey.dep - 3 * 3600) {
                     Text("Podes seguir a viagem a partir de 3 h antes da partida.", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            // "Começar viagem": a app passa a trabalhar só para esta viagem (A minha viagem).
+            if (nowSec >= journey.dep - 3 * 3600 && nowSec < journey.arr + 1800) item {
+                val tripLive by pt.carril.app.follow.MyTripState.live.collectAsStateWithLifecycle()
+                val active = tripLive?.trip?.journeyKey == key
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = {
+                        if (active) nav.go(Routes.MYTRIP)
+                        else myTripStarter.start(pt.carril.app.data.local.MyTrip((saved ?: journey.toSaved()).legs, journeyKey = key))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Outlined.Train, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (active) "A minha viagem" else "Começar viagem")
+                }
+                if (!active) Text(
+                    pt.carril.app.ui.mytrip.LOCATION_EXPLANATION,
+                    Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (breakAt != null) {
                 item { RiskCard(journey, lives, tr, breakAt, cancelIdx, vm.alternative, ref) { a -> nav.go(Routes.journey(a.key)) } }
@@ -812,6 +845,8 @@ class SavedJourneysViewModel(private val c: AppContainer) : ViewModel() {
     private var checked = emptySet<String>()
 
     fun check(list: List<SavedJourney>) {
+        // Viagens guardadas antes da 1.11 (ou sem rede na altura): descarrega o horário para abrir sem rede.
+        viewModelScope.launch { c.prefetchOffline() }
         val today = TimeUtils.today()
         val todo = list.filter { s -> s.key !in checked && s.legs.all { LocalDate.parse(it.serviceDate) in today.minusDays(1)..today.plusDays(14) } }
         if (todo.isEmpty()) return
@@ -848,7 +883,7 @@ fun SavedJourneysScreen(nav: AppNav, inTab: Boolean) {
     val c = LocalAppContainer.current
     val settings = LocalSettings.current
     val data by c.local.data.collectAsStateWithLifecycle()
-    val follow by FollowState.target.collectAsStateWithLifecycle()
+    val follows by FollowState.targets.collectAsStateWithLifecycle()
     val vm = appViewModel { SavedJourneysViewModel(it) }
     var past by rememberSaveable { mutableStateOf(false) }
     val nowSec = System.currentTimeMillis() / 1000
@@ -857,7 +892,7 @@ fun SavedJourneysScreen(nav: AppNav, inTab: Boolean) {
     val previous = all.filter { it.second.arr < nowSec && it.second.arr > nowSec - 30L * 86_400 }.sortedByDescending { it.second.dep }
     LaunchedEffect(upcoming.map { it.first.key }) { vm.check(upcoming.map { it.first }) }
     val live = rememberLive(enabled = upcoming.any { it.second.dep < nowSec + 12 * 3600 })
-    val followed = follow?.journey
+    val followedJourneys = follows.mapNotNull { it.journey }
 
     ScreenScaffold(title = if (inTab) "Viagens" else "Viagens guardadas", onBack = if (inTab) null else nav::back) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -869,11 +904,13 @@ fun SavedJourneysScreen(nav: AppNav, inTab: Boolean) {
                     ) { Text("Planear viagem") }
                 }
             }
-            if (followed != null) {
+            if (followedJourneys.isNotEmpty()) {
                 item { SectionLabel("A seguir agora") }
-                item {
-                    val j = followed.toJourney()
-                    JourneyCard(j, live, settings.minTransferMin, showRoute = true) { JourneyCache.put(j); nav.go(Routes.journey(j.key)) }
+                followedJourneys.forEach { followed ->
+                    item(key = "follow-${followed.key}") {
+                        val j = followed.toJourney()
+                        JourneyCard(j, live, settings.minTransferMin, showRoute = true) { JourneyCache.put(j); nav.go(Routes.journey(j.key)) }
+                    }
                 }
             }
             item {

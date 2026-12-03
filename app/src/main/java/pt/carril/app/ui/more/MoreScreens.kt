@@ -114,6 +114,8 @@ fun MoreScreen(nav: AppNav) {
             GroupCard {
                 MoreRow(Icons.Outlined.Star, "Favoritos", "Os teus comboios e estações") { nav.go(Routes.FAVORITES) }
                 RowDivider(56.dp)
+                MoreRow(Icons.Outlined.Insights, "As minhas viagens", "Quilómetros, estações e pontualidade (só neste telemóvel)") { nav.go(Routes.TRIP_STATS) }
+                RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Train, "Comboios", "Todos os comboios de hoje") { nav.trains(TrainListMode.ALL) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Block, "Comboios suprimidos") { nav.trains(TrainListMode.CANCELED) }
@@ -355,6 +357,15 @@ fun SettingsScreen(nav: AppNav) {
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = { scope.launch { container.local.clearHistory() } }) { Text("Limpar histórico") }
+                Spacer(Modifier.height(16.dp))
+                Text("Histórico de viagens", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "As viagens feitas com \"A minha viagem\" (estações, horas e quilómetros aproximados), para as estatísticas. Fica apenas neste dispositivo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = { scope.launch { container.local.clearTrips() } }) { Text("Apagar histórico de viagens") }
             }
 
             Spacer(Modifier.height(32.dp))
@@ -430,6 +441,22 @@ private fun JourneySettingsContent(settings: pt.carril.app.data.local.Settings, 
         SwitchRow("Antes de cada partida", "10 min antes, com a linha e o atraso", settings.tripAlertDeparture) { store.setTripAlertDeparture(it) }
         Spacer(Modifier.height(14.dp))
         SwitchRow("Chegada à estação de transbordo", "Diz a linha e a hora do comboio seguinte", settings.tripAlertTransfer) { store.setTripAlertTransfer(it) }
+    }
+    Label("A minha viagem")
+    FlatCard(Modifier.fillMaxWidth()) {
+        MinutesSlider("Aviso de chegada", "\"Chegas a … em N min\" antes do destino e de cada transbordo", settings.myTripApproachMin, 2..30) { store.setMyTripApproach(it) }
+        Spacer(Modifier.height(14.dp))
+        SwitchRow("Alarme forte", "Som de alarme e vibração repetidos até carregares em \"Acordei\" (para quem adormece)", settings.myTripAlarmOn) { store.setMyTripAlarm(it) }
+        if (settings.myTripAlarmOn) {
+            Spacer(Modifier.height(12.dp))
+            MinutesSlider("Tocar antes do destino ou transbordo", "Minutos antes da chegada prevista", settings.myTripAlarmMin, 1..30) { store.setMyTripAlarmMin(it) }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Durante a viagem a app usa a localização do telemóvel para confirmar que vais a bordo. Não sai do telemóvel e não fica guardada.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -559,9 +586,10 @@ fun PrivacyScreen(nav: AppNav) {
         )
         Heading("No teu telemóvel")
         Paragraph(
-            "Favoritos, pesquisas recentes, comboios que segues, viagens guardadas, definições e o histórico de material " +
-                "circulante ficam só no teu telemóvel e são apagados se desinstalares a app. As viagens guardadas que já " +
-                "terminaram há mais de 30 dias são apagadas automaticamente ao abrir a app."
+            "Favoritos, pesquisas recentes, comboios que segues, viagens guardadas (com o horário para abrir sem rede), " +
+                "o histórico das tuas viagens, definições e o histórico de material circulante ficam só no teu telemóvel " +
+                "e são apagados se desinstalares a app. As viagens guardadas que já terminaram há mais de 30 dias são " +
+                "apagadas automaticamente ao abrir a app. O histórico das tuas viagens pode ser apagado nas Definições."
         )
         Heading("Pedidos à internet")
         Paragraph(
@@ -606,9 +634,17 @@ fun PrivacyScreen(nav: AppNav) {
                 "garante ligações: não é responsável caso, por atrasos, supressões ou outra circunstância, não seja possível " +
                 "efetuar o transbordo planeado. Confirma sempre junto da CP ou da Fertagus. As viagens guardadas ficam só no teu telemóvel."
         )
-        Heading("Localização e notificações")
+        Heading("Localização (A minha viagem)")
         Paragraph(
-            "A app não pede nem usa a tua localização. As notificações só aparecem para os comboios e as viagens que escolhes seguir."
+            "A app só usa a localização do telemóvel enquanto \"A minha viagem\" está ativa e depois de a autorizares. " +
+                "Serve para confirmar que vais a bordo e acertar a posição entre estações. É tratada apenas no telemóvel: " +
+                "não é enviada para a CarrilPT nem para outros serviços, e o percurso não fica guardado (o histórico só " +
+                "guarda as estações e as horas). A base legal é o teu consentimento, que podes retirar a qualquer momento " +
+                "nas definições do Android; sem localização, o modo continua a funcionar pelos dados do comboio."
+        )
+        Heading("Notificações")
+        Paragraph(
+            "As notificações só aparecem para os comboios e as viagens que escolhes seguir ou em que dizes que vais."
         )
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = { openUrl(context, Config.PRIVACY_URL) }) { Text("Política de privacidade completa") }
@@ -634,6 +670,12 @@ fun TermsScreen(nav: AppNav) {
         Paragraph(
             "A app é fornecida tal como está. Não nos responsabilizamos por perdas de ligação, atrasos ou outros prejuízos " +
                 "resultantes do uso da informação mostrada."
+        )
+        Heading("Avisos e alarme")
+        Paragraph(
+            "Os avisos de chegada, de transbordo e o alarme de \"A minha viagem\" são uma ajuda: dependem dos dados em tempo " +
+                "real, do GPS, da rede e das definições do telemóvel, e podem falhar ou chegar atrasados. Não garantem que " +
+                "acordas nem que sais na paragem certa."
         )
         Heading("Contribuições")
         Paragraph(

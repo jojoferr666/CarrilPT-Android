@@ -65,6 +65,9 @@ object Routes {
     const val ABOUT = "about"
     const val PRIVACY = "privacy"
     const val TERMS = "terms"
+    /** "A minha viagem" (igual a MyTripService.ROUTE). */
+    const val MYTRIP = "mytrip"
+    const val TRIP_STATS = "trip_stats"
     const val CONTACT = "contact"
     const val ALERTS = "alerts"
     const val RELIABILITY = "reliability"

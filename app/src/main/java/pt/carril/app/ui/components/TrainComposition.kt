@@ -156,6 +156,8 @@ fun UnitDrawing(model: pt.carril.app.data.model.TrainModel, height: androidx.com
         bitmap = bitmap,
         contentDescription = model.name,
         contentScale = ContentScale.FillHeight,
+        // Quando não cabe toda, mostra-se a parte da esquerda (a frente do comboio).
+        alignment = Alignment.CenterStart,
         filterQuality = FilterQuality.High,
         modifier = modifier.height(height).width(height * aspect),
     )

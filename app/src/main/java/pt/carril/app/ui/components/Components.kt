@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,11 +52,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -432,12 +436,9 @@ fun CarrilLoader(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.D
     }
 }
 
-/**
- * Esqueleto da página enquanto os dados chegam: blocos cinzentos com a forma das linhas
- * que vão aparecer (hora + nome + detalhe), a pulsar devagar.
- */
+/** Cor dos blocos do esqueleto, a pulsar devagar (igual em todos os esqueletos do ecrã). */
 @Composable
-fun SkeletonRows(modifier: Modifier = Modifier, rows: Int = 8, header: Boolean = true, contentInset: Boolean = true) {
+fun skeletonColor(): Color {
     val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeleton")
     val alpha by pulse.animateFloat(
         initialValue = 0.45f,
@@ -448,33 +449,118 @@ fun SkeletonRows(modifier: Modifier = Modifier, rows: Int = 8, header: Boolean =
         ),
         label = "skeletonAlpha",
     )
-    val block = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha)
-    @Composable
-    fun Bar(width: androidx.compose.ui.unit.Dp?, height: androidx.compose.ui.unit.Dp, weight: Modifier = Modifier) {
-        Box(
-            weight.then(if (width != null) Modifier.width(width) else Modifier)
-                .height(height)
-                .background(block, MaterialTheme.shapes.extraSmall),
-        )
-    }
-    Column(
-        modifier.fillMaxWidth().padding(horizontal = if (contentInset) 16.dp else 0.dp, vertical = 8.dp).semantics { contentDescription = "A carregar" },
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        if (header) {
-            Bar(180.dp, 22.dp)
-            Bar(120.dp, 14.dp)
-            Spacer(Modifier.height(4.dp))
-        }
+    return MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha)
+}
+
+/** Um bloco cinzento do esqueleto. */
+@Composable
+fun SkeletonBlock(
+    modifier: Modifier = Modifier,
+    width: androidx.compose.ui.unit.Dp? = null,
+    height: androidx.compose.ui.unit.Dp = 14.dp,
+    shape: androidx.compose.ui.graphics.Shape = MaterialTheme.shapes.extraSmall,
+    color: Color = skeletonColor(),
+) {
+    Box(modifier.then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()).height(height).background(color, shape))
+}
+
+/**
+ * Esqueleto das partidas e chegadas: cada linha tem a forma da linha real (hora, etiqueta da
+ * categoria, destino e linha de baixo), com o mesmo espaçamento e separadores.
+ */
+@Composable
+fun SkeletonBoardRows(rows: Int = 9) {
+    val c = skeletonColor()
+    Column(Modifier.fillMaxWidth().semantics { contentDescription = "A carregar" }) {
         repeat(rows) { i ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Bar(44.dp, 16.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Bar(if (i % 3 == 0) 200.dp else 150.dp, 14.dp)
-                    Bar(if (i % 2 == 0) 110.dp else 90.dp, 10.dp)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(62.dp)) { SkeletonBlock(width = 46.dp, height = 20.dp, color = c) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SkeletonBlock(width = 24.dp, height = 24.dp, shape = RoundedCornerShape(6.dp), color = c)
+                        Spacer(Modifier.width(8.dp))
+                        SkeletonBlock(width = if (i % 3 == 0) 150.dp else if (i % 3 == 1) 110.dp else 170.dp, height = 18.dp, color = c)
+                    }
+                    SkeletonBlock(width = if (i % 2 == 0) 230.dp else 190.dp, height = 12.dp, color = c)
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         }
+    }
+}
+
+/** Esqueleto de um cartão de viagem (horas, barra dos comboios e linha dos transbordos). */
+@Composable
+fun SkeletonJourneyCard(color: Color = skeletonColor()) {
+    FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SkeletonBlock(width = 64.dp, height = 26.dp, color = color)
+            Spacer(Modifier.weight(1f))
+            SkeletonBlock(width = 40.dp, height = 12.dp, color = color)
+            Spacer(Modifier.weight(1f))
+            SkeletonBlock(width = 64.dp, height = 26.dp, color = color)
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SkeletonBlock(width = 10.dp, height = 10.dp, shape = CircleShape, color = color)
+            repeat(3) {
+                Box(Modifier.weight(1f).height(2.dp).background(color))
+                SkeletonBlock(width = 26.dp, height = 22.dp, shape = RoundedCornerShape(5.dp), color = color)
+            }
+            Box(Modifier.weight(1f).height(2.dp).background(color))
+            SkeletonBlock(width = 10.dp, height = 10.dp, shape = CircleShape, color = color)
+        }
+        Spacer(Modifier.height(14.dp))
+        SkeletonBlock(width = 240.dp, height = 12.dp, color = color)
+    }
+}
+
+/** Esqueleto da lista de paragens de um comboio (hora, ponto na linha e nome). */
+@Composable
+fun SkeletonStops(rows: Int = 6, color: Color = skeletonColor()) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        repeat(rows) { i ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SkeletonBlock(width = 44.dp, height = 16.dp, color = color)
+                Spacer(Modifier.width(14.dp))
+                SkeletonBlock(width = 12.dp, height = 12.dp, shape = CircleShape, color = color)
+                Spacer(Modifier.width(14.dp))
+                SkeletonBlock(width = if (i % 2 == 0) 160.dp else 120.dp, height = 16.dp, color = color)
+            }
+        }
+    }
+}
+
+/**
+ * Botão de atualizar: o ícone roda ao carregar e continua a rodar enquanto [refreshing];
+ * quando termina, acaba a volta em vez de parar a meio.
+ */
+@Composable
+fun RefreshButton(refreshing: Boolean, onClick: () -> Unit) {
+    val angle = remember { androidx.compose.animation.core.Animatable(0f) }
+    val current by androidx.compose.runtime.rememberUpdatedState(refreshing)
+    var taps by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val handledTaps = remember { intArrayOf(0) }
+    androidx.compose.runtime.LaunchedEffect(taps, refreshing) {
+        val tapped = taps != handledTaps[0]
+        handledTaps[0] = taps
+        if (!tapped && !refreshing) {
+            // Acaba a volta em curso.
+            val end = kotlin.math.ceil(angle.value / 360f) * 360f
+            if (end != angle.value) angle.animateTo(end, androidx.compose.animation.core.tween(400))
+            angle.snapTo(0f)
+            return@LaunchedEffect
+        }
+        do {
+            angle.animateTo(angle.value + 360f, androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.LinearEasing))
+        } while (current)
+        angle.snapTo(0f)
+    }
+    IconButton(onClick = { taps++; onClick() }) {
+        Icon(
+            Icons.Outlined.Refresh,
+            contentDescription = if (refreshing) "A atualizar" else "Atualizar",
+            modifier = Modifier.graphicsLayer { rotationZ = angle.value },
+        )
     }
 }

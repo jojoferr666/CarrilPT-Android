@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
@@ -51,6 +53,8 @@ import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
@@ -262,6 +266,10 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
     /** Unidades que fizeram este comboio, guardadas no Supabase (CarrilPT e trainstatus). */
     val publicHistory: StateFlow<List<pt.carril.app.data.remote.UnitContribution>> = _publicHistory.asStateFlow()
 
+    private val _refreshing = MutableStateFlow(false)
+    /** Há um pedido em curso (o botão de atualizar roda). */
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+
     private val _contribError = MutableStateFlow<String?>(null)
     /** Falha ao gravar uma contribuição (a alteração mostrada logo é desfeita). */
     val contribError: StateFlow<String?> = _contribError.asStateFlow()
@@ -464,7 +472,9 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
         job?.cancel()
         val d = _date.value
         // Abre logo com a última versão vista (se houver) e atualiza por cima.
-        if (!silent || _schedule.value !is Load.Ok) _schedule.value = c.rail.cachedTrain(number, d)?.let { Load.Ok(it) } ?: Load.Loading
+        if (!silent || _schedule.value !is Load.Ok) {
+            _schedule.value = (c.rail.cachedTrain(number, d) ?: c.local.offlineTrain(number, d.toString()))?.let { Load.Ok(it) } ?: Load.Loading
+        }
         job = viewModelScope.launch {
             val result = loadCatching {
                 c.rail.train(number, d) { partial ->
@@ -472,8 +482,23 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                     if (_schedule.value !is Load.Ok) _schedule.value = Load.Ok(partial)
                 }
             }
-            // Com algo já no ecrã, um erro de atualização não o apaga.
-            if (!(result is Load.Error && _schedule.value is Load.Ok)) _schedule.value = result
+            // Com algo já no ecrã (ou uma cópia de uma viagem guardada), um erro de atualização não o apaga.
+            val offline = if (result is Load.Error) c.local.offlineTrain(number, d.toString()) else null
+            when {
+                result is Load.Error && _schedule.value is Load.Ok -> Unit
+                offline != null -> _schedule.value = Load.Ok(offline)
+                else -> _schedule.value = result
+            }
+            // Comboio de uma viagem guardada: a cópia sem rede fica com o horário mais recente.
+            val fresh = (result as? Load.Ok)?.value
+            if (fresh != null && c.local.data.value.savedJourneys.any { j -> j.legs.any { it.train == number && it.serviceDate == d.toString() } }) {
+                c.local.saveOfflineTrain(number, d.toString(), fresh)
+            }
+        }
+        // Só as atualizações pedidas (não as automáticas de cada minuto) fazem rodar o botão.
+        if (!silent) {
+            _refreshing.value = true
+            job?.invokeOnCompletion { if (job?.isActive != true) _refreshing.value = false }
         }
         if (!silent && _tsUnit.value?.first != d) viewModelScope.launch {
             val u = c.rail.contributedUnit(number, d)
@@ -533,6 +558,8 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val reliability by vm.reliability.collectAsStateWithLifecycle()
     val weekdays by vm.weekdays.collectAsStateWithLifecycle()
     val contribError by vm.contribError.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val online by pt.carril.app.util.NetworkStatus.online.collectAsStateWithLifecycle()
     val toastContext = LocalContext.current
     LaunchedEffect(contribError) {
         contribError?.let { android.widget.Toast.makeText(toastContext, it, android.widget.Toast.LENGTH_LONG).show(); vm.clearContribError() }
@@ -575,6 +602,17 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
 
     val stationName: (String?) -> String? = { code -> code?.let { c -> StationIds.codeToNodeId(c)?.let { stations[it]?.name } } }
     val progress = remember(sched, liveVehicle) { progressOf(sched, liveVehicle) }
+    var showMyTrip by rememberSaveable { mutableStateOf(false) }
+    val myTripStarter = pt.carril.app.ui.mytrip.rememberMyTripStarter(nav)
+    if (showMyTrip && sched != null) {
+        pt.carril.app.ui.mytrip.StartMyTripSheet(
+            schedule = sched,
+            date = date,
+            defaultFrom = progress.currentIndex ?: progress.nextIndex ?: 0,
+            onDismiss = { showMyTrip = false },
+            onStart = { t -> showMyTrip = false; myTripStarter.start(t) },
+        )
+    }
     val compositionLabel = remember(liveVehicle, sched, category) {
         val hint = "${sched?.origin.orEmpty()} ${sched?.destination.orEmpty()}"
         val units = liveVehicle?.units.orEmpty()
@@ -615,13 +653,20 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 )
                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Partilhar"))
             }) { Icon(Icons.Outlined.Share, contentDescription = "Partilhar") }
-            IconButton(onClick = { vm.load() }) { Icon(Icons.Outlined.Refresh, contentDescription = "Atualizar") }
+            pt.carril.app.ui.components.RefreshButton(refreshing = refreshing, onClick = { vm.load() })
         },
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
         ) {
+            if (!online) item {
+                pt.carril.app.ui.components.InfoBanner(
+                    "Sem rede: a mostrar o último horário guardado. O tempo real volta quando houver rede.",
+                    icon = Icons.Outlined.CloudOff,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
             // Data
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -652,13 +697,29 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 when {
                     sched != null -> {
                         ScheduleHeader(sched, category)
+                        // "Estou neste comboio": hoje (ou o de ontem ainda em viagem), comboios de passageiros.
+                        val tripLive by pt.carril.app.follow.MyTripState.live.collectAsStateWithLifecycle()
+                        val onThisTrain = tripLive?.trip?.legs?.any { it.train == number && it.serviceDate == date.toString() } == true
+                        if (category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS && sched.stops.size >= 2 &&
+                            (date == TimeUtils.today() || isToday) && liveVehicle?.status != pt.carril.app.data.model.VehicleStatus.COMPLETED
+                        ) {
+                            Spacer(Modifier.height(10.dp))
+                            androidx.compose.material3.FilledTonalButton(
+                                onClick = { if (onThisTrain) nav.go(pt.carril.app.ui.navigation.Routes.MYTRIP) else showMyTrip = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Outlined.Train, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (onThisTrain) "A minha viagem" else "Estou neste comboio")
+                            }
+                        }
                         if (liveVehicle == null) occupancyLabel(occupancy)?.let { (label, color) ->
                             Spacer(Modifier.height(8.dp))
                             Pill(label, color = color)
                         }
                     }
                     liveVehicle != null -> LiveOnlyHeader(liveVehicle)
-                    schedule is Load.Loading -> pt.carril.app.ui.components.SkeletonRows(contentInset = false)
+                    schedule is Load.Loading -> TrainPageSkeleton()
                     schedule is Load.Error -> {
                         ErrorState((schedule as Load.Error).message, onRetry = { vm.load() })
                     }
@@ -1060,6 +1121,44 @@ private fun situationColor(text: String?): Color? {
         "atras" in t || "segundo a ip" in t -> SmallDelay
         "realizado" in t || "hora" in t || "circula" in t -> OnTime
         else -> null
+    }
+}
+
+/**
+ * Esqueleto da página do comboio: a mesma estrutura da página (cabeçalho, secções com o título
+ * e cartões do tamanho real), à espera dos dados.
+ */
+@Composable
+private fun TrainPageSkeleton() {
+    val c = pt.carril.app.ui.components.skeletonColor()
+    val block = @Composable { h: androidx.compose.ui.unit.Dp ->
+        pt.carril.app.ui.components.SkeletonBlock(height = h, shape = MaterialTheme.shapes.large, color = c)
+    }
+    Column(Modifier.semantics { contentDescription = "A carregar o comboio" }) {
+        FlatCard(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                pt.carril.app.ui.components.SkeletonBlock(width = 30.dp, height = 26.dp, shape = RoundedCornerShape(6.dp), color = c)
+                Spacer(Modifier.width(10.dp))
+                pt.carril.app.ui.components.SkeletonBlock(width = 120.dp, height = 14.dp, color = c)
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pt.carril.app.ui.components.SkeletonBlock(width = 70.dp, height = 26.dp, color = c)
+                    pt.carril.app.ui.components.SkeletonBlock(width = 110.dp, height = 14.dp, color = c)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pt.carril.app.ui.components.SkeletonBlock(width = 70.dp, height = 26.dp, color = c)
+                    pt.carril.app.ui.components.SkeletonBlock(width = 110.dp, height = 14.dp, color = c)
+                }
+            }
+        }
+        SectionHeader("Material circulante")
+        block(110.dp)
+        SectionHeader("Em tempo real")
+        block(170.dp)
+        SectionHeader("Paragens")
+        pt.carril.app.ui.components.SkeletonStops(rows = 7, color = c)
     }
 }
 

@@ -78,7 +78,43 @@ data class LocalData(
     val favoriteStations: List<String> = emptyList(),
     val savedJourneys: List<SavedJourney> = emptyList(),
     val routeSearches: List<RouteSearch> = emptyList(),
+    /** Horário completo dos comboios das viagens guardadas, para abrir sem rede. */
+    val offlineTrains: List<OfflineTrain> = emptyList(),
+    /** Viagens feitas com "A minha viagem" (só neste telemóvel; para as estatísticas). */
+    val trips: List<TripRecord> = emptyList(),
 )
+
+/** "A minha viagem" em curso: um ou mais troços (de uma viagem guardada ou de um só comboio). */
+@Serializable
+data class MyTrip(val legs: List<SavedLeg>, val journeyKey: String? = null, val startedAt: Long = System.currentTimeMillis()) {
+    val key: String get() = legs.joinToString("|") { "${it.train}@${it.serviceDate}:${it.stops.first().code}-${it.stops.last().code}" }
+}
+
+/**
+ * Um comboio apanhado com "A minha viagem" (histórico local). Só estações e horas: o percurso do
+ * GPS não é guardado. [km] é aproximado.
+ */
+@Serializable
+data class TripRecord(
+    val train: Int,
+    val category: String,
+    val date: String,
+    val fromCode: String,
+    val fromName: String,
+    val toCode: String,
+    val toName: String,
+    val depPlanned: Long,
+    val arrPlanned: Long,
+    val arrDelaySec: Int? = null,
+    val km: Double? = null,
+    val journeyKey: String? = null,
+    val transferAtRisk: Boolean = false,
+    val doneAt: Long = System.currentTimeMillis(),
+)
+
+/** Cópia do horário de um comboio de uma viagem guardada ([date] em ISO). */
+@Serializable
+data class OfflineTrain(val train: Int, val date: String, val schedule: pt.carril.app.data.model.TrainSchedule)
 
 /**
  * Armazenamento local simples em JSON (sem base de dados), com escrita atómica.
@@ -100,7 +136,7 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
             if (stored != null) _data.value = stored
             loaded.complete(Unit)
             // Viagens que terminaram há mais de 30 dias saem ao abrir a app (política de privacidade).
-            update { d -> d.copy(savedJourneys = recentJourneys(d.savedJourneys)) }
+            update { d -> withOffline(d.copy(savedJourneys = recentJourneys(d.savedJourneys))) }
         }
     }
 
@@ -204,7 +240,32 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
     /** Guarda (ou tira, se já estava) uma viagem. As que acabaram há mais de 30 dias saem. */
     suspend fun toggleSavedJourney(j: SavedJourney) = update { d ->
         val kept = recentJourneys(d.savedJourneys)
-        d.copy(savedJourneys = if (kept.any { it.key == j.key }) kept.filterNot { it.key == j.key } else kept + j)
+        withOffline(d.copy(savedJourneys = if (kept.any { it.key == j.key }) kept.filterNot { it.key == j.key } else kept + j))
+    }
+
+    suspend fun addTrips(records: List<TripRecord>) = update { d -> d.copy(trips = d.trips + records) }
+
+    suspend fun clearTrips() = update { d -> d.copy(trips = emptyList()) }
+
+    /** Guarda o horário de um comboio de uma viagem guardada (só se pertencer a uma). */
+    suspend fun saveOfflineTrain(train: Int, date: String, schedule: pt.carril.app.data.model.TrainSchedule) = update { d ->
+        withOffline(d.copy(offlineTrains = d.offlineTrains.filterNot { it.train == train && it.date == date } + OfflineTrain(train, date, schedule)))
+    }
+
+    fun offlineTrain(train: Int, date: String): pt.carril.app.data.model.TrainSchedule? =
+        _data.value.offlineTrains.firstOrNull { it.train == train && it.date == date }?.schedule
+
+    /** Comboios de viagens guardadas que ainda não têm cópia sem rede. */
+    fun missingOffline(): List<Pair<Int, String>> {
+        val d = _data.value
+        val have = d.offlineTrains.map { it.train to it.date }.toSet()
+        return d.savedJourneys.flatMap { j -> j.legs.map { it.train to it.serviceDate } }.distinct().filter { it !in have }
+    }
+
+    /** As cópias sem rede só existem para comboios de viagens guardadas. */
+    private fun withOffline(d: LocalData): LocalData {
+        val used = d.savedJourneys.flatMap { j -> j.legs.map { it.train to it.serviceDate } }.toSet()
+        return d.copy(offlineTrains = d.offlineTrains.filter { (it.train to it.date) in used })
     }
 
     suspend fun recordRouteSearch(r: RouteSearch) = update { d ->

@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
         /** "journey?key=…" com uma chave de viagem (ver Journey.key): mais nada. */
         fun isAllowedRoute(route: String): Boolean {
+            if (route == pt.carril.app.follow.MyTripService.ROUTE) return true
             if (!route.startsWith("journey?key=") || route.length > 600) return false
             val key = android.net.Uri.decode(route.removePrefix("journey?key="))
             return Regex("""^[0-9]+@\d{4}-\d{2}-\d{2}:[0-9A-Za-z_:-]+-[0-9A-Za-z_:-]+(\|[0-9]+@\d{4}-\d{2}-\d{2}:[0-9A-Za-z_:-]+-[0-9A-Za-z_:-]+)*$""").matches(key)

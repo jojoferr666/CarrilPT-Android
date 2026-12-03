@@ -28,6 +28,29 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.11
+
+> Não há SQL novo nesta versão. Volta a publicar `docs/privacidade.html` e `docs/termos.html` (mudaram por causa da localização).
+
+- **A minha viagem**: na página de um comboio, "Estou neste comboio" (escolhes onde entraste e o destino, com sugestões das viagens guardadas, das estações favoritas e dos destinos habituais); numa viagem guardada, "Começar viagem" (todos os troços e transbordos).
+  - Ecrã simples: próxima paragem, minutos até ao destino, atraso, linha de chegada, transbordo em risco com a alternativa e a lista de paragens com a atual destacada.
+  - Notificação fixa no ecrã bloqueado; no Android 16+ é uma "atualização em direto" (barra de progresso com os troços e resumo na barra de estado). Só é atualizada quando algo muda.
+  - Avisos: "Chegas a X em N min", "Próxima paragem: a tua", comboio suprimido, mudança de percurso, mudança de linha, parado muito tempo entre estações e transbordo em risco. **Alarme forte** opcional (som de alarme e vibração até "Acordei"), com os minutos nas Definições.
+  - GPS só durante a viagem e depois de autorizado: confirma que vais a bordo e acerta a posição. Sem rede (túneis), continua pelo horário e pelo último atraso conhecido, e os avisos disparam na mesma. Termina sozinha à chegada.
+  - Partilha em texto (como a de um comboio) e **histórico local** com estatísticas em Mais → As minhas viagens: quilómetros aproximados, tempo no comboio, estações onde entraste e saíste, comboios mais usados, pontualidade, transbordos e recordes. Sem conta; apaga-se nas Definições.
+- **Seguir vários comboios** ao mesmo tempo, cada um com a sua notificação.
+- **Viagens offline**: ao guardar uma viagem, o horário completo de cada comboio fica no telemóvel; o detalhe da viagem, a página dos comboios e os avisos funcionam sem rede.
+- **Carregamento**: esqueletos com a forma real de cada página (estações, comboio com as secções e percursos); o botão de atualizar roda enquanto atualiza.
+- **Estação**: deslizar entre Serviços, Partidas, Chegadas e Todos acompanha o dedo, como as abas principais.
+- **Material circulante**: os desenhos mostram a frente do comboio (alinhados à esquerda).
+
+#### Play Store: localização
+
+No Play Console, em *Política e programas → Conteúdo da app*:
+- **Autorizações de localização**: a app usa a localização só em primeiro plano, durante "A minha viagem" (não pede localização em segundo plano).
+- **Serviços em primeiro plano**: declara o tipo *location* (A minha viagem: confirmar que o utilizador vai a bordo e acompanhar a viagem até ao destino) e *dataSync* (seguir comboios). Pode ser pedido um vídeo curto a mostrar a funcionalidade.
+- **Segurança dos dados**: a localização é tratada só no telemóvel e nunca é enviada, por isso, pelas regras da Google, não conta como "recolhida". Confirma no formulário e, se preferires, declara-a como opcional, para "funcionalidade da app" e não partilhada.
+
 ### Novidades da versão 1.10
 
 > **Atualizar o Supabase:** corre `supabase/06_limpeza.sql` no SQL Editor (depois do 01 a 05; pode ser corrido de novo).

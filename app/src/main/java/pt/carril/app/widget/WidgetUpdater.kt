@@ -120,7 +120,7 @@ object WidgetUpdater {
         val mapIds = ids(context, MapWidgetProvider::class.java)
         if (mapIds.isNotEmpty() && vehicles != null) {
             val railLines = runCatching { container.railNetwork.load()?.lines }.getOrNull()
-            val focusNumber = FollowState.target.value?.trainNumber
+            val focusNumber = FollowState.targets.value.firstOrNull()?.trainNumber
                 ?: container.local.data.value.favoriteTrains.firstOrNull { n -> vehicles.any { it.trainNumber == n && it.status.isRunning } }
             val focus = focusNumber?.let { n -> vehicles.firstOrNull { it.trainNumber == n && it.hasPosition } }
             mapIds.forEach { id ->

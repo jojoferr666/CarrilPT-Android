@@ -7,6 +7,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- "A minha viagem": GPS só com a viagem ativa e depois de autorizado (confirma que vais a bordo) -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Manter o temporizador do alarme de chegada a funcionar com o ecrã desligado -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Android 16+: a viagem aparece como "atualização em direto" (barra de estado e ecrã bloqueado) -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <application
         android:name=".CarrilApp"
@@ -46,6 +54,11 @@
             android:name=".follow.FollowService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".follow.MyTripService"
+            android:exported="false"
+            android:foregroundServiceType="location|dataSync" />
 
         <receiver
             android:name=".widget.TrainWidgetProvider"

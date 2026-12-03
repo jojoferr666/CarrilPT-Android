@@ -6,8 +6,6 @@ import kotlinx.coroutines.async
 import pt.carril.app.data.model.VehicleStatus
 import pt.carril.app.data.repo.GtfsBoard
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -52,6 +50,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -260,7 +259,13 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
                 Load.Loading -> Load.Loading
             }
         }
+        _refreshing.value = true
+        job?.invokeOnCompletion { if (job?.isActive != true) _refreshing.value = false }
     }
+
+    private val _refreshing = MutableStateFlow(false)
+    /** Há um pedido em curso (o botão de atualizar roda). */
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
     fun toggleFavorite() = viewModelScope.launch { c.local.toggleFavoriteStation(code) }
 
@@ -334,25 +339,22 @@ fun StationBoardScreen(nav: AppNav, code: String) {
     val date by vm.date.collectAsStateWithLifecycle()
     val time by vm.time.collectAsStateWithLifecycle()
     val result by vm.result.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val hours by vm.hours.collectAsStateWithLifecycle()
     val liveByNumber by vm.liveByNumber.collectAsStateWithLifecycle()
     val services by vm.services.collectAsStateWithLifecycle()
     val platformOf = remember(services) { services.orEmpty().associate { it.train to it.platform } }
 
-    var direction by rememberSaveable { mutableStateOf(BoardDirection.DEPARTURES) }
-    var servicesTab by rememberSaveable { mutableStateOf(false) }
+    // Separadores: Serviços, Partidas, Chegadas, Todos. Deslizar acompanha o dedo (como as abas principais).
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = 1) { BoardDirection.entries.size + 1 }
+    val pagerScope = rememberCoroutineScope()
+    val servicesTab = pager.currentPage == 0
     // Vista de painel (como os painéis de partidas da IP), lembrada entre estações nesta sessão.
     var panelView by rememberSaveable { mutableStateOf(false) }
     val facilities by vm.facilities.collectAsStateWithLifecycle()
     val freightDay by vm.freightDay.collectAsStateWithLifecycle()
     LaunchedEffect(servicesTab, date) { if (servicesTab) vm.loadServicesTab() }
     var groups by rememberSaveable { mutableStateOf(setOf(TrainGroup.PASSENGERS.name, TrainGroup.FREIGHT.name, TrainGroup.SERVICE.name, INTL)) }
-    // Separadores pela ordem do ecrã: Serviços, Partidas, Chegadas, Todos (deslizar muda de separador).
-    val tabIndex = if (servicesTab) 0 else BoardDirection.entries.indexOf(direction) + 1
-    fun selectTab(i: Int) {
-        val k = i.coerceIn(0, BoardDirection.entries.size)
-        if (k == 0) servicesTab = true else { servicesTab = false; direction = BoardDirection.entries[k - 1] }
-    }
     var showDate by rememberSaveable { mutableStateOf(false) }
     var showTime by rememberSaveable { mutableStateOf(false) }
 
@@ -374,50 +376,39 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     contentDescription = if (panelView) "Vista de lista" else "Vista de painel",
                 )
             }
-            IconButton(onClick = { vm.load() }) { Icon(Icons.Outlined.Refresh, "Atualizar") }
+            pt.carril.app.ui.components.RefreshButton(refreshing = refreshing, onClick = { vm.load() })
         },
     ) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding).pointerInput(tabIndex) {
-                var dx = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { dx = 0f },
-                    onDragEnd = { if (dx < -SWIPE_PX) selectTab(tabIndex + 1) else if (dx > SWIPE_PX) selectTab(tabIndex - 1) },
-                    onDragCancel = { dx = 0f },
-                ) { _, d -> dx += d }
-            },
-            contentPadding = PaddingValues(bottom = 32.dp),
-        ) {
+      Column(Modifier.fillMaxSize().padding(padding)) {
+        // "Serviços" primeiro, depois partidas, chegadas e ambos.
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            val n = BoardDirection.entries.size + 1
+            val labels = listOf("Serviços") + BoardDirection.entries.map { it.label }
+            labels.forEachIndexed { i, label ->
+                SegmentedButton(
+                    selected = pager.targetPage == i,
+                    onClick = { pagerScope.launch { pager.animateScrollToPage(i) } },
+                    shape = SegmentedButtonDefaults.itemShape(i, n),
+                    label = { Text(label, maxLines = 1) },
+                )
+            }
+        }
+        androidx.compose.foundation.pager.HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { page ->
+        val pageServices = page == 0
+        val direction = if (pageServices) BoardDirection.DEPARTURES else BoardDirection.entries[page - 1]
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    // "Serviços" primeiro, depois partidas, chegadas e ambos.
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        val n = BoardDirection.entries.size + 1
-                        SegmentedButton(
-                            selected = servicesTab,
-                            onClick = { servicesTab = true },
-                            shape = SegmentedButtonDefaults.itemShape(0, n),
-                            label = { Text("Serviços", maxLines = 1) },
-                        )
-                        BoardDirection.entries.forEachIndexed { i, d ->
-                            SegmentedButton(
-                                selected = !servicesTab && direction == d,
-                                onClick = { servicesTab = false; direction = d },
-                                shape = SegmentedButtonDefaults.itemShape(i + 1, n),
-                                label = { Text(d.label, maxLines = 1) },
-                            )
-                        }
-                    }
                     Spacer(Modifier.height(12.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill(TimeUtils.niceDate(date), icon = Icons.Outlined.CalendarMonth, onClick = { showDate = true })
-                        if (!servicesTab) Pill(time?.format(TimeUtils.hhmm) ?: "Agora", icon = Icons.Outlined.Schedule, onClick = { showTime = true })
+                        if (!pageServices) Pill(time?.format(TimeUtils.hhmm) ?: "Agora", icon = Icons.Outlined.Schedule, onClick = { showTime = true })
                         if (time != null || date != TimeUtils.today()) {
                             Pill("Repor para agora", onClick = { vm.setDate(TimeUtils.today()); vm.setTime(null) })
                         }
                     }
-                    if (!servicesTab) Spacer(Modifier.height(8.dp))
-                    if (!servicesTab) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!pageServices) Spacer(Modifier.height(8.dp))
+                    if (!pageServices) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TrainGroup.entries.forEach { g ->
                             FilterChip(
                                 selected = g.name in groups,
@@ -434,7 +425,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     Spacer(Modifier.height(4.dp))
                 }
             }
-            if (servicesTab) {
+            if (pageServices) {
                 item {
                     StationServicesCard(
                         services.orEmpty(),
@@ -447,7 +438,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
             }
 
             when (val r = result) {
-                is Load.Loading -> item { pt.carril.app.ui.components.SkeletonRows(header = false, rows = 9) }
+                is Load.Loading -> item { pt.carril.app.ui.components.SkeletonBoardRows(9) }
                 is Load.Error -> item { ErrorState(r.message, onRetry = { vm.load() }) }
                 is Load.Ok -> {
                     val board = r.value.board
@@ -514,6 +505,8 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                 }
             }
         }
+        }
+      }
     }
 
     if (showDate) DatePickerSheet(date, onDismiss = { showDate = false }, onPick = { vm.setDate(it) })
@@ -522,7 +515,6 @@ fun StationBoardScreen(nav: AppNav, code: String) {
 
 /** Filtro "Internacional" (Celta): é de passageiros, mas tem o seu próprio filtro. */
 private const val INTL = "INTERNACIONAL"
-private const val SWIPE_PX = 120f
 
 /** "24-11-2026" -> "2026-11-24" */
 private fun ipDateToIso(d: String): String? {

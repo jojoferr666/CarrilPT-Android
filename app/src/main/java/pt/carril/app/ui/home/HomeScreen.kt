@@ -128,6 +128,9 @@ fun HomeScreen(nav: AppNav) {
             Spacer(Modifier.height(20.dp))
         }
 
+        // A minha viagem (só enquanto há uma viagem ativa)
+        item { pt.carril.app.ui.mytrip.MyTripHomeCard(nav, Modifier.padding(bottom = 16.dp)) }
+
         // Pesquisa: comboio ou estação
         item { androidx.compose.foundation.layout.Box(Modifier.tutorialTarget("home_search")) { HomeSearchCard(nav) } }
 

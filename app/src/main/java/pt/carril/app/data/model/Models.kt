@@ -203,6 +203,7 @@ data class StationBoard(
 )
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class TrainStop(
     val nodeId: Long?,
     val name: String,
@@ -216,6 +217,7 @@ data class TrainStop(
 }
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class TrainSchedule(
     val trainNumber: Int,
     val date: String,

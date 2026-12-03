@@ -9,7 +9,7 @@ td,th{border-bottom:1px solid #dfe5e3;padding:8px 6px;text-align:left;vertical-a
 @media (prefers-color-scheme:dark){body{background:#101413;color:#e1e6e4}h2,a{color:#6fd3bf}td,th{border-color:#2a3230}.meta,th{color:#9aa6a3}.todo{background:#4a3c10}}
 </style></head><body>
 <h1>Política de privacidade</h1>
-<p class="meta">CarrilPT para Android · em vigor desde a versão 1.10 · última atualização: 3 de dezembro de 2026</p>
+<p class="meta">CarrilPT para Android · em vigor desde a versão 1.10 · última atualização: 3 de dezembro de 2026 (versão 1.11)</p>
 
 <p>A CarrilPT mostra horários, tempo real e pontualidade dos comboios em Portugal. Não tem publicidade, não usa ferramentas de análise e não precisas de conta para a usar.</p>
 
@@ -17,9 +17,18 @@ td,th{border-bottom:1px solid #dfe5e3;padding:8px 6px;text-align:left;vertical-a
 <p><span class="todo">João Ferreira</span>, que publica a CarrilPT. Contacto para tudo o que diga respeito aos teus dados: <span class="todo">joaocferreira4231@gmail.com</span>.</p>
 
 <h2>2. O que fica só no teu telemóvel</h2>
-<p>Favoritos, pesquisas recentes, comboios e viagens que segues, viagens guardadas, definições e o histórico de material circulante observado. Nada disto é enviado para a CarrilPT. É apagado se desinstalares a app ou limpares os dados. As viagens guardadas que terminaram há mais de 30 dias são apagadas automaticamente ao abrir a app.</p>
+<p>Favoritos, pesquisas recentes, comboios e viagens que segues, viagens guardadas (com o horário dos comboios, para abrir sem rede), o histórico das tuas viagens feitas com “A minha viagem”, definições e o histórico de material circulante observado. Nada disto é enviado para a CarrilPT. É apagado se desinstalares a app ou limpares os dados. As viagens guardadas que terminaram há mais de 30 dias são apagadas automaticamente ao abrir a app; o histórico das tuas viagens pode ser apagado a qualquer momento nas Definições.</p>
 
-<h2>3. Serviços a que a app se liga</h2>
+<h2>3. Localização (“A minha viagem”)</h2>
+<p>A app só usa a localização do telemóvel enquanto “A minha viagem” está ativa e depois de a autorizares no pedido do Android. Serve para confirmar que vais a bordo do comboio e para acertar a posição entre estações.</p>
+<ul>
+<li>A localização é tratada apenas no telemóvel: não é enviada para a CarrilPT nem para nenhum dos serviços indicados abaixo.</li>
+<li>O percurso não fica guardado. O histórico das tuas viagens guarda só as estações onde entraste e saíste, as horas, o atraso e os quilómetros aproximados (calculados entre estações, não pelo GPS).</li>
+<li>Base legal: o teu consentimento (artigo 6.º, n.º 1, alínea a), do RGPD). Podes retirá-lo a qualquer momento nas definições do Android; sem localização, o modo continua a funcionar com os dados do comboio e o horário.</li>
+<li>A app não pede acesso à localização em segundo plano: a localização só é usada enquanto a notificação da viagem está ativa.</li>
+</ul>
+
+<h2>4. Serviços a que a app se liga</h2>
 <p>Para mostrar a informação, o telemóvel faz pedidos diretos a estes serviços. Todos recebem, como qualquer site, o teu endereço IP e dados técnicos do pedido (por exemplo, o modelo da app). A CarrilPT não lhes envia o teu nome, email ou localização.</p>
 <table>
 <tr><th>Serviço</th><th>Para quê</th></tr>
@@ -34,21 +43,21 @@ td,th{border-bottom:1px solid #dfe5e3;padding:8px 6px;text-align:left;vertical-a
 </table>
 <p>Cada um destes serviços trata o endereço IP segundo a sua própria política de privacidade.</p>
 
-<h2>4. O que a base de dados da CarrilPT guarda</h2>
+<h2>5. O que a base de dados da CarrilPT guarda</h2>
 <ul>
 <li><strong>Tempo real dos comboios</strong> (horas de passagem e atrasos por estação), recolhido automaticamente pelo servidor a partir do comboios.live e do LiveTagus. Não contém dados pessoais.</li>
 <li><strong>Arquivo do trainstatus.pt</strong>: o que o site mostra sem login — a ocorrência em destaque (com o nome do autor, tal como aparece no site, e o dia) e a unidade indicada em cada comboio.</li>
 <li><strong>Contribuidor da CarrilPT</strong>: email e palavra-passe da conta (geridos pelo Supabase Auth) e o nome com que publica. As unidades e ocorrências publicadas ficam visíveis para todos, com esse nome, o dia e a hora.</li>
 </ul>
 
-<h2>5. Base legal</h2>
+<h2>6. Base legal</h2>
 <ul>
 <li>Endereço IP e dados técnicos dos pedidos: necessários para te prestar o serviço que pedes (artigo 6.º, n.º 1, alínea b), do RGPD) e interesse legítimo em manter o serviço a funcionar e seguro (alínea f)).</li>
 <li>Dados do contribuidor: consentimento, dado ao criar a conta e ao publicar (alínea a)). Podes retirá-lo a qualquer momento.</li>
 <li>Arquivo do trainstatus.pt: interesse legítimo em manter um histórico público de ocorrências e material circulante (alínea f)). Podes opor-te e pedir que um registo seja retirado.</li>
 </ul>
 
-<h2>6. Quanto tempo se guarda</h2>
+<h2>7. Quanto tempo se guarda</h2>
 <table>
 <tr><th>Dados</th><th>Prazo</th></tr>
 <tr><td>Tempo real em bruto (por estação)</td><td>90 dias</td></tr>
@@ -57,16 +66,18 @@ td,th{border-bottom:1px solid #dfe5e3;padding:8px 6px;text-align:left;vertical-a
 <tr><td>Unidades e ocorrências publicadas, arquivo do trainstatus.pt</td><td>Até serem apagadas ou retiradas a pedido</td></tr>
 <tr><td>Conta do contribuidor</td><td>Até ser apagada</td></tr>
 <tr><td>Viagens guardadas (no telemóvel)</td><td>30 dias depois de a viagem terminar</td></tr>
+<tr><td>Localização durante “A minha viagem”</td><td>Não é guardada</td></tr>
+<tr><td>Histórico das tuas viagens (no telemóvel)</td><td>Até o apagares ou desinstalares a app</td></tr>
 </table>
 
-<h2>7. Segurança</h2>
+<h2>8. Segurança</h2>
 <p>A sessão do contribuidor fica cifrada no telemóvel, com uma chave do Android Keystore, e fora das cópias de segurança. A app usa apenas a chave pública da base de dados; cada contribuidor só pode alterar o que ele próprio publicou.</p>
 
-<h2>8. Os teus direitos</h2>
+<h2>9. Os teus direitos</h2>
 <p>Tens direito de acesso, retificação, apagamento, limitação e portabilidade dos teus dados, e de te opores ao seu tratamento. Escreve para <span class="todo">joaocferreira4231@gmail.com</span>; respondemos no prazo de um mês. Tens também o direito de apresentar reclamação à <a href="https://www.cnpd.pt">Comissão Nacional de Proteção de Dados (CNPD)</a>.</p>
 
-<h2>9. Localização, menores e alterações</h2>
-<p>A app não pede nem usa a tua localização. Não se destina especificamente a menores de 13 anos e não recolhe dados que os identifiquem. Se esta política mudar, a data no topo é atualizada e as alterações importantes são indicadas na app.</p>
+<h2>10. Menores e alterações</h2>
+<p>A app não se destina especificamente a menores de 13 anos e não recolhe dados que os identifiquem. Se esta política mudar, a data no topo é atualizada e as alterações importantes são indicadas na app.</p>
 
 <p class="meta"><a href="termos.html">Termos de utilização</a></p>
 </body></html>

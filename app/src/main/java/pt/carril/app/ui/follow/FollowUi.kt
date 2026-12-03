@@ -30,19 +30,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import pt.carril.app.follow.FollowState
 
 class FollowController(
-    val followingNumber: Int?,
+    private val followed: Set<Int>,
     val start: (Int, String) -> Unit,
-    val stop: () -> Unit,
+    val stop: (Int) -> Unit,
 ) {
-    fun isFollowing(n: Int) = followingNumber == n
-    fun toggle(n: Int, date: String) = if (isFollowing(n)) stop() else start(n, date)
+    /** O comboio está a ser seguido (vários comboios podem ser seguidos ao mesmo tempo). */
+    fun isFollowing(n: Int) = n in followed
+    fun toggle(n: Int, date: String) = if (isFollowing(n)) stop(n) else start(n, date)
 }
 
-/** Seguir um comboio com notificações (pede a permissão de notificações no Android 13+). */
+/** Seguir comboios com notificações (pede a permissão de notificações no Android 13+). */
 @Composable
 fun rememberFollowController(): FollowController {
     val context = LocalContext.current
-    val target by FollowState.target.collectAsStateWithLifecycle()
+    val targets by FollowState.targets.collectAsStateWithLifecycle()
     var pending by remember { mutableStateOf<Pair<Int, String>?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
         // Mesmo sem permissão o seguimento corre (widgets), mas sem notificações visíveis.
@@ -50,7 +51,7 @@ fun rememberFollowController(): FollowController {
         pending = null
     }
     return FollowController(
-        followingNumber = target?.trainNumber,
+        followed = targets.filter { it.journey == null }.map { it.trainNumber }.toSet(),
         start = { n, d ->
             val needsPermission = Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -61,7 +62,7 @@ fun rememberFollowController(): FollowController {
                 FollowState.start(context, n, d)
             }
         },
-        stop = { FollowState.stop(context) },
+        stop = { n -> FollowState.stopTrain(context, n) },
     )
 }
 

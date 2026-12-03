@@ -52,6 +52,11 @@ data class Settings(
     val tripAlertRisk: Boolean = true,
     val tripAlertDeparture: Boolean = true,
     val tripAlertTransfer: Boolean = true,
+    /** "A minha viagem": aviso "Chegas a X em N min". */
+    val myTripApproachMin: Int = 10,
+    /** "A minha viagem": alarme forte (som e vibração até "Acordei") N min antes do destino/transbordo. */
+    val myTripAlarmOn: Boolean = false,
+    val myTripAlarmMin: Int = 5,
 ) {
     val isContributor: Boolean get() = contributorName != null
 }
@@ -98,6 +103,9 @@ class SettingsStore(context: Context) {
         tripAlertRisk = prefs.getBoolean(K_TRIP_RISK, true),
         tripAlertDeparture = prefs.getBoolean(K_TRIP_DEP, true),
         tripAlertTransfer = prefs.getBoolean(K_TRIP_TRANSFER, true),
+        myTripApproachMin = prefs.getInt(K_MYTRIP_APPROACH, 10).coerceIn(2, 30),
+        myTripAlarmOn = prefs.getBoolean(K_MYTRIP_ALARM, false),
+        myTripAlarmMin = prefs.getInt(K_MYTRIP_ALARM_MIN, 5).coerceIn(1, 30),
     )
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) {
@@ -125,6 +133,9 @@ class SettingsStore(context: Context) {
     fun setTripAlertRisk(v: Boolean) = edit { putBoolean(K_TRIP_RISK, v) }
     fun setTripAlertDeparture(v: Boolean) = edit { putBoolean(K_TRIP_DEP, v) }
     fun setTripAlertTransfer(v: Boolean) = edit { putBoolean(K_TRIP_TRANSFER, v) }
+    fun setMyTripApproach(min: Int) = edit { putInt(K_MYTRIP_APPROACH, min.coerceIn(2, 30)) }
+    fun setMyTripAlarm(on: Boolean) = edit { putBoolean(K_MYTRIP_ALARM, on) }
+    fun setMyTripAlarmMin(min: Int) = edit { putInt(K_MYTRIP_ALARM_MIN, min.coerceIn(1, 30)) }
 
     /** Sessão do contribuidor CarrilPT (tokens do Supabase Auth, só neste dispositivo, cifrados). */
     fun session(): pt.carril.app.data.remote.ContribSession? {
@@ -199,5 +210,8 @@ class SettingsStore(context: Context) {
         const val K_TRIP_RISK = "trip_alert_risk"
         const val K_TRIP_DEP = "trip_alert_departure"
         const val K_TRIP_TRANSFER = "trip_alert_transfer"
+        const val K_MYTRIP_APPROACH = "mytrip_approach_min"
+        const val K_MYTRIP_ALARM = "mytrip_alarm"
+        const val K_MYTRIP_ALARM_MIN = "mytrip_alarm_min"
     }
 }

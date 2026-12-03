@@ -36,4 +36,11 @@ class AppContainer(val context: Context) {
     val live = LiveRepository(liveApi, timetable, local, settings, context.cacheDir, appScope)
     val rail = RailRepository(ipApi, liveApi, web, AlertsApi(), live, timetable)
     val railNetwork = RailNetwork(context.filesDir, appScope)
+
+    /** Descarrega o horário dos comboios das viagens guardadas que ainda não o têm (para abrir sem rede). */
+    suspend fun prefetchOffline() {
+        local.missingOffline().forEach { (n, d) ->
+            runCatching { rail.train(n, java.time.LocalDate.parse(d)) }.getOrNull()?.let { local.saveOfflineTrain(n, d, it) }
+        }
+    }
 }
