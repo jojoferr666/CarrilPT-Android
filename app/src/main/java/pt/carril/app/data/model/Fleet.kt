@@ -236,6 +236,13 @@ object FleetCatalog {
 
     private fun typical(model: TrainModel) = listOf(FleetUnit(raw = "", number = "", model = model))
 
+    /** Mercadorias sem desenho da série: o desenho padrão do operador (Captrain, Medway). */
+    fun freightDefault(operator: String?): TrainModel? = when {
+        operator?.contains("captrain", true) == true -> CAPTRAIN6000_CONTENTORES
+        operator?.contains("medway", true) == true -> MEDWAY4700_CONTENTORES
+        else -> null
+    }
+
     /**
      * Material habitual de cada serviço quando não se conhece a unidade concreta.
      * Regras indicadas pelo autor da app (atualizar aqui quando o material mudar).

@@ -87,7 +87,13 @@ class AlertsViewModel(private val c: AppContainer) : ViewModel() {
             _refreshing.value = force
             val r = async { loadCatching { c.rail.railAlerts(force) } }
             val i = async { loadCatching { c.rail.ipAlerts(force) } }
-            _rail.value = r.await()
+            // A IP não publica a data dos alertas: mostra-se quando a app os viu pela 1.ª vez.
+            _rail.value = r.await().let { res ->
+                if (res is Load.Ok) {
+                    val seen = runCatching { c.local.markAlertsSeen(res.value.map { it.link }) }.getOrDefault(emptyMap())
+                    Load.Ok(res.value.map { it.copy(firstSeen = seen[it.link]) })
+                } else res
+            }
             _ip.value = i.await()
             _refreshing.value = false
         }
@@ -231,6 +237,13 @@ fun RailAlertRow(a: RailAlert, onClick: () -> Unit, modifier: Modifier = Modifie
         androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(a.title, style = MaterialTheme.typography.bodyLarge)
+            a.firstSeen?.let { t ->
+                Text(
+                    "Visto desde " + java.time.Instant.ofEpochMilli(t).atZone(pt.carril.app.util.TimeUtils.Lisbon).format(dateFmt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             a.summary?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
             }

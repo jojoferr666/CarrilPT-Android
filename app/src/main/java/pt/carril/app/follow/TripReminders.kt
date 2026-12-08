@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit
 object TripReminders {
     private const val TAG = "lembrete-viagem"
     const val CHANNEL = "trip_reminders"
+    const val CHANNEL_NATIVE = "trip_reminders_nativo"
 
     private data class Plan(val kind: String, val at: Long)
 
@@ -77,6 +78,11 @@ object TripReminders {
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             }
         )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_NATIVE, "Lembretes de viagens (sons do telemóvel)", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Viagem hoje e reserva do IC, com o som de notificação do telemóvel"
+            }
+        )
     }
 
     class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -114,7 +120,8 @@ object TripReminders {
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val n = NotificationCompat.Builder(context, CHANNEL)
+            val appSounds = FollowService.appSounds(context)
+            val n = NotificationCompat.Builder(context, if (appSounds) CHANNEL else CHANNEL_NATIVE)
                 .setSmallIcon(R.drawable.ic_stat_carril)
                 .setContentTitle(title)
                 .setContentText(text)
@@ -122,7 +129,7 @@ object TripReminders {
                 .setAutoCancel(true)
                 .setColor(0xFF0F766E.toInt())
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setSound(FollowService.soundUri(context)) // Android 7 e anteriores (no 8+ vem do canal)
+                .apply { if (appSounds) setSound(FollowService.soundUri(context)) } // Android 7 e anteriores (no 8+ vem do canal)
                 .setContentIntent(open)
                 .build()
             runCatching { NotificationManagerCompat.from(context).notify(9_000 + (key + kind).hashCode() % 1000, n) }

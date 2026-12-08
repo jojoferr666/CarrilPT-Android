@@ -56,6 +56,8 @@ data class Settings(
     val myTripApproachMin: Int = 10,
     /** "A minha viagem": alarme forte (som e vibração até "Acordei") N min antes do destino/transbordo. */
     val myTripAlarmOn: Boolean = false,
+    /** Sons da CarrilPT (anúncio da CP e apito) ou os sons do telemóvel. */
+    val appSounds: Boolean = true,
     val myTripAlarmMin: Int = 5,
 ) {
     val isContributor: Boolean get() = contributorName != null
@@ -105,6 +107,7 @@ class SettingsStore(context: Context) {
         tripAlertTransfer = prefs.getBoolean(K_TRIP_TRANSFER, true),
         myTripApproachMin = prefs.getInt(K_MYTRIP_APPROACH, 10).coerceIn(2, 30),
         myTripAlarmOn = prefs.getBoolean(K_MYTRIP_ALARM, false),
+        appSounds = prefs.getBoolean(K_APP_SOUNDS, true),
         myTripAlarmMin = prefs.getInt(K_MYTRIP_ALARM_MIN, 5).coerceIn(1, 30),
     )
 
@@ -135,6 +138,7 @@ class SettingsStore(context: Context) {
     fun setTripAlertTransfer(v: Boolean) = edit { putBoolean(K_TRIP_TRANSFER, v) }
     fun setMyTripApproach(min: Int) = edit { putInt(K_MYTRIP_APPROACH, min.coerceIn(2, 30)) }
     fun setMyTripAlarm(on: Boolean) = edit { putBoolean(K_MYTRIP_ALARM, on) }
+    fun setAppSounds(on: Boolean) = edit { putBoolean(K_APP_SOUNDS, on) }
     fun setMyTripAlarmMin(min: Int) = edit { putInt(K_MYTRIP_ALARM_MIN, min.coerceIn(1, 30)) }
 
     /** Sessão do contribuidor CarrilPT (tokens do Supabase Auth, só neste dispositivo, cifrados). */
@@ -212,6 +216,7 @@ class SettingsStore(context: Context) {
         const val K_TRIP_TRANSFER = "trip_alert_transfer"
         const val K_MYTRIP_APPROACH = "mytrip_approach_min"
         const val K_MYTRIP_ALARM = "mytrip_alarm"
+        const val K_APP_SOUNDS = "app_sounds"
         const val K_MYTRIP_ALARM_MIN = "mytrip_alarm_min"
     }
 }

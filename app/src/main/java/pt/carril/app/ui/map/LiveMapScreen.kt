@@ -496,7 +496,7 @@ private fun DelayLegend() {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LegendItem(pt.carril.app.ui.theme.NoDelay, "até 4 min")
+            LegendItem(pt.carril.app.ui.theme.OnTime, "até 4 min")
             LegendItem(pt.carril.app.ui.theme.SmallDelay, "5–14 min")
             LegendItem(pt.carril.app.ui.theme.BigDelay, "15+ min")
             LegendItem(pt.carril.app.ui.theme.Cancelled, "s/ dados")

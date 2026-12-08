@@ -108,6 +108,7 @@ class FreightEstimator(
                 st.stationCode,
                 if (station?.latitude != null && station.longitude != null) LatLon(station.latitude, station.longitude) else graph?.pointNamed(st.name),
                 station?.railways.orEmpty(),
+                approx = station?.latitude == null,
             )
         }
         val points = stations.mapNotNull { x ->

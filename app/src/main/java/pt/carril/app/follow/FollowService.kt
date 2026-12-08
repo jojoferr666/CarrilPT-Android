@@ -532,7 +532,7 @@ class FollowService : Service() {
                 .apply { if (route != null) putExtra(MainActivity.EXTRA_OPEN_ROUTE, route) else putExtra(MainActivity.EXTRA_OPEN_TRAIN, number) },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = NotificationCompat.Builder(this, CHANNEL_EVENTS)
+        val n = NotificationCompat.Builder(this, eventsChannel(this))
             .setSmallIcon(R.drawable.ic_stat_carril)
             .setContentTitle(title)
             .setContentText(text)
@@ -542,7 +542,7 @@ class FollowService : Service() {
             .setGroup("train-$number")
             .setTimeoutAfter(if (kind == EventKind.STATION) 30 * 60_000L else 0L)
             .setPriority(if (kind == EventKind.ALERT) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-            .setSound(soundUri(this)) // Android 7 e anteriores (no 8+ vem do canal)
+            .apply { if (appSounds(this@FollowService)) setSound(soundUri(this@FollowService)) } // Android 7 e anteriores (no 8+ vem do canal)
             .setContentIntent(open)
             .build()
         // Passagens em estações substituem a anterior (uma só por comboio); alertas ficam até serem vistos.
@@ -572,6 +572,16 @@ class FollowService : Service() {
         private const val ONGOING_ID = 4100
         private const val EVENT_BASE_ID = 5000
 
+        /** Canal dos alertas com os sons do telemóvel (escolha em Definições → Sons). */
+        const val CHANNEL_EVENTS_NATIVE = "follow_events_nativo"
+
+        /** Sons da CarrilPT ligados nas definições? (o som de cada canal é fixo, por isso há dois canais) */
+        fun appSounds(context: Context): Boolean =
+            (context.applicationContext as? pt.carril.app.CarrilApp)?.container?.settings?.current?.appSounds ?: true
+
+        /** Canal dos alertas conforme a escolha de sons. */
+        fun eventsChannel(context: Context): String = if (appSounds(context)) CHANNEL_EVENTS else CHANNEL_EVENTS_NATIVE
+
         /** Som standard das notificações da CarrilPT: o anúncio da CP (res/raw/cp_anuncio.mp3). */
         fun soundUri(context: Context): android.net.Uri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.cp_anuncio}")
 
@@ -592,6 +602,11 @@ class FollowService : Service() {
                     setSound(soundUri(context), android.media.AudioAttributes.Builder()
                         .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_EVENTS_NATIVE, "Alertas do comboio seguido (sons do telemóvel)", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Igual aos alertas, com o som de notificação do telemóvel"
                 }
             )
         }

@@ -256,6 +256,9 @@ private fun unitsByService(sightings: List<pt.carril.app.data.local.UnitSighting
 fun unitKey(raw: String): String =
     raw.uppercase().replace("UQE", "").filter { it.isLetterOrDigit() }.trimStart('0')
 
+/** Séries que não aparecem em "Por modelo" (por agora). */
+private val HIDDEN_SERIES = setOf("Takargo", "Continental", "IP", "Vapor", "Histórico")
+
 /** Série de uma unidade (ex.: "UQE 2400", "LOC 5600"); a UQE 3500 da Fertagus é uma série à parte da CP. */
 private fun seriesOf(model: pt.carril.app.data.model.TrainModel): String =
     if (model == pt.carril.app.data.model.FleetCatalog.UQE3500FT) model.name else model.code
@@ -315,7 +318,7 @@ fun RollingStockScreen(nav: AppNav) {
     }
     val series = remember(seen) {
         val bySeries = seen.groupBy { seriesOf(it.fleet.model) }
-        pt.carril.app.data.model.FleetCatalog.models.distinctBy { seriesOf(it) }
+        pt.carril.app.data.model.FleetCatalog.models.distinctBy { seriesOf(it) }.filter { seriesOf(it) !in HIDDEN_SERIES }
             .map { m -> m to bySeries[seriesOf(m)].orEmpty().sortedBy { it.fleet.number.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE } }
     }
     var selectedSeries by rememberSaveable { mutableStateOf<String?>(null) }

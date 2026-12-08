@@ -81,6 +81,8 @@ data class LocalData(
     val favoriteTrains: List<Int> = emptyList(),
     val favoriteStations: List<String> = emptyList(),
     val savedJourneys: List<SavedJourney> = emptyList(),
+    /** Alertas da IP: quando cada um foi visto pela 1.ª vez (a IP não publica a data). link → epoch ms */
+    val alertsSeen: Map<String, Long> = emptyMap(),
     val routeSearches: List<RouteSearch> = emptyList(),
     /** Horário completo dos comboios das viagens guardadas, para abrir sem rede. */
     val offlineTrains: List<OfflineTrain> = emptyList(),
@@ -259,6 +261,17 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
     suspend fun addTrips(records: List<TripRecord>) = update { d -> d.copy(trips = d.trips + records) }
 
     suspend fun clearTrips() = update { d -> d.copy(trips = emptyList()) }
+
+    /** Regista os alertas ainda não vistos e devolve quando cada um foi visto pela 1.ª vez. */
+    suspend fun markAlertsSeen(links: List<String>): Map<String, Long> {
+        update { d ->
+            val now = System.currentTimeMillis()
+            val added = links.filter { it !in d.alertsSeen }.associateWith { now }
+            if (added.isEmpty()) d
+            else d.copy(alertsSeen = (d.alertsSeen + added).entries.sortedByDescending { it.value }.take(300).associate { it.toPair() })
+        }
+        return _data.value.alertsSeen
+    }
 
     /** Apaga só esta viagem do histórico (D2). */
     suspend fun deleteTrip(r: TripRecord) = update { d -> d.copy(trips = d.trips.filterNot { it == r }) }

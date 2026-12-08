@@ -448,6 +448,8 @@ private fun JourneySettingsContent(settings: pt.carril.app.data.local.Settings, 
         MinutesSlider("Aviso de chegada", "\"Chegas a … em N min\" antes do destino e de cada transbordo", settings.myTripApproachMin, 2..30) { store.setMyTripApproach(it) }
         Spacer(Modifier.height(14.dp))
         SwitchRow("Alarme forte", "Som de alarme e vibração repetidos até carregares em \"Acordei\" (para quem adormece)", settings.myTripAlarmOn) { store.setMyTripAlarm(it) }
+        Spacer(Modifier.height(14.dp))
+        SwitchRow("Sons da CarrilPT", "Anúncio da CP nas notificações e apito no alarme. Desligado: os sons do telemóvel", settings.appSounds) { store.setAppSounds(it) }
         if (settings.myTripAlarmOn) {
             Spacer(Modifier.height(12.dp))
             MinutesSlider("Tocar antes do destino ou transbordo", "Minutos antes da chegada prevista", settings.myTripAlarmMin, 1..30) { store.setMyTripAlarmMin(it) }

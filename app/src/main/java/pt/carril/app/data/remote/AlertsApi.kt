@@ -20,6 +20,8 @@ data class RailAlert(
     val summary: String?,
     val level: AlertLevel,
     val line: String?,
+    /** Quando a app viu este alerta pela 1.ª vez (a página da IP não tem data de publicação). */
+    val firstSeen: Long? = null,
 )
 
 data class IpAlert(

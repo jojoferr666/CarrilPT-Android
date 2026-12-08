@@ -397,7 +397,8 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                                 .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
                             val byName = st.filter { it.latitude != null && it.longitude != null }.associateBy { key(it.name) }
                             val stops = schedule.stops.map { stop ->
-                                val station = c.live.station(stop.nodeId) ?: byName[key(stop.name)]
+                                val byCode = c.live.station(stop.nodeId)
+                                val station = byCode ?: byName[key(stop.name)]
                                 TrainRouter.Stop(
                                     stop.stationCode,
                                     // Estação de passageiros (pelo código ou pelo nome) ou, para mercadorias/serviço,
@@ -405,6 +406,7 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                                     if (station?.latitude != null && station.longitude != null) LatLon(station.latitude, station.longitude)
                                     else g?.pointNamed(stop.name),
                                     station?.railways.orEmpty(),
+                                    approx = byCode?.latitude == null,
                                 )
                             }
                             val points = st.mapNotNull { s ->
@@ -786,13 +788,16 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     val dateStr = date.toString()
                     val agency = liveVehicle?.agencyId ?: if (category == ServiceCategory.FERTAGUS) "FT" else "CP"
                     val routeHint = "${sched?.origin ?: liveVehicle?.origin?.name.orEmpty()} ${sched?.destination ?: liveVehicle?.destination?.name.orEmpty()}"
-                    fun ids(units: List<String>) = units.map { FleetCatalog.identify(it, agency, routeHint) }
+                    // Mercadorias sem desenho da série: o padrão do operador (captrain6000_contentores, medway4700_contentores).
+                    val opDefault = if (category.group != pt.carril.app.data.model.TrainGroup.PASSENGERS) FleetCatalog.freightDefault(sched?.operator) else null
+                    fun withDefault(list: List<FleetUnit>) = if (opDefault == null) list else list.map { if (it.model.image == null) it.copy(model = opDefault) else it }
+                    fun ids(units: List<String>) = withDefault(units.map { FleetCatalog.identify(it, agency, routeHint) })
                     val carril = carrilUnit?.takeIf { it.first == date }?.second
-                    fun carrilIds(cu: pt.carril.app.data.remote.UnitContribution): List<FleetUnit> =
+                    fun carrilIds(cu: pt.carril.app.data.remote.UnitContribution): List<FleetUnit> = withDefault(
                         cu.units.mapIndexed { i, u ->
                             val m = FleetCatalog.modelNamed(cu.modelOf(i))
                             FleetCatalog.identify(u, agency, routeHint).let { f -> if (m != null) f.copy(model = m) else f }
-                        }
+                        })
                     val seenToday = local.history.filter { it.date == dateStr }.map { it.unit }.distinct()
                     val lastDate = local.history.firstOrNull()?.date
                     val lastUnits = lastDate?.let { d -> local.history.filter { it.date == d }.map { it.unit }.distinct() }.orEmpty()
@@ -813,6 +818,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             sched?.origin ?: liveVehicle?.origin?.name,
                             sched?.destination ?: liveVehicle?.destination?.name,
                         )?.let { it to "Composição típica deste serviço (unidade não indicada)" }
+                            ?: opDefault?.let { listOf(FleetUnit("", "", it)) to "Desenho padrão do operador (unidade não indicada)" }
                     }
                     val canEdit = settings.isContributor
                     if ((choice != null && choice.first.any { it.model.image != null }) || canEdit) {
@@ -826,11 +832,6 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             FlatCard(Modifier.fillMaxWidth()) {
                                 FleetComposition(choice.first, category.color, onUnitClick = { nav.unit(it) })
                             }
-                        }
-                        // Registo do trainstatus mal formatado: o contribuidor oculta-o (G6).
-                        val fromTs = liveUnits.isEmpty() && (carril?.fromTrainStatus == true || (carril == null && tsU != null))
-                        if (canEdit && fromTs) {
-                            androidx.compose.material3.TextButton(onClick = { vm.hideTrainStatus() }) { Text("Ocultar registo do trainstatus") }
                         }
                     }
                 }
@@ -1096,6 +1097,18 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             if (i < byDate.lastIndex) RowDivider()
                         }
                     }
+                }
+            }
+
+            // Registo do trainstatus mal formatado: o contribuidor oculta-o (G6), no fim da página para não carregar sem querer.
+            val carrilToday = carrilUnit?.takeIf { it.first == date }?.second
+            val tsToday = tsUnit?.takeIf { it.first == date }?.second
+            if (settings.isContributor && liveVehicle?.units.isNullOrEmpty() &&
+                (carrilToday?.fromTrainStatus == true || (carrilToday == null && tsToday != null))
+            ) {
+                item {
+                    Spacer(Modifier.height(24.dp))
+                    androidx.compose.material3.TextButton(onClick = { vm.hideTrainStatus() }) { Text("Ocultar registo do trainstatus deste dia") }
                 }
             }
         }

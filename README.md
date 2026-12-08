@@ -28,6 +28,19 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.13.1
+
+> **SQL novo:** corre `supabase/08_correcoes.sql` no SQL Editor (depois do 07).
+
+- Atrasos de 24 h por troca de dia no tempo real corrigidos ao gravar e nos dados já guardados (ex.: comboio 16049).
+- Ocorrências do trainstatus: separadas uma a uma, sem o texto seguinte da página, e sem repetições em dias seguidos.
+- Mercadorias: percursos sem desvios absurdos (ex.: 95205 já não passa por Lisboa) e desenho padrão do operador quando não há o da série (Captrain, Medway).
+- "Ocultar registo do trainstatus" passou para o fim da página do comboio.
+- Mapa: atraso até 4 min de novo a verde.
+- "Por modelo" sem Takargo, Continental, IP, vapor e histórico.
+- Definições → A minha viagem → "Sons da CarrilPT": anúncio da CP e apito, ou os sons do telemóvel.
+- Alertas da IP: mostram desde quando a app os vê (a IP não publica a data).
+
 ### Novidades da versão 1.13
 
 > **SQL novo:** corre `supabase/07_material.sql` no SQL Editor do Supabase (depois do 01 ao 06). Não há mudanças em `docs/`.

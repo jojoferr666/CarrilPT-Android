@@ -401,7 +401,7 @@ private fun colorKey(v: LiveVehicle, mode: MarkerColorMode): String = when (mode
 
 private fun markerPalette(): Map<String, Color> =
     ServiceCategory.entries.associate { it.name to it.color } + mapOf(
-        "D_ONTIME" to pt.carril.app.ui.theme.NoDelay,
+        "D_ONTIME" to OnTime, // no mapa, até 4 min fica a verde
         "D_SMALL" to SmallDelay,
         "D_BIG" to BigDelay,
         "D_UNKNOWN" to Cancelled,

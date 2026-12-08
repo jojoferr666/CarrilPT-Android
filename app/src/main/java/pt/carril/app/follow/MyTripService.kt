@@ -663,7 +663,7 @@ class MyTripService : Service() {
     }
 
     private fun event(title: String, text: String, alert: Boolean) {
-        val n = NotificationCompat.Builder(this, FollowService.CHANNEL_EVENTS)
+        val n = NotificationCompat.Builder(this, FollowService.eventsChannel(this))
             .setSmallIcon(R.drawable.ic_stat_carril)
             .setContentTitle(title)
             .setContentText(text)
@@ -682,14 +682,15 @@ class MyTripService : Service() {
             this, 7_702, Intent(this, MyTripService::class.java).setAction(ACTION_ALARM_OFF),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = NotificationCompat.Builder(this, CHANNEL_ALARM)
+        val native = !FollowService.appSounds(this)
+        val n = NotificationCompat.Builder(this, if (native) CHANNEL_ALARM_NATIVE else CHANNEL_ALARM)
             .setSmallIcon(R.drawable.ic_stat_carril)
             .setContentTitle(title)
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(whistleUri(this)) // Android 7 e anteriores (no 8+ vem do canal)
+            .setSound(if (native) RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) else whistleUri(this)) // Android 7 e anteriores (no 8+ vem do canal)
             .setVibrate(VIBRATION)
             .setContentIntent(openIntent())
             .setDeleteIntent(off)
@@ -728,6 +729,7 @@ class MyTripService : Service() {
         const val CHANNEL_TRIP = "my_trip"
         // v2: canal novo com o apito como som (o som de um canal não muda depois de criado)
         const val CHANNEL_ALARM = "my_trip_alarm_v2"
+        const val CHANNEL_ALARM_NATIVE = "my_trip_alarm_nativo"
 
         /** Som do alarme insistente: apito do comboio (res/raw/apito.mp3). */
         fun whistleUri(context: Context): android.net.Uri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.apito}")
@@ -758,6 +760,18 @@ class MyTripService : Service() {
                     vibrationPattern = VIBRATION
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     setBypassDnd(false)
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ALARM_NATIVE, "Alarme de chegada (sons do telemóvel)", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Toca o alarme do telemóvel e vibra até carregares em \"Acordei\""
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+                    )
+                    enableVibration(true)
+                    vibrationPattern = VIBRATION
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
             )
         }

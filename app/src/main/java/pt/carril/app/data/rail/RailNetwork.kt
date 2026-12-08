@@ -565,11 +565,28 @@ class RailGraph private constructor(
 /** Encaminhamento de um comboio pela rede + estações sem paragem. */
 object TrainRouter {
     /** Paragem do comboio, com as linhas (ids do comboios.live) a que a estação pertence. */
-    data class Stop(val code: String?, val point: LatLon?, val railways: List<String> = emptyList())
+    /** [approx]: ponto encontrado pelo nome (não pelo código), pode ser outra estação com nome parecido. */
+    data class Stop(val code: String?, val point: LatLon?, val railways: List<String> = emptyList(), val approx: Boolean = false)
+
+    /**
+     * Pontos encontrados pelo nome que obrigam a um desvio absurdo (ex.: Entroncamento → "ponto perto de
+     * Lisboa" → Vilar Formoso) ficam sem posição: o percurso segue direto entre as paragens vizinhas.
+     */
+    fun dropDetours(stops: List<Stop>): List<Stop> {
+        fun km(a: LatLon, b: LatLon) = RailGraph.distance(a.lat, a.lon, b.lat, b.lon) / 1000
+        return stops.mapIndexed { i, s ->
+            val p = s.point ?: return@mapIndexed s
+            if (!s.approx) return@mapIndexed s
+            val prev = (i - 1 downTo 0).firstNotNullOfOrNull { stops[it].point }
+            val next = (i + 1 until stops.size).firstNotNullOfOrNull { stops[it].point }
+            if (prev != null && next != null && km(prev, p) + km(p, next) > 1.3 * km(prev, next) + 15) s.copy(point = null) else s
+        }
+    }
     data class StationPoint(val code: String, val name: String, val point: LatLon, val railways: List<String> = emptyList())
 
     /** Percurso pela rede OSM (A* entre paragens). */
-    fun route(graph: RailGraph?, stops: List<Stop>, stations: List<StationPoint>): TrainPath {
+    fun route(graph: RailGraph?, allStops: List<Stop>, stations: List<StationPoint>): TrainPath {
+        val stops = dropDetours(allStops)
         val segments = ArrayList<List<LatLon>>()
         val passing = HashMap<Int, List<PassingStation>>()
         val unrouted = HashSet<Int>()
