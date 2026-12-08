@@ -236,6 +236,22 @@ object FleetCatalog {
 
     private fun typical(model: TrainModel) = listOf(FleetUnit(raw = "", number = "", model = model))
 
+    /**
+     * Mercadorias: série pelo número (1552 → 1550, 1462 → 1400) e operador do comboio (Captrain, Medway).
+     * Sem mais informação, com contentores; [isolated] = locomotiva isolada.
+     */
+    fun freightModel(number: String, operator: String?, isolated: Boolean): TrainModel? {
+        val op = listOf("captrain", "medway").firstOrNull { operator?.contains(it, true) == true } ?: return null
+        val n = number.filter { it.isDigit() }.toIntOrNull() ?: return null
+        for (series in listOf(n / 50 * 50, n / 100 * 100).distinct()) {
+            val base = "$op$series"
+            val loaded = models.firstOrNull { it.image == "${base}_contentores" }
+            val alone = models.firstOrNull { it.image == base }
+            (if (isolated) alone ?: loaded else loaded ?: alone)?.let { return it }
+        }
+        return null
+    }
+
     /** Mercadorias sem desenho da série: o desenho padrão do operador (Captrain, Medway). */
     fun freightDefault(operator: String?): TrainModel? = when {
         operator?.contains("captrain", true) == true -> CAPTRAIN6000_CONTENTORES

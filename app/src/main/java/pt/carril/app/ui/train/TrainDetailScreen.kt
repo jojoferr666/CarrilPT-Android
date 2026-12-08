@@ -790,13 +790,23 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     val routeHint = "${sched?.origin ?: liveVehicle?.origin?.name.orEmpty()} ${sched?.destination ?: liveVehicle?.destination?.name.orEmpty()}"
                     // Mercadorias sem desenho da série: o padrão do operador (captrain6000_contentores, medway4700_contentores).
                     val opDefault = if (category.group != pt.carril.app.data.model.TrainGroup.PASSENGERS) FleetCatalog.freightDefault(sched?.operator) else null
+                    val freight = opDefault != null
+                    // "isolada" no registo do trainstatus: locomotiva sem vagões.
+                    val isolated = (listOfNotNull(tsUnit?.takeIf { it.first == date }?.second) +
+                        carrilUnit?.takeIf { it.first == date }?.second?.units.orEmpty()).any { it.contains("isolad", ignoreCase = true) }
                     fun withDefault(list: List<FleetUnit>) = if (opDefault == null) list else list.map { if (it.model.image == null) it.copy(model = opDefault) else it }
-                    fun ids(units: List<String>) = withDefault(units.map { FleetCatalog.identify(it, agency, routeHint) })
+                    fun ids(units: List<String>) = withDefault(units.map { u ->
+                        val f = FleetCatalog.identify(u, agency, routeHint)
+                        (if (freight) FleetCatalog.freightModel(f.number, sched?.operator, isolated) else null)?.let { f.copy(model = it) } ?: f
+                    })
                     val carril = carrilUnit?.takeIf { it.first == date }?.second
                     fun carrilIds(cu: pt.carril.app.data.remote.UnitContribution): List<FleetUnit> = withDefault(
                         cu.units.mapIndexed { i, u ->
                             val m = FleetCatalog.modelNamed(cu.modelOf(i))
-                            FleetCatalog.identify(u, agency, routeHint).let { f -> if (m != null) f.copy(model = m) else f }
+                            FleetCatalog.identify(u, agency, routeHint).let { f ->
+                                val auto = if (freight) FleetCatalog.freightModel(f.number, sched?.operator, isolated) else null
+                                (m ?: auto)?.let { f.copy(model = it) } ?: f
+                            }
                         })
                     val seenToday = local.history.filter { it.date == dateStr }.map { it.unit }.distinct()
                     val lastDate = local.history.firstOrNull()?.date

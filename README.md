@@ -28,6 +28,13 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.13.2
+
+- Percursos pela via: a rede passa a incluir as ligações entre as duas vias de uma linha dupla. Sem elas, o caminho mais curto podia dar a volta a Lisboa (ex.: 95205 Entroncamento → Vilar Formoso). A rede é descarregada de novo na primeira abertura.
+- Novo servidor alternativo para descarregar a rede (os dois anteriores falhavam).
+- Percursos reais muito voltados já não são rejeitados (ex.: Barreiro → Lisboa pela ponte, invertendo no Pinhal Novo; Linha do Norte → Oeste por Alfarelos).
+- Mercadorias: o desenho vem da série da unidade e do operador do comboio (ex.: 1552 num Captrain → LOC 1550 Captrain + contentores; "isolada" → só a locomotiva).
+
 ### Novidades da versão 1.13.1
 
 > **SQL novo:** corre `supabase/08_correcoes.sql` no SQL Editor (depois do 07).

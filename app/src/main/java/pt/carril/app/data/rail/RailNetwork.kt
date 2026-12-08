@@ -114,7 +114,7 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
                 if (fresh) runCatching { readCache() }.getOrNull() else null
             } ?: download() ?: withContext(Dispatchers.IO) {
                 // Sem rede: usa a cache mesmo que antiga.
-                if (cache.exists()) runCatching { readCache() }.getOrNull() else null
+                if (cache.exists()) runCatching { readCache(strict = false) }.getOrNull() else null
             }
             val g = data?.let { withContext(Dispatchers.Default) { RailGraph.build(it.ways, it.points) } }
             _graph.value = g
@@ -257,9 +257,11 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
         tmp.renameTo(cache)
     }
 
-    private fun readCache(): Parsed =
+    /** [strict] = false: aceita uma cache de versão anterior (mesmo formato) quando não há download. */
+    private fun readCache(strict: Boolean = true): Parsed =
         DataInputStream(BufferedInputStream(GZIPInputStream(cache.inputStream()))).use { i ->
-            check(i.readInt() == CACHE_VERSION)
+            val v = i.readInt()
+            check(v == CACHE_VERSION || !strict && v in 3 until CACHE_VERSION)
             val n = i.readInt()
             val ways = List(n) {
                 val m = i.readInt()
@@ -275,11 +277,13 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
         }
 
     companion object {
-        private const val CACHE_VERSION = 3
+        private const val CACHE_VERSION = 4
 
         /**
          * Via larga e métrica em serviço (sem ramais de serviço, feixes e resguardos), só dentro de
          * Portugal continental: a área administrativa de Portugal exclui Espanha (Tui, Badajoz…).
+         * Inclui as diagonais entre vias (crossover): sem elas, numa via dupla cada sentido fica isolado
+         * e o caminho mais curto pode ir dar a volta a Lisboa (ex.: 95205 Entroncamento → Vilar Formoso).
          */
         private val QUERY = """
             [out:json][timeout:150];
@@ -287,6 +291,7 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
             (
               way["railway"="rail"][!"service"](area.pt)(36.8,-9.6,42.2,-6.15);
               way["railway"="narrow_gauge"][!"service"](area.pt)(36.8,-9.6,42.2,-6.15);
+              way["railway"~"^(rail|narrow_gauge)$"]["service"="crossover"](area.pt)(36.8,-9.6,42.2,-6.15);
               node["railway"~"^(station|halt|service_station)$"]["name"]["station"!~"subway|light_rail|monorail|funicular|tram"](area.pt)(36.8,-9.6,42.2,-6.15);
             );
             out body geom;
@@ -295,6 +300,7 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
         private val ENDPOINTS = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://overpass.kumi.systems/api/interpreter",
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
         )
     }
 }
@@ -607,8 +613,9 @@ object TrainRouter {
                 val km = RailGraph.distance(a.lat, a.lon, b.lat, b.lon) / 1000
                 val budget = if (km > 60) 2_500_000 else 400_000
                 if (na == null || nb == null) null else g.path(na, nb, budget)?.takeIf { p ->
-                    // Rejeita desvios absurdos (dados incompletos): > 3× a distância em linha reta.
-                    g.pathLength(p) < 3.0 * RailGraph.distance(a.lat, a.lon, b.lat, b.lon) + 2_000
+                    // Rejeita só desvios absurdos (rede incompleta): > 10× a linha reta. Há percursos reais
+                    // de ~7× (Barreiro → Lisboa pela Ponte 25 de Abril, invertendo no Pinhal Novo).
+                    g.pathLength(p) < 10.0 * RailGraph.distance(a.lat, a.lon, b.lat, b.lon) + 2_000
                 }
             }
             if (graph != null && path != null && path.size >= 2) {
