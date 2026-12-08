@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import pt.carril.app.data.model.TrainProgress
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.contentDescription
@@ -280,16 +281,46 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
      * em segundo plano; se falhar, volta ao que estava e aparece o erro. Os dados inválidos são
      * recusados antes de mudar o ecrã (a mensagem aparece no próprio diálogo).
      */
-    suspend fun saveUnits(model: pt.carril.app.data.model.TrainModel?, units: List<String>) {
-        pt.carril.app.data.repo.ContribRepository.validateUnits(units, model?.name)
+    suspend fun saveUnits(models: List<pt.carril.app.data.model.TrainModel?>, units: List<String>) {
+        val names = models.map { it?.name }
+        pt.carril.app.data.repo.ContribRepository.validateUnits(units, names)
         val d = _date.value
-        val dep = ((_schedule.value as? Load.Ok)?.value as? TrainSchedule)?.departure?.take(5)
+        val s = (_schedule.value as? Load.Ok)?.value as? TrainSchedule
+        val dep = s?.departure?.take(5)
         val before = _carrilUnit.value
-        _carrilUnit.value = d to pt.carril.app.data.remote.UnitContribution(number, d, units, model?.name, c.settings.current.contributorName, dep)
+        _carrilUnit.value = d to pt.carril.app.data.remote.UnitContribution(
+            number, d, units, names.firstOrNull(), c.settings.current.contributorName, dep, models = names,
+        )
         viewModelScope.launch {
-            runCatching { c.contrib.setUnits(number, d, units, model?.name, dep) }
-                .onSuccess { loadContrib(d, force = true) }
+            runCatching { c.contrib.setUnits(number, d, units, names, dep) }
+                .onSuccess {
+                    // Também no histórico local: aparece logo em Recentes e Por modelo (G2).
+                    c.local.replaceSightings(number, d.toString(), UnitSighting.SOURCE_CONTRIBUTION, units.mapIndexed { i, u ->
+                        UnitSighting(
+                            unit = pt.carril.app.data.local.LocalStore.normalizeUnit(u), trainNumber = number, date = d.toString(),
+                            service = s?.category?.label, origin = s?.origin, destination = s?.destination,
+                            source = UnitSighting.SOURCE_CONTRIBUTION, dep = dep, model = names.getOrNull(i),
+                        )
+                    })
+                    loadContrib(d, force = true)
+                }
                 .onFailure { _carrilUnit.value = before; _contribError.value = "Não foi possível guardar a unidade: ${it.message}" }
+        }
+    }
+
+    /** Oculta o registo do trainstatus deste dia (mal formatado); a importação não o volta a criar (G6). */
+    fun hideTrainStatus() {
+        val d = _date.value
+        val before = _carrilUnit.value to _tsUnit.value
+        if (_carrilUnit.value?.second?.fromTrainStatus == true) _carrilUnit.value = d to null
+        _tsUnit.value = d to null
+        viewModelScope.launch {
+            runCatching { c.contrib.hideTrainStatus(number, d) }
+                .onSuccess {
+                    c.local.replaceSightings(number, d.toString(), UnitSighting.SOURCE_TRAINSTATUS, emptyList())
+                    loadContrib(d, force = true)
+                }
+                .onFailure { _carrilUnit.value = before.first; _tsUnit.value = before.second; _contribError.value = "Não foi possível ocultar o registo: ${it.message}" }
         }
     }
 
@@ -299,7 +330,10 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
         _carrilUnit.value = d to null
         viewModelScope.launch {
             runCatching { c.contrib.deleteUnits(number, d) }
-                .onSuccess { loadContrib(d, force = true) }
+                .onSuccess {
+                    c.local.replaceSightings(number, d.toString(), UnitSighting.SOURCE_CONTRIBUTION, emptyList())
+                    loadContrib(d, force = true)
+                }
                 .onFailure { _carrilUnit.value = before; _contribError.value = "Não foi possível apagar a unidade: ${it.message}" }
         }
     }
@@ -504,17 +538,22 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
             val u = c.rail.contributedUnit(number, d)
             _tsUnit.value = d to u
             // Guarda a unidade do trainstatus no histórico local, para aparecer em Material circulante.
-            if (u != null && !d.isAfter(TimeUtils.today())) {
+            // As unidades acopladas vêm juntas ("2241+2245"): uma por elemento. Substitui a anterior se mudou.
+            val split = pt.carril.app.data.local.LocalStore.splitUnits(u)
+            if (split.isNotEmpty() && !d.isAfter(TimeUtils.today())) {
                 val s = ((_schedule.value as? Load.Ok)?.value as? TrainSchedule)
-                c.local.recordSightings(listOf(UnitSighting(
-                    unit = pt.carril.app.data.local.LocalStore.normalizeUnit(u),
-                    trainNumber = number,
-                    date = d.toString(),
-                    service = s?.category?.label,
-                    origin = s?.origin,
-                    destination = s?.destination,
-                    source = UnitSighting.SOURCE_TRAINSTATUS,
-                )))
+                c.local.replaceSightings(number, d.toString(), UnitSighting.SOURCE_TRAINSTATUS, split.map { unit ->
+                    UnitSighting(
+                        unit = pt.carril.app.data.local.LocalStore.normalizeUnit(unit),
+                        trainNumber = number,
+                        date = d.toString(),
+                        service = s?.category?.label,
+                        origin = s?.origin,
+                        destination = s?.destination,
+                        source = UnitSighting.SOURCE_TRAINSTATUS,
+                        dep = s?.departure?.take(5),
+                    )
+                })
             }
         }
         if (!silent) loadContrib(d)
@@ -598,6 +637,16 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val route = remember(path, straightRoute) {
         val p = path
         if (p != null && p.routedSegments > 0) p.points.map { LatLng(it.lat, it.lon) } else straightRoute
+    }
+    // Mapa sem tempo real: troços pela via a cheio e os sem via conhecida a tracejado (nunca linha reta cheia).
+    val routedLines = remember(path) {
+        path?.takeIf { it.routedSegments > 0 }?.segments?.filterIndexed { i, _ -> i !in path!!.unrouted }
+            ?.map { seg -> seg.map { LatLng(it.lat, it.lon) } }.orEmpty()
+    }
+    val unroutedLines = remember(path, straightRoute) {
+        val p = path
+        if (p == null || p.routedSegments == 0) listOf(straightRoute)
+        else p.segments.filterIndexed { i, _ -> i in p.unrouted }.map { seg -> seg.map { LatLng(it.lat, it.lon) } }
     }
 
     val stationName: (String?) -> String? = { code -> code?.let { c -> StationIds.codeToNodeId(c)?.let { stations[it]?.name } } }
@@ -732,17 +781,18 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
             }
 
             // Material circulante (desenho animado), sempre que há comboio
-            if ((sched != null || liveVehicle != null) && category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS) {
+            if (sched != null || liveVehicle != null) {
                 item {
                     val dateStr = date.toString()
                     val agency = liveVehicle?.agencyId ?: if (category == ServiceCategory.FERTAGUS) "FT" else "CP"
                     val routeHint = "${sched?.origin ?: liveVehicle?.origin?.name.orEmpty()} ${sched?.destination ?: liveVehicle?.destination?.name.orEmpty()}"
                     fun ids(units: List<String>) = units.map { FleetCatalog.identify(it, agency, routeHint) }
                     val carril = carrilUnit?.takeIf { it.first == date }?.second
-                    fun carrilIds(cu: pt.carril.app.data.remote.UnitContribution): List<FleetUnit> {
-                        val m = FleetCatalog.modelNamed(cu.model)
-                        return cu.units.map { u -> FleetCatalog.identify(u, agency, routeHint).let { f -> if (m != null) f.copy(model = m) else f } }
-                    }
+                    fun carrilIds(cu: pt.carril.app.data.remote.UnitContribution): List<FleetUnit> =
+                        cu.units.mapIndexed { i, u ->
+                            val m = FleetCatalog.modelNamed(cu.modelOf(i))
+                            FleetCatalog.identify(u, agency, routeHint).let { f -> if (m != null) f.copy(model = m) else f }
+                        }
                     val seenToday = local.history.filter { it.date == dateStr }.map { it.unit }.distinct()
                     val lastDate = local.history.firstOrNull()?.date
                     val lastUnits = lastDate?.let { d -> local.history.filter { it.date == d }.map { it.unit }.distinct() }.orEmpty()
@@ -753,7 +803,8 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                         carril != null -> carrilIds(carril) to
                             if (carril.fromTrainStatus) "Indicado por ${carril.author ?: "?"} · trainstatus.pt"
                             else "Indicado por ${carril.author ?: "CarrilPT"} · CarrilPT"
-                        tsU != null -> ids(listOf(tsU)) to "Indicado no trainstatus.pt"
+                        tsU != null && pt.carril.app.data.local.LocalStore.splitUnits(tsU).isNotEmpty() ->
+                            ids(pt.carril.app.data.local.LocalStore.splitUnits(tsU)) to "Indicado no trainstatus.pt"
                         seenToday.isNotEmpty() -> ids(seenToday) to "Visto hoje em tempo real"
                         lastDate != null && lastUnits.isNotEmpty() ->
                             ids(lastUnits) to "Última vez visto: ${runCatching { TimeUtils.niceDate(LocalDate.parse(lastDate)) }.getOrDefault(lastDate)}"
@@ -775,6 +826,11 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             FlatCard(Modifier.fillMaxWidth()) {
                                 FleetComposition(choice.first, category.color, onUnitClick = { nav.unit(it) })
                             }
+                        }
+                        // Registo do trainstatus mal formatado: o contribuidor oculta-o (G6).
+                        val fromTs = liveUnits.isEmpty() && (carril?.fromTrainStatus == true || (carril == null && tsU != null))
+                        if (canEdit && fromTs) {
+                            androidx.compose.material3.TextButton(onClick = { vm.hideTrainStatus() }) { Text("Ocultar registo do trainstatus") }
                         }
                     }
                 }
@@ -811,7 +867,9 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 item {
                     Spacer(Modifier.height(12.dp))
                     InfoBanner(
-                        "Sem posição em tempo real: o comboio pode ainda não ter partido, já ter terminado, " +
+                        if (category.group != pt.carril.app.data.model.TrainGroup.PASSENGERS)
+                            "Posição estimada pelo horário da IP: mercadorias e serviço não têm GPS público. No mapa aparecem com o marcador vazado."
+                        else "Sem posição em tempo real: o comboio pode ainda não ter partido, já ter terminado, " +
                             "ou não ter posição pública (só a CP publica GPS; a Fertagus é estimada pelo horário).",
                         icon = Icons.Outlined.MyLocation,
                     )
@@ -833,7 +891,9 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             vehicles = emptyList(),
                             stations = emptyList(),
                             modifier = Modifier.fillMaxSize(),
-                            route = route,
+                            routeDone = routedLines,
+                            routeAhead = unroutedLines,
+                            fitPoints = route,
                             fitRoute = true,
                             gesturesEnabled = false,
                             railLines = railGraph?.lines,
@@ -896,7 +956,15 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     }
                     // Linha (plataforma): a usada na paragem atual (comboios.live) ou a prevista (GTFS).
                     val actualPlatform = if (isToday && (state == StopState.STOPPED_HERE || state == StopState.AT_ORIGIN)) liveVehicle?.platform else null
-                    val plannedPlatform = gtfs?.stops?.firstOrNull { StationIds.same(it.code, stop.stationCode) }?.platform
+                    val gtfsStop = gtfs?.stops?.firstOrNull { StationIds.same(it.code, stop.stationCode) }
+                    val plannedPlatform = gtfsStop?.platform
+                    // Paragem longa (cruzamento/ultrapassagem): mais de 2 min entre chegada e partida, sem origem nem destino (H3).
+                    val dwell = gtfsStop?.takeIf { i != 0 && i != sched.stops.lastIndex }?.let { g ->
+                        val a = g.arrSeconds; val d = g.depSeconds
+                        if (a != null && d != null && d - a > 120) {
+                            pt.carril.app.data.model.gtfsClock(a)?.let { ac -> pt.carril.app.data.model.gtfsClock(d)?.let { dc -> ac to dc } }
+                        } else null
+                    }
                     item(key = "stop-$i-${stop.nodeId}") {
                         StopRow(
                             stop = stop,
@@ -908,12 +976,14 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             platformChanged = actualPlatform != null && plannedPlatform != null && actualPlatform != plannedPlatform,
                             plannedPlatform = plannedPlatform,
                             departsAt = if (state == StopState.AT_ORIGIN) {
-                                stop.expected ?: TimeUtils.parseHHmm(stop.scheduled)?.plusSeconds(((liveVehicle?.delaySeconds ?: 0).coerceAtLeast(0)).toLong())?.format(TimeUtils.hhmm)
+                                liveVehicle?.delaySeconds?.let { d -> TimeUtils.parseHHmm(stop.scheduled)?.plusSeconds(d.coerceAtLeast(0).toLong())?.format(TimeUtils.hhmm) }
+                                    ?: stop.expected ?: stop.scheduled
                             } else null,
                             myDelaySeconds = liveVehicle?.delaySeconds,
                             liveDelayOf = liveDelayOf,
                             onTrain = { n -> nav.train(n, date.toString()) },
                             onClick = stop.stationCode?.let { code -> { nav.station(code) } },
+                            dwell = dwell,
                         )
                     }
                     if (i == sched.stops.lastIndex) return@forEachIndexed
@@ -1039,10 +1109,9 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
         pt.carril.app.ui.contrib.UnitContributionDialog(
             train = number,
             dateLabel = TimeUtils.niceDate(date),
-            initialModel = FleetCatalog.modelNamed(cu?.model)
-                ?: cu?.units?.firstOrNull()?.let { FleetCatalog.identify(it).model }?.takeIf { it.image != null }
-                ?: FleetCatalog.typicalFor(category, sched?.origin, sched?.destination)?.firstOrNull()?.model,
             initialUnits = cu?.units.orEmpty(),
+            initialModels = cu?.units?.indices?.map { i -> FleetCatalog.modelNamed(cu.modelOf(i)) }.orEmpty(),
+            typicalModel = FleetCatalog.typicalFor(category, sched?.origin, sched?.destination)?.firstOrNull()?.model,
             canDelete = cu != null,
             onSave = { m, u -> vm.saveUnits(m, u) },
             onDelete = { vm.deleteUnits() },
@@ -1177,7 +1246,8 @@ private fun ScheduleHeader(s: TrainSchedule, category: ServiceCategory) {
             )
         }
         Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // As três colunas alinham pela linha das horas; os nomes crescem para baixo (H1).
+        Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(s.departure ?: "--:--", style = MaterialTheme.typography.headlineSmall)
                 Text(s.origin ?: "—", style = MaterialTheme.typography.bodyMedium, maxLines = 2)
@@ -1188,7 +1258,7 @@ private fun ScheduleHeader(s: TrainSchedule, category: ServiceCategory) {
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                 Text(s.arrival ?: "--:--", style = MaterialTheme.typography.headlineSmall)
-                Text(s.destination ?: "—", style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                Text(s.destination ?: "—", style = MaterialTheme.typography.bodyMedium, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End)
             }
         }
         s.situation?.let { sit ->
@@ -1327,13 +1397,18 @@ private fun StopRow(
     liveDelayOf: (Int) -> Int?,
     onTrain: (Int) -> Unit,
     onClick: (() -> Unit)?,
+    /** Paragem longa (GTFS): chegada e partida ("HH:mm") quando diferem mais de 2 min (H3). */
+    dwell: Pair<String, String>? = null,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val future = MaterialTheme.colorScheme.outlineVariant
     val reached = state == StopState.PASSED || state == StopState.LAST_PASSED || state == StopState.STOPPED_HERE || state == StopState.AT_ORIGIN
     val topColor = if (reached || state == StopState.APPROACHING) primary else future
     val bottomColor = if (state == StopState.PASSED || state == StopState.LAST_PASSED) primary else future
-    val delay = run {
+    // Atraso das próximas paragens pelo comboios.live; o da IP só sem dados ao vivo (e nas já passadas).
+    val liveMin = myDelaySeconds?.takeIf { !reached && !stop.suppressed }?.let { Math.round(it / 60.0).toInt() }
+    val expected = if (liveMin != null) TimeUtils.plusMinutes(stop.scheduled, liveMin)?.takeIf { liveMin > 0 } else stop.expected
+    val delay = liveMin ?: run {
         val exp = TimeUtils.parseHHmm(stop.expected) ?: return@run null
         val sch = TimeUtils.parseHHmm(stop.scheduled) ?: return@run null
         TimeUtils.minutesBetween(sch, exp)
@@ -1349,7 +1424,9 @@ private fun StopRow(
     // Hora, ponto e nome da estação alinhados pela mesma linha: a 1.ª linha de texto tem a
     // altura da linha do nome e o ponto fica centrado nela.
     val lineH = with(LocalDensity.current) { MaterialTheme.typography.bodyLarge.lineHeight.toDp() }
-    val topPad = 10.dp
+    // Paragem longa: a chegada vai pequena por cima da partida; tudo desce essa altura para alinhar.
+    val smallH = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
+    val topPad = 10.dp + if (dwell != null) smallH else 0.dp
     val anchor = topPad + lineH / 2
     Row(
         Modifier
@@ -1359,22 +1436,31 @@ private fun StopRow(
             .padding(horizontal = 4.dp),
     ) {
         // Horas
-        Column(Modifier.width(60.dp).padding(top = topPad, bottom = 10.dp), horizontalAlignment = Alignment.End) {
+        Column(Modifier.width(60.dp).padding(top = topPad - (if (dwell != null) smallH else 0.dp), bottom = 10.dp), horizontalAlignment = Alignment.End) {
+            if (dwell != null) {
+                Text(
+                    dwell.first,
+                    Modifier.height(smallH),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = textAlpha),
+                    maxLines = 1,
+                )
+            }
             Box(Modifier.height(lineH), contentAlignment = Alignment.CenterEnd) {
                 Text(
-                    stop.scheduled ?: "",
+                    dwell?.second ?: stop.scheduled ?: "",
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = textAlpha),
                     textDecoration = if (delay != null && delay > 0 || stop.suppressed) TextDecoration.LineThrough else null,
                 )
             }
-            if (stop.expected != null && stop.expected != stop.scheduled) {
+            if (expected != null && expected != stop.scheduled) {
                 Text(
-                    stop.expected!!,
+                    expected,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = if ((delay ?: 0) > 5) BigDelay else SmallDelay,
+                    color = pt.carril.app.ui.theme.delayTint((delay ?: 0) * 60) ?: MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
@@ -1382,7 +1468,17 @@ private fun StopRow(
         Box(Modifier.width(36.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.width(3.dp).height(anchor).background(if (isFirst) Color.Transparent else topColor))
-                Box(Modifier.width(3.dp).weight(1f).background(if (isLast) Color.Transparent else bottomColor))
+                if (dwell != null && !isLast) {
+                    // Espera na estação: troço tracejado.
+                    Box(Modifier.width(3.dp).weight(1f).drawBehind {
+                        drawLine(
+                            bottomColor, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height),
+                            strokeWidth = size.width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                        )
+                    })
+                } else {
+                    Box(Modifier.width(3.dp).weight(1f).background(if (isLast) Color.Transparent else bottomColor))
+                }
             }
             val dotSize = when (state) {
                 StopState.STOPPED_HERE, StopState.AT_ORIGIN -> 22.dp
@@ -1470,6 +1566,23 @@ private fun StopRow(
                         else -> primary
                     },
                 )
+            }
+            if (dwell != null) {
+                val waitMin = TimeUtils.parseHHmm(dwell.first)?.let { a -> TimeUtils.parseHHmm(dwell.second)?.let { d -> TimeUtils.minutesBetween(a, d) } }
+                if (waitMin != null && waitMin > 0) {
+                    androidx.compose.material3.Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        Text(
+                            "aguarda $waitMin min" + if (crossings.isNotEmpty()) " · cruzamento" else "",
+                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
             }
             crossings.forEach { cr ->
                 CrossingLine(cr, liveDelayOf(cr.otherTrain), myDelaySeconds, onClick = { onTrain(cr.otherTrain) })
@@ -1628,7 +1741,7 @@ private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDela
                     Text(
                         "+${((st.avgDelay ?: 0) + 30) / 60} min em média",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if ((st.avgDelay ?: 0) > 300) BigDelay else SmallDelay,
+                        color = pt.carril.app.ui.theme.delayTint(st.avgDelay) ?: MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }

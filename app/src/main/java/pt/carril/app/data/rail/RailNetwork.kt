@@ -63,6 +63,8 @@ data class TrainPath(
     val passing: Map<Int, List<PassingStation>>,
     /** Troços desenhados pela via (os restantes são linha reta, por falta de dados). */
     val routedSegments: Int,
+    /** Índices dos troços sem via conhecida: desenham-se tracejados, nunca como linha cheia (B2). */
+    val unrouted: Set<Int> = emptySet(),
 ) {
     val points: List<LatLon> get() = segments.flatten()
 
@@ -570,6 +572,7 @@ object TrainRouter {
     fun route(graph: RailGraph?, stops: List<Stop>, stations: List<StationPoint>): TrainPath {
         val segments = ArrayList<List<LatLon>>()
         val passing = HashMap<Int, List<PassingStation>>()
+        val unrouted = HashSet<Int>()
         var routed = 0
         val candidates = candidatesWithOsm(stations, graph)
         val stopCodes = stops.mapNotNull { it.code?.let(::normCode) }.toSet()
@@ -583,7 +586,10 @@ object TrainRouter {
             val path = graph?.let { g ->
                 val na = g.nearest(a)
                 val nb = g.nearest(b)
-                if (na == null || nb == null) null else g.path(na, nb)?.takeIf { p ->
+                // Troços longos (mercadorias com poucas paragens): procura mais longe antes de desistir.
+                val km = RailGraph.distance(a.lat, a.lon, b.lat, b.lon) / 1000
+                val budget = if (km > 60) 2_500_000 else 400_000
+                if (na == null || nb == null) null else g.path(na, nb, budget)?.takeIf { p ->
                     // Rejeita desvios absurdos (dados incompletos): > 3× a distância em linha reta.
                     g.pathLength(p) < 3.0 * RailGraph.distance(a.lat, a.lon, b.lat, b.lon) + 2_000
                 }
@@ -598,10 +604,11 @@ object TrainRouter {
                 val between = stationsAlong(pts, candidates, stopCodes, lineFilter(stops[i], stops[i + 1]))
                 if (between.isNotEmpty()) passing[i] = between
             } else {
+                unrouted += i
                 segments.add(listOf(a, b))
             }
         }
-        return TrainPath(segments, passing, routed)
+        return TrainPath(segments, passing, routed, unrouted)
     }
 
     /**

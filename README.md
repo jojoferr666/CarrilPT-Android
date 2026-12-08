@@ -28,6 +28,22 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.13
+
+> **SQL novo:** corre `supabase/07_material.sql` no SQL Editor do Supabase (depois do 01 ao 06). Não há mudanças em `docs/`.
+> O arquivo automático de todos os comboios do trainstatus fica **desligado**: liga-o só depois de teres autorização do trainstatus (as duas linhas estão no fim do 07).
+> Tamanho da base de dados (limite gratuito: 500 MB): `select pg_size_pretty(pg_database_size(current_database()));`
+
+- **Notificações**: a de "A minha viagem" é igual à de seguir o comboio atual (próxima paragem, atraso, rota, linha, ocupação, chegada prevista e transbordo), com os botões "Saí do comboio", "Entrei no …" e "Parar viagem". Som standard: anúncio da CP; alarme: apito. Os canais de som são novos (os ajustes de som e vibração voltam ao padrão).
+- **Lembretes** das viagens guardadas: 3 h antes (todas) e 24 h e 30 min antes para reservar o IC.
+- **Mapa**: filtros "Os que sigo" e "A minha viagem"; mercadorias e serviço aparecem com a posição estimada pelo horário da IP (marcador vazado); percursos de mercadorias pela via, e os troços sem via conhecida a tracejado.
+- **Atrasos**: o do comboios.live em toda a app (o da IP só sem dados ao vivo). Cores iguais em todo o lado: 0–4 min sem cor, 5–14 min laranja, 15 min ou mais vermelho (o planeador mantém as suas).
+- **A minha viagem**: no transbordo só passa para o comboio seguinte à hora de partida e com o GPS a andar; confirmação manual. As minhas viagens: apagar uma só viagem (toque longo).
+- **Estação**: em "Todos", a hora grande é a de chegada; a de partida vai por baixo.
+- **Internacionais** já não desaparecem de "Todos os comboios" depois de terminarem.
+- **Material circulante**: catálogo número a número (pinturas, operador e estado), desenhos novos (incluindo mercadorias), vários modelos por serviço, contribuições em "Recentes" e "Por modelo" (com os dados de toda a rede), unidades acopladas do trainstatus separadas, registos do trainstatus ocultáveis, "9 • LOC 5600", e a página da unidade com os serviços por dia pela hora de partida.
+- **Página do comboio**: cabeçalho alinhado, horas impossíveis da IP corrigidas (ex.: 00:00 na origem) e paragens longas com "aguarda N min".
+
 ### Novidades da versão 1.12
 
 > Não há SQL novo nem mudanças em `docs/`.

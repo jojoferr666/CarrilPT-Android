@@ -43,6 +43,10 @@ data class UnitSighting(
     /** Última vez que a unidade foi vista neste serviço (para a duração da viagem). */
     val lastSeenAt: Long = seenAt,
     val agencyId: String = "CP",
+    /** Hora de partida do serviço ("HH:mm"), para ordenar os serviços de cada dia (G8). */
+    val dep: String? = null,
+    /** Modelo indicado para esta unidade (contribuições). */
+    val model: String? = null,
 ) {
     companion object {
         const val SOURCE_LIVE = "tempo real"
@@ -128,6 +132,9 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
     val data: StateFlow<LocalData> = _data.asStateFlow()
     private val loaded = CompletableDeferred<Unit>()
 
+    /** Espera que os dados do disco estejam carregados (ex.: num lembrete com a app fechada). */
+    suspend fun awaitLoaded() = loaded.await()
+
     init {
         scope.launch(Dispatchers.IO) {
             val stored = runCatching {
@@ -176,6 +183,11 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
 
     suspend fun deleteContribution(id: String) = update { d -> d.copy(contributions = d.contributions.filterNot { it.id == id }) }
 
+    /** Substitui o que esta [source] disse sobre o comboio neste dia (ex.: a unidade planeada mudou). */
+    suspend fun replaceSightings(train: Int, date: String, source: String, new: List<UnitSighting>) = update { d ->
+        d.copy(sightings = mergeSightings(d.sightings.filterNot { it.trainNumber == train && it.date == date && it.source == source }, new))
+    }
+
     suspend fun recordSightings(new: List<UnitSighting>) {
         if (new.isEmpty()) return
         update { d -> d.copy(sightings = mergeSightings(d.sightings, new)) }
@@ -200,6 +212,7 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
                     lastSeenAt = n.lastSeenAt,
                     origin = updated[i].origin ?: n.origin,
                     destination = updated[i].destination ?: n.destination,
+                    dep = updated[i].dep ?: n.dep,
                 )
                 changed = true
             }
@@ -247,6 +260,9 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
 
     suspend fun clearTrips() = update { d -> d.copy(trips = emptyList()) }
 
+    /** Apaga só esta viagem do histórico (D2). */
+    suspend fun deleteTrip(r: TripRecord) = update { d -> d.copy(trips = d.trips.filterNot { it == r }) }
+
     /** Guarda o horário de um comboio de uma viagem guardada (só se pertencer a uma). */
     suspend fun saveOfflineTrain(train: Int, date: String, schedule: pt.carril.app.data.model.TrainSchedule) = update { d ->
         withOffline(d.copy(offlineTrains = d.offlineTrains.filterNot { it.train == train && it.date == date } + OfflineTrain(train, date, schedule)))
@@ -275,5 +291,14 @@ class LocalStore(context: Context, private val scope: CoroutineScope) {
     companion object {
         /** "0365", "365", "UQE 3501" -> forma comparável. */
         fun normalizeUnit(raw: String): String = raw.trim().uppercase().replace(Regex("\\s+"), " ")
+
+        /**
+         * Unidades acopladas num texto do trainstatus (igual ao ts_split_units do 07):
+         * "2241+2245" → [2241, 2245]; "2282 (MUX-LSA) / 5605 (GUA-MUX)" → [2282, 5605].
+         */
+        fun splitUnits(raw: String?): List<String> =
+            (raw ?: "").replace(Regex("\\([^)]*\\)"), " ").split('+', '/', ',', ';', '&')
+                .map { it.trim() }
+                .filter { u -> u.matches(Regex("[0-9][0-9 .\\-]*")) && u.count { it.isDigit() } >= 3 }
     }
 }

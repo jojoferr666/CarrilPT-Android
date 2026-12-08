@@ -5,6 +5,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -140,28 +154,33 @@ fun normalizeUnits(raw: String): List<String> =
         .take(6)
 
 /**
- * Indicar a unidade que faz um serviço: primeiro o modelo (pré-escolhido com o habitual),
- * depois o número concreto da(s) unidade(s).
+ * Indicar as unidades que fazem um serviço: uma linha por unidade, cada uma com o seu número e o
+ * seu modelo (ex.: uma LOC 5600 a rebocar uma UTE 2240). Sem modelo escolhido, usa-se o do número.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UnitContributionDialog(
     train: Int,
     dateLabel: String,
-    initialModel: TrainModel?,
     initialUnits: List<String>,
+    initialModels: List<TrainModel?>,
+    typicalModel: TrainModel?,
     canDelete: Boolean,
-    onSave: suspend (model: TrainModel?, units: List<String>) -> Unit,
+    onSave: suspend (models: List<TrainModel?>, units: List<String>) -> Unit,
     onDelete: suspend () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var modelName by rememberSaveable { mutableStateOf(initialModel?.name) }
-    var units by rememberSaveable { mutableStateOf(initialUnits.joinToString(", ")) }
+    // Números e modelos (nome; "" = automático pelo número), uma entrada por unidade.
+    var numbers by rememberSaveable { mutableStateOf(ArrayList(initialUnits.ifEmpty { listOf("") })) }
+    var models by rememberSaveable {
+        mutableStateOf(ArrayList(numbers.indices.map { i ->
+            (initialModels.getOrNull(i) ?: if (initialUnits.isEmpty()) typicalModel else null)?.name.orEmpty()
+        }))
+    }
     var busy by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    val parsed = normalizeUnits(units)
-    val model = FleetCatalog.modelNamed(modelName)
+    val rows = numbers.indices.map { i -> normalizeUnits(numbers[i]).firstOrNull() to FleetCatalog.modelNamed(models.getOrNull(i)) }
+    val filled = rows.filter { it.first != null }
 
     fun run(block: suspend () -> Unit) {
         busy = true
@@ -174,45 +193,58 @@ fun UnitContributionDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Unidade do comboio $train") },
+        title = { Text("Unidades do comboio $train") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
                 Text(dateLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                Text("1. Modelo", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    FleetCatalog.models.forEach { m ->
-                        FilterChip(
-                            selected = modelName == m.name,
-                            onClick = { modelName = if (modelName == m.name) null else m.name },
-                            label = { Text(m.name) },
-                        )
+                numbers.indices.forEach { i ->
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Unidade ${i + 1}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        if (numbers.size > 1) {
+                            IconButton(onClick = {
+                                numbers = ArrayList(numbers.filterIndexed { j, _ -> j != i })
+                                models = ArrayList(models.filterIndexed { j, _ -> j != i })
+                            }) { Icon(Icons.Outlined.Close, "Remover unidade ${i + 1}") }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = numbers[i],
+                        onValueChange = { v -> numbers = ArrayList(numbers).also { it[i] = v }; error = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Número (ex.: 0457)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next),
+                        shape = MaterialTheme.shapes.small,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val auto = rows[i].first?.let { FleetCatalog.identify(it).model }?.takeIf { it.code != "—" }
+                    ModelPicker(
+                        selected = rows[i].second,
+                        auto = auto,
+                        onPick = { m -> models = ArrayList(models).also { it[i] = m?.name.orEmpty() } },
+                    )
+                }
+                if (numbers.size < pt.carril.app.data.repo.ContribRepository.MAX_UNITS) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = {
+                        numbers = ArrayList(numbers + "")
+                        models = ArrayList(models + "")
+                    }) {
+                        Icon(Icons.Outlined.Add, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Unidade")
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("2. Número da unidade", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = units,
-                    onValueChange = { units = it; error = null },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(model?.code?.let { "ex.: número da $it" } ?: "ex.: 0457") },
-                    supportingText = {
-                        Text(
-                            error ?: if (parsed.isEmpty()) "Em dupla, separa por vírgulas (ex.: 2296, 2297)."
-                            else parsed.joinToString(" + "),
-                        )
-                    },
-                    isError = error != null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
-                    shape = MaterialTheme.shapes.small,
-                )
+                if (error != null) {
+                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && parsed.isNotEmpty(), onClick = { run { onSave(model, parsed) } }) {
+            TextButton(enabled = !busy && filled.isNotEmpty(), onClick = {
+                run { onSave(filled.map { it.second }, filled.map { it.first!! }) }
+            }) {
                 Text(if (busy) "A guardar…" else "Guardar")
             }
         },
@@ -223,6 +255,42 @@ fun UnitContributionDialog(
             }
         },
     )
+}
+
+/** Escolha do modelo de uma unidade, agrupado por série. Sem escolha: o modelo do número ([auto]). */
+@Composable
+private fun ModelPicker(selected: TrainModel?, auto: TrainModel?, onPick: (TrainModel?) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                selected?.name ?: auto?.let { "Automático: ${it.name}" } ?: "Modelo (automático)",
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Outlined.ArrowDropDown, null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Automático (pelo número)") }, onClick = { onPick(null); open = false })
+            FleetCatalog.models.groupBy { it.code }.forEach { (series, list) ->
+                HorizontalDivider()
+                Text(
+                    series,
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                list.forEach { m ->
+                    DropdownMenuItem(
+                        text = { Text(m.name) },
+                        onClick = { onPick(m); open = false },
+                        trailingIcon = { if (m == selected) Icon(Icons.Outlined.Check, null) },
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** Escrever uma ocorrência (opcionalmente associada a um comboio e a uma estação). */

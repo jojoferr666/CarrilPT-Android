@@ -83,6 +83,12 @@ data class MyTripLive(
     val gps: GpsState,
     val cancelled: Boolean,
     val updatedAt: Long,
+    /** À espera do comboio deste troço (ainda não partiu com o utilizador a bordo) (D1). */
+    val waiting: Boolean = false,
+    /** Ocupação do comboio atual (1 baixa, 2 média, 3 alta). */
+    val occupancy: Int? = null,
+    /** "Transbordo em X → IR 862 às 10:55 · sobram 7 min" (só quando há troço seguinte). */
+    val transfer: String? = null,
 ) {
     val minutesToDest: Int get() = (((destEta - System.currentTimeMillis() / 1000).coerceAtLeast(0) + 59) / 60).toInt()
     val nextStop: TripStop? get() = position.nextIndex?.let { stops.getOrNull(it) }
@@ -102,6 +108,16 @@ object MyTripState {
 
     fun stop(context: Context) {
         context.startService(Intent(context, MyTripService::class.java).setAction(MyTripService.ACTION_STOP))
+    }
+
+    /** "Saí do comboio": o troço atual fica feito (A2). */
+    fun leftTrain(context: Context) {
+        context.startService(Intent(context, MyTripService::class.java).setAction(MyTripService.ACTION_LEFT))
+    }
+
+    /** "Entrei no <comboio>": o troço em espera começa já (A2). */
+    fun boarded(context: Context) {
+        context.startService(Intent(context, MyTripService::class.java).setAction(MyTripService.ACTION_BOARDED))
     }
 
     /** Troço de um comboio entre as paragens [from] e [to] (índices em [s].stops), com horas em segundos. */
@@ -138,6 +154,11 @@ class MyTripService : Service() {
     @Volatile private var lastFix: Location? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastSignature: String? = null
+    /** Confirmações manuais (A2): passam à frente da estimativa. */
+    private val manualLeft = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val manualBoarded = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    /** Acorda o ciclo logo a seguir a uma confirmação manual. */
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -145,6 +166,16 @@ class MyTripService : Service() {
         when (intent?.action) {
             ACTION_STOP -> { finish(arrived = false); return START_NOT_STICKY }
             ACTION_ALARM_OFF -> { NotificationManagerCompat.from(this).cancel(ALARM_ID); return START_STICKY }
+            ACTION_LEFT -> {
+                MyTripState.live.value?.let { l -> if (!l.waiting) manualLeft += l.legIndex }
+                wake.trySend(Unit)
+                return START_STICKY
+            }
+            ACTION_BOARDED -> {
+                MyTripState.live.value?.let { l -> if (l.waiting) manualBoarded += l.legIndex }
+                wake.trySend(Unit)
+                return START_STICKY
+            }
         }
         val t = intent?.getStringExtra(EXTRA_TRIP)?.let { runCatching { AppJson.decodeFromString(MyTrip.serializer(), it) }.getOrNull() }
         if (t == null || t.legs.isEmpty() || t.legs.any { it.stops.size < 2 }) {
@@ -161,6 +192,7 @@ class MyTripService : Service() {
             else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         }
         ServiceCompat.startForeground(this, ONGOING_ID, first, type)
+        if (trip?.key != t.key) { manualLeft.clear(); manualBoarded.clear() }
         trip = t
         if (hasLocation) startGps()
         loop?.cancel()
@@ -218,6 +250,8 @@ class MyTripService : Service() {
         val knownPlatform = HashMap<Int, String>()
         val riskLegs = HashSet<Int>()
         val riskAlt = HashMap<Int, pt.carril.app.data.rail.Journey?>()
+        /** Troços já começados: não voltam a "à espera" se o GPS passar outra vez perto da estação. */
+        val startedLegs = HashSet<Int>()
         var stillSince: Long? = null
         var lastPos: Pair<Double, Double>? = null
         var scheduleCheckedAt = 0L
@@ -251,17 +285,34 @@ class MyTripService : Service() {
                 }
 
                 // Posição em cada troço; o troço atual é o primeiro que ainda não chegou ao fim.
-                val positions = t.legs.indices.map { i ->
+                val waitingLegs = HashSet<Int>()
+                val positions = ArrayList<TripPosition>()
+                for (i in t.legs.indices) positions += run {
                     val v = vehicleOf(i)
                     v?.delaySeconds?.let { lastDelay[i] = it }
                     TripMath.indexOf(legStops[i], v?.lastStation)?.let { lastLiveIndex[i] = it }
+                    val st = legStops[i]
+                    val endIn = { (st.last().arr ?: st.last().dep ?: now) + (lastDelay[i] ?: 0) - now }
+                    if (i in manualLeft) return@run TripPosition(st.lastIndex, null, null, 0, 1f)
+                    // À espera na estação (ex.: no transbordo): só parte com a hora E com o GPS a andar (D1).
+                    val first = st.first()
+                    val movedAway = fix?.let { f ->
+                        if (first.lat == null || first.lon == null) null
+                        else TripMath.haversineKm(f.latitude, f.longitude, first.lat, first.lon) > 1.0
+                    }
+                    // Só se avalia a partida depois de acabado o troço anterior (no transbordo).
+                    val prevDone = i == 0 || positions[i - 1].passedIndex >= legStops[i - 1].lastIndex
+                    if (i !in startedLegs && i !in manualBoarded && (!prevDone || !TripMath.departed(st, lastDelay[i] ?: 0, now, gpsPassed[i], movedAway))) {
+                        waitingLegs += i
+                        return@run TripPosition(-1, 0, 1, endIn().coerceAtLeast(0), 0f)
+                    }
+                    startedLegs += i
                     val fresh = v != null && (v.status.isRunning || v.status == VehicleStatus.COMPLETED)
-                    val pos = TripMath.estimate(
-                        legStops[i], lastDelay[i] ?: 0, now,
-                        liveIndex = if (v?.status == VehicleStatus.COMPLETED) legStops[i].lastIndex else lastLiveIndex[i],
+                    TripMath.estimate(
+                        st, lastDelay[i] ?: 0, now,
+                        liveIndex = if (v?.status == VehicleStatus.COMPLETED) st.lastIndex else lastLiveIndex[i],
                         liveFresh = fresh, gpsIndex = gpsPassed[i],
                     )
-                    pos
                 }
                 val cur = t.legs.indices.firstOrNull { positions[it].passedIndex < legStops[it].lastIndex }
                 if (cur == null) {
@@ -370,11 +421,22 @@ class MyTripService : Service() {
                 // Perto de um aviso: garante que o telemóvel não adormece o temporizador.
                 holdWake(pos.secondsToEnd <= (maxOf(s.myTripApproachMin, if (s.myTripAlarmOn) s.myTripAlarmMin else 0) + 10) * 60L)
 
+                // Linha de transbordo: comboio seguinte e minutos que sobram com o atraso atual.
+                val transferText = if (isLastLeg) null else {
+                    val nextLeg = t.legs[cur + 1]
+                    val nextDep = nextLeg.stops.first().dep ?: nextLeg.stops.first().arr
+                    val arrive = (legEnd.arr ?: legEnd.dep ?: 0L) + (delay ?: 0).coerceAtLeast(0)
+                    val margin = nextDep?.let { ((it + (lastDelay[cur + 1] ?: 0).coerceAtLeast(0) - arrive) / 60).toInt() }
+                    "Transbordo em ${legEnd.name} → ${ServiceCategory.from(nextLeg.category).short} ${nextLeg.train}" +
+                        (nextDep?.let { " às ${clock(it, ref)}" } ?: "") +
+                        (margin?.let { if (it >= 0) " · sobram $it min" else " · em risco" } ?: "")
+                }
                 val live = MyTripLive(
                     trip = t, legIndex = cur, position = pos, stops = stops, delaySec = delay,
                     destName = t.legs.last().stops.last().name, destEta = destEta,
                     arrivalPlatform = arrivalPlatform, risk = riskText, offline = !online, gps = gps,
                     cancelled = lives[cur].cancelled, updatedAt = System.currentTimeMillis(),
+                    waiting = cur in waitingLegs, occupancy = v?.occupancy, transfer = transferText,
                 )
                 MyTripState.set(live)
                 ongoing(live)
@@ -385,7 +447,7 @@ class MyTripService : Service() {
             }
             // Mais frequente perto do fim do troço.
             val near = MyTripState.live.value?.position?.secondsToEnd?.let { it < 15 * 60 } == true
-            delay(if (near) 10_000L else 20_000L)
+            kotlinx.coroutines.withTimeoutOrNull(if (near) 10_000L else 20_000L) { wake.receive() }
         }
     }
 
@@ -457,42 +519,101 @@ class MyTripService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun basic(t: MyTrip, text: String) = NotificationCompat.Builder(this, CHANNEL_TRIP)
+    private fun actionIntent(action: String, code: Int): PendingIntent = PendingIntent.getService(
+        this, code, Intent(this, MyTripService::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** Botões da notificação (A2): "Saí do comboio" a bordo, "Entrei no …" à espera, e "Parar viagem". */
+    private fun actions(l: MyTripLive?): List<Pair<String, PendingIntent>> = listOfNotNull(
+        l?.takeIf { !it.waiting }?.let { "Saí do comboio" to actionIntent(ACTION_LEFT, 7_703) },
+        l?.takeIf { it.waiting }?.let { "Entrei no ${ServiceCategory.from(it.leg.category).short} ${it.leg.train}" to actionIntent(ACTION_BOARDED, 7_704) },
+        "Parar viagem" to stopIntent(),
+    )
+
+    private fun basic(t: MyTrip, text: String, l: MyTripLive? = null) = NotificationCompat.Builder(this, CHANNEL_TRIP)
         .setSmallIcon(R.drawable.ic_stat_carril)
         .setContentTitle("A minha viagem · ${t.legs.last().stops.last().name}")
         .setContentText(text)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setSilent(true)
+        .setShowWhen(false)
+        .setColor(0xFF0F766E.toInt())
         .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .setContentIntent(openIntent())
-        .addAction(0, "Terminar viagem", stopIntent())
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .also { b -> actions(l).forEach { (label, pi) -> b.addAction(0, label, pi) } }
+
+    /** Texto da notificação: igual ao de seguir o comboio atual, com a linha do transbordo (A1). */
+    private data class TripText(val title: String, val collapsed: String, val lines: List<String>, val subText: String?, val short: String)
+
+    private fun tripText(l: MyTripLive): TripText {
+        val ref = LocalDate.parse(l.trip.legs.first().serviceDate)
+        val leg = l.leg
+        val n = l.trip.legs.size
+        val name = "${ServiceCategory.from(leg.category).short} ${leg.train}"
+        val title = name + (if (n > 1) " · troço ${l.legIndex + 1} de $n" else "")
+        val d = (l.delaySec ?: 0).coerceAtLeast(0)
+        val delayTxt = delayText(l.delaySec)
+        if (l.waiting) {
+            val first = leg.stops.first()
+            val dep = (first.dep ?: first.arr)?.let { clock(it + d, ref) } ?: "--:--"
+            val wait = "À espera do $name, sai às $dep" + (first.platform?.let { " da linha $it" } ?: "")
+            return TripText(
+                title = title,
+                collapsed = wait,
+                lines = listOfNotNull(wait, "${first.name} → ${leg.stops.last().name}", delayTxt?.let { "Atraso: $it" }),
+                subText = delayTxt,
+                short = dep,
+            )
+        }
+        val next = l.nextStop
+        val nextLine = next?.let { st -> "Próxima: ${st.name} às ${clock((st.arr ?: st.dep ?: 0L) + d, ref)}" + (delayTxt?.let { " · $it" } ?: "") }
+        val end = leg.stops.last()
+        val planned = (end.arr ?: end.dep)?.let { clock(it, ref) }
+        val eta = (end.arr ?: end.dep)?.let { clock(it + d, ref) }
+        val arrival = eta?.let { "Chegada a ${end.name} às $it" + (if (d > 60 && planned != null && planned != eta) " (planeada $planned)" else "") }
+        val occupancy = when (l.occupancy) { 1 -> "Ocupação baixa"; 2 -> "Ocupação média"; 3 -> "Ocupação alta"; else -> null }
+        val lines = listOfNotNull(
+            if (l.cancelled) "Comboio suprimido" else nextLine,
+            "${leg.stops.first().name} → ${end.name}" + (l.arrivalPlatform?.let { " · linha $it" } ?: ""),
+            occupancy,
+            arrival,
+            l.transfer,
+            l.risk,
+            if (l.offline) "Sem rede: estimado pelo horário" else null,
+        )
+        return TripText(
+            title = title,
+            collapsed = listOfNotNull(if (l.cancelled) "Comboio suprimido" else nextLine ?: arrival).joinToString(" · "),
+            lines = lines,
+            subText = delayTxt,
+            short = "${l.minutesToDest} min",
+        )
+    }
 
     /**
-     * Notificação fixa da viagem (ecrã bloqueado). No Android 16+ é uma "atualização em direto"
-     * (barra de progresso com os troços e resumo na barra de estado). Só é reenviada quando muda.
+     * Notificação fixa da viagem (ecrã bloqueado): o mesmo conteúdo da de seguir o comboio atual,
+     * mais o transbordo. No Android 16+ é uma "atualização em direto". Só é reenviada quando muda.
      */
     private fun ongoing(l: MyTripLive) {
-        val min = l.minutesToDest
-        val next = l.nextStop
-        val ref = LocalDate.parse(l.trip.legs.first().serviceDate)
-        val nextLine = next?.let { st -> "Próxima: ${st.name} às ${clock((st.arr ?: st.dep ?: 0L) + (l.delaySec ?: 0).coerceAtLeast(0), ref)}" }
-        val text = listOfNotNull(nextLine, delayText(l.delaySec), l.arrivalPlatform?.let { "Linha $it" }, if (l.offline) "sem rede" else null).joinToString(" · ")
-        val title = if (l.cancelled) "Comboio suprimido" else "${l.destName} em $min min"
+        val tt = tripText(l)
         val overall = overallProgress(l)
-        val signature = "$title|$text|${(overall * 100).toInt()}"
+        val legDone = (l.position.atIndex ?: l.position.passedIndex) + 1
+        val signature = "${tt.title}|${tt.lines}|${l.waiting}|$legDone|${(overall * 100).toInt()}"
         if (signature == lastSignature) return
         lastSignature = signature
 
         val n: Notification = if (Build.VERSION.SDK_INT >= 36) {
-            liveUpdate(l, title, text, overall, "$min min")
+            liveUpdate(l, tt, overall)
         } else {
-            basic(l.trip, text)
-                .setContentTitle(title)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(text, l.risk).joinToString("\n")))
-                .setProgress(1000, (overall * 1000).toInt(), false)
+            basic(l.trip, tt.collapsed, l)
+                .setContentTitle(tt.title)
+                .setSubText(tt.subText)
+                .setStyle(NotificationCompat.InboxStyle().also { st -> tt.lines.forEach { st.addLine(it) } })
+                .setProgress(l.stops.size, legDone.coerceIn(0, l.stops.size), false)
                 .build()
         }
         notify(ONGOING_ID, n)
@@ -508,7 +629,7 @@ class MyTripService : Service() {
     }
 
     @androidx.annotation.RequiresApi(36)
-    private fun liveUpdate(l: MyTripLive, title: String, text: String, overall: Float, short: String): Notification {
+    private fun liveUpdate(l: MyTripLive, tt: TripText, overall: Float): Notification {
         val legs = l.trip.legs
         val total = ((legs.last().stops.last().arr ?: 0L) - (legs.first().stops.first().dep ?: 0L)).coerceAtLeast(1L)
         val mint = 0xFF6FD3BF.toInt()
@@ -524,19 +645,20 @@ class MyTripService : Service() {
             .setProgress((overall * 1000).toInt())
         val b = Notification.Builder(this, CHANNEL_TRIP)
             .setSmallIcon(R.drawable.ic_stat_carril)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(tt.title)
+            .setContentText(tt.lines.joinToString("\n").ifBlank { tt.collapsed })
+            .setSubText(tt.subText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_NAVIGATION)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openIntent())
             .setStyle(style)
-            .addAction(Notification.Action.Builder(null, "Terminar viagem", stopIntent()).build())
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        actions(l).forEach { (label, pi) -> b.addAction(Notification.Action.Builder(null, label, pi).build()) }
         // Pedido de "atualização em direto" e texto curto para a barra de estado (Android 16).
         b.extras.putBoolean("android.requestPromotedOngoing", true)
-        b.extras.putString("android.shortCriticalText", short)
+        b.extras.putString("android.shortCriticalText", tt.short)
         return b.build()
     }
 
@@ -567,7 +689,7 @@ class MyTripService : Service() {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+            .setSound(whistleUri(this)) // Android 7 e anteriores (no 8+ vem do canal)
             .setVibrate(VIBRATION)
             .setContentIntent(openIntent())
             .setDeleteIntent(off)
@@ -599,10 +721,16 @@ class MyTripService : Service() {
         const val EXTRA_TRIP = "trip"
         const val ACTION_STOP = "pt.carril.app.mytrip.STOP"
         const val ACTION_ALARM_OFF = "pt.carril.app.mytrip.ALARM_OFF"
+        const val ACTION_LEFT = "pt.carril.app.mytrip.LEFT"
+        const val ACTION_BOARDED = "pt.carril.app.mytrip.BOARDED"
         /** Ecrã "A minha viagem" (também na lista de ecrãs que as notificações podem abrir). */
         const val ROUTE = "mytrip"
         const val CHANNEL_TRIP = "my_trip"
-        const val CHANNEL_ALARM = "my_trip_alarm"
+        // v2: canal novo com o apito como som (o som de um canal não muda depois de criado)
+        const val CHANNEL_ALARM = "my_trip_alarm_v2"
+
+        /** Som do alarme insistente: apito do comboio (res/raw/apito.mp3). */
+        fun whistleUri(context: Context): android.net.Uri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.apito}")
         private const val ONGOING_ID = 7100
         private const val ALARM_ID = 7200
         private const val EVENT_ID = 7300
@@ -618,11 +746,12 @@ class MyTripService : Service() {
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
             )
+            nm.deleteNotificationChannel("my_trip_alarm")
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ALARM, "Alarme de chegada", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Toca e vibra até carregares em \"Acordei\" (para quem adormece)"
+                    description = "Apita e vibra até carregares em \"Acordei\" (para quem adormece)"
                     setSound(
-                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                        whistleUri(context),
                         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
                     )
                     enableVibration(true)

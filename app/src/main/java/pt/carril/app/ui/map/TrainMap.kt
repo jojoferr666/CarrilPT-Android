@@ -393,15 +393,15 @@ private fun colorKey(v: LiveVehicle, mode: MarkerColorMode): String = when (mode
     MarkerColorMode.DELAY -> when {
         v.status == VehicleStatus.CANCELLED -> "D_UNKNOWN"
         v.delaySeconds == null -> "D_UNKNOWN"
-        v.delaySeconds <= 300 -> "D_ONTIME"
-        v.delaySeconds <= 900 -> "D_SMALL"
+        v.delaySeconds < 300 -> "D_ONTIME"
+        v.delaySeconds < 900 -> "D_SMALL"
         else -> "D_BIG"
     }
 }
 
 private fun markerPalette(): Map<String, Color> =
     ServiceCategory.entries.associate { it.name to it.color } + mapOf(
-        "D_ONTIME" to OnTime,
+        "D_ONTIME" to pt.carril.app.ui.theme.NoDelay,
         "D_SMALL" to SmallDelay,
         "D_BIG" to BigDelay,
         "D_UNKNOWN" to Cancelled,
@@ -415,7 +415,8 @@ private fun vehicleFeatures(vehicles: List<LiveVehicle>, mode: MarkerColorMode, 
             Feature.fromGeometry(Point.fromLngLat(p.longitude, p.latitude)).apply {
                 addStringProperty("key", v.key)
                 addStringProperty("label", v.trainNumber.toString())
-                addStringProperty("icon", "veh-${colorKey(v, mode)}${if (directional) "-d" else ""}")
+                // Posição estimada (sem GPS): marcador vazado, só o contorno (B3).
+                addStringProperty("icon", "veh-${colorKey(v, mode)}${if (v.positionEstimated) "-e" else if (directional) "-d" else ""}")
                 addNumberProperty("rotation", v.bearing ?: 0.0)
             }
         }
@@ -486,6 +487,7 @@ private fun installLayers(context: Context, style: Style, colors: ColorScheme, d
     markerPalette().forEach { (key, color) ->
         style.addImage("veh-$key", markerBitmap(sizePx, color.toArgb(), stroke, directional = false, density))
         style.addImage("veh-$key-d", markerBitmap(sizePx, color.toArgb(), stroke, directional = true, density))
+        style.addImage("veh-$key-e", markerBitmap(sizePx, color.toArgb(), stroke, directional = false, density, hollow = true))
     }
 
     // Rede ferroviária (linhas da infraestrutura), por baixo dos nomes do mapa base.
@@ -625,7 +627,7 @@ private fun installLayers(context: Context, style: Style, colors: ColorScheme, d
 }
 
 /** Marcador plano: círculo de cor sólida, contorno e seta (ou ponto) a branco. */
-private fun markerBitmap(size: Int, fill: Int, stroke: Int, directional: Boolean, density: Float): Bitmap {
+private fun markerBitmap(size: Int, fill: Int, stroke: Int, directional: Boolean, density: Float, hollow: Boolean = false): Bitmap {
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
     val cx = size / 2f
@@ -638,6 +640,12 @@ private fun markerBitmap(size: Int, fill: Int, stroke: Int, directional: Boolean
     c.drawCircle(cx, cx, r + strokeW / 2f, paint)
     paint.color = fill
     c.drawCircle(cx, cx, r - strokeW / 2f, paint)
+    if (hollow) {
+        // Vazado: anel da cor do serviço com o centro da cor do contorno.
+        paint.color = stroke
+        c.drawCircle(cx, cx, r * 0.55f, paint)
+        return bmp
+    }
 
     paint.color = android.graphics.Color.WHITE
     if (directional) {

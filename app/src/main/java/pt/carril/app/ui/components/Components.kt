@@ -235,20 +235,14 @@ fun ServiceBadge(category: ServiceCategory, modifier: Modifier = Modifier, large
     }
 }
 
-fun delayColor(seconds: Int?): Color = when {
-    seconds == null -> Cancelled
-    seconds <= 300 -> OnTime
-    seconds <= 900 -> SmallDelay
-    else -> BigDelay
-}
-
 @Composable
 fun DelayChip(delaySeconds: Int?, modifier: Modifier = Modifier, cancelled: Boolean = false) {
+    val normal = MaterialTheme.colorScheme.onSurfaceVariant
     val (label, color) = when {
         cancelled -> "Suprimido" to BigDelay
         delaySeconds == null -> return
-        delaySeconds <= 0 -> (if (delaySeconds < -60) TimeUtils.formatDelaySeconds(delaySeconds) ?: "A horas" else "A horas") to OnTime
-        else -> (TimeUtils.formatDelaySeconds(delaySeconds) ?: "") to delayColor(delaySeconds)
+        delaySeconds <= 0 -> (if (delaySeconds < -60) TimeUtils.formatDelaySeconds(delaySeconds) ?: "A horas" else "A horas") to normal
+        else -> (TimeUtils.formatDelaySeconds(delaySeconds) ?: "") to (pt.carril.app.ui.theme.delayTint(delaySeconds) ?: normal)
     }
     Surface(
         modifier = modifier,

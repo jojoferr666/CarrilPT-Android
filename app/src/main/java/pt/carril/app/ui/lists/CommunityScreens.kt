@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,6 +126,19 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
 
     fun refreshCarril() = viewModelScope.launch {
         runCatching { c.contrib.occurrences() }.onSuccess { _carril.value = it }
+    }
+
+    private val _netRecent = MutableStateFlow<List<pt.carril.app.data.remote.UnitContribution>>(emptyList())
+    /** Unidades vistas na rede nos últimos dias (contribuidores + arquivo do trainstatus). */
+    val netRecent: StateFlow<List<pt.carril.app.data.remote.UnitContribution>> = _netRecent.asStateFlow()
+    private val _netSummary = MutableStateFlow<List<pt.carril.app.data.remote.UnitSummary>>(emptyList())
+    /** Todas as unidades já vistas na rede (última viagem e n.º de viagens). */
+    val netSummary: StateFlow<List<pt.carril.app.data.remote.UnitSummary>> = _netSummary.asStateFlow()
+
+    /** Material circulante de toda a rede (Supabase), para Recentes e Por modelo (G3). */
+    fun refreshNetwork() = viewModelScope.launch {
+        launch { runCatching { c.contrib.recentUnits() }.onSuccess { _netRecent.value = it } }
+        launch { runCatching { c.contrib.unitSummary() }.onSuccess { _netSummary.value = it } }
     }
 
     private val _error = MutableStateFlow<String?>(null)
@@ -228,10 +242,14 @@ fun OccurrencesScreen(nav: AppNav) {
 
 // ---------- Material circulante ----------
 
-/** Unidades indicadas hoje (trainstatus ou contribuições) por comboio, para quando o tempo real não as tem (ex.: Alfa Pendular). */
-private fun unitsToday(sightings: List<pt.carril.app.data.local.UnitSighting>): Map<Int, List<String>> {
-    val today = TimeUtils.today().toString()
-    return sightings.filter { it.date == today }.groupBy({ it.trainNumber }, { it.unit })
+/**
+ * Unidades indicadas (trainstatus ou contribuições) por comboio e data de serviço, para quando o tempo
+ * real não as tem. Hoje e ontem: depois da meia-noite ainda circulam comboios que partiram ontem (G1).
+ */
+private fun unitsByService(sightings: List<pt.carril.app.data.local.UnitSighting>): Map<Pair<Int, String>, List<String>> {
+    val today = TimeUtils.today()
+    val days = setOf(today.toString(), today.minusDays(1).toString())
+    return sightings.filter { it.date in days }.groupBy({ it.trainNumber to it.date }, { it.unit })
 }
 
 /** Chave de comparação: "0365" == "365", "592-123" == "592123", "UQE 3501" == "3501". */
@@ -242,33 +260,57 @@ fun unitKey(raw: String): String =
 private fun seriesOf(model: pt.carril.app.data.model.TrainModel): String =
     if (model == pt.carril.app.data.model.FleetCatalog.UQE3500FT) model.name else model.code
 
-/** Unidade já observada: última viagem (comboio e dia) e n.º de viagens (comboio + dia). */
-private data class SeenUnit(val unit: String, val fleet: pt.carril.app.data.model.FleetUnit, val lastTrain: Int, val lastDate: String, val trips: Int)
+/** Unidade já observada: última viagem (comboio, dia e hora) e n.º de viagens (comboio + dia). */
+private data class SeenUnit(val unit: String, val fleet: pt.carril.app.data.model.FleetUnit, val lastTrain: Int, val lastDate: String, val trips: Int, val lastDep: String? = null)
 
 @Composable
 fun RollingStockScreen(nav: AppNav) {
     val vm = appViewModel { CommunityViewModel(it) }
     val live by vm.live.collectAsStateWithLifecycle()
     val local by vm.local.collectAsStateWithLifecycle()
+    val netRecent by vm.netRecent.collectAsStateWithLifecycle()
+    val netSummary by vm.netSummary.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshNetwork() }
     var query by rememberSaveable { mutableStateOf("") }
     val key = unitKey(query)
 
     val inService = remember(live.vehicles, local.sightings) {
-        val known = unitsToday(local.sightings)
+        val known = unitsByService(local.sightings)
+        val today = TimeUtils.today().toString()
         live.vehicles.filter { it.status.isRunning }
-            .flatMap { v -> v.units.ifEmpty { known[v.trainNumber].orEmpty() }.distinct().map { u -> u to v } }
+            .flatMap { v -> v.units.ifEmpty { known[v.trainNumber to (v.runDate ?: today)].orEmpty() }.distinct().map { u -> u to v } }
             .sortedBy { it.first }
     }
-    val recent = remember(local.sightings) {
-        local.sightings.groupBy { it.unit }
-            .map { (unit, list) -> Triple(unit, list.maxOf { it.date }, list.map { it.trainNumber }.distinct().size) }
+    // Recentes: vistas na rede nos últimos dias (Supabase) + o que este telemóvel viu (G3).
+    val recent = remember(local.sightings, netRecent) {
+        val since = TimeUtils.today().minusDays(3).toString()
+        val net = netRecent.flatMap { r -> r.units.map { u -> Triple(u, r.date.toString(), r.train) } }
+        val mine = local.sightings.filter { it.date >= since }.map { Triple(it.unit, it.date, it.trainNumber) }
+        (net + mine).groupBy { unitKey(it.first) }
+            .map { (_, list) -> Triple(list.maxBy { it.second }.first, list.maxOf { it.second }, list.map { it.third to it.second }.distinct().size) }
             .sortedByDescending { it.second }
     }
-    // Por série: todas as do catálogo, cada uma com as unidades já observadas.
-    val seen = remember(local.sightings) {
-        local.sightings.groupBy { unitKey(it.unit) to it.agencyId.uppercase() }.values.map { list ->
-            val last = list.maxWith(compareBy({ it.date }, { it.lastSeenAt }))
-            SeenUnit(last.unit, pt.carril.app.data.model.FleetCatalog.identify(last.unit, last.agencyId), last.trainNumber, last.date, list.map { it.trainNumber to it.date }.distinct().size)
+    // Por série: todas as do catálogo, cada uma com as unidades já observadas (rede + este telemóvel).
+    val seen = remember(local.sightings, netSummary) {
+        val mine = local.sightings.groupBy { unitKey(it.unit) }.mapValues { (_, list) ->
+            val last = list.maxWith(compareBy({ it.date }, { it.dep ?: "" }, { it.lastSeenAt }))
+            SeenUnit(last.unit, pt.carril.app.data.model.FleetCatalog.identify(last.unit, last.agencyId).withModel(last.model), last.trainNumber, last.date,
+                list.map { it.trainNumber to it.date }.distinct().size, last.dep)
+        }
+        val net = netSummary.groupBy { unitKey(it.unit) }.mapValues { (_, list) ->
+            val last = list.maxWith(compareBy({ it.lastDate }, { it.lastDep ?: "" }))
+            SeenUnit(last.unit, pt.carril.app.data.model.FleetCatalog.identify(last.unit).withModel(last.model), last.lastTrain, last.lastDate.toString(),
+                list.sumOf { it.trips }, last.lastDep)
+        }
+        // shortcut: o n.º de viagens é o maior dos dois (rede ou telemóvel), não a soma, para não contar duas vezes; somar só o que não está na rede se fizer falta.
+        (mine.keys + net.keys).map { k ->
+            val a = mine[k]; val b = net[k]
+            when {
+                a == null -> b!!
+                b == null -> a
+                else -> (if ("${a.lastDate} ${a.lastDep ?: ""}" >= "${b.lastDate} ${b.lastDep ?: ""}") a else b)
+                    .copy(trips = maxOf(a.trips, b.trips))
+            }
         }
     }
     val series = remember(seen) {
@@ -397,8 +439,8 @@ fun RollingStockScreen(nav: AppNav) {
                     items(series, key = { "m-${seriesOf(it.first)}" }) { (model, units) ->
                         val n = units.count { key.isEmpty() || unitKey(it.unit).startsWith(key) }
                         ListRow(
-                            title = seriesOf(model),
-                            subtitle = if (n == 0) "Nenhuma unidade observada" else "$n unidade${if (n == 1) "" else "s"} observada${if (n == 1) "" else "s"}",
+                            title = "$n • ${seriesOf(model)}",
+                            subtitle = if (n == 0) "Nenhuma unidade observada" else null,
                             leading = { UnitLeading(model) },
                             onClick = { selectedSeries = seriesOf(model) },
                         )
@@ -424,7 +466,12 @@ fun RollingStockScreen(nav: AppNav) {
                     items(units, key = { "u-${it.unit}" }) { u ->
                         ListRow(
                             title = "${u.fleet.model.code} · ${u.fleet.number}",
-                            subtitle = "Última viagem: comboio ${u.lastTrain}, ${runCatching { TimeUtils.niceDate(LocalDate.parse(u.lastDate)) }.getOrDefault(u.lastDate)} · ${u.trips} viage${if (u.trips == 1) "m" else "ns"}",
+                            subtitle = listOfNotNull(
+                                "Última viagem: comboio ${u.lastTrain}, ${runCatching { TimeUtils.niceDate(LocalDate.parse(u.lastDate)) }.getOrDefault(u.lastDate)}" +
+                                    (u.lastDep?.let { " às $it" } ?: ""),
+                                "${u.trips} viage${if (u.trips == 1) "m" else "ns"}",
+                                u.fleet.note,
+                            ).joinToString(" · "),
                             leading = { UnitLeading(u.fleet.model) },
                             onClick = { nav.unit(u.unit) },
                         )
@@ -447,10 +494,12 @@ fun UnitScreen(nav: AppNav, unit: String) {
     val local by vm.local.collectAsStateWithLifecycle()
     val key = unitKey(unit)
 
-    val known = unitsToday(local.sightings)
-    val current = live.vehicles.filter { v -> v.status.isRunning && v.units.ifEmpty { known[v.trainNumber].orEmpty() }.any { unitKey(it) == key } }
-    val history = local.sightings.filter { unitKey(it.unit) == key }.sortedWith(compareByDescending<pt.carril.app.data.local.UnitSighting> { it.date }.thenByDescending { it.seenAt })
-    val byDate = history.groupBy { it.date }
+    val known = unitsByService(local.sightings)
+    val todayStr = TimeUtils.today().toString()
+    val current = live.vehicles.filter { v ->
+        v.status.isRunning && v.units.ifEmpty { known[v.trainNumber to (v.runDate ?: todayStr)].orEmpty() }.any { unitKey(it) == key }
+    }
+    val history = local.sightings.filter { unitKey(it.unit) == key }
     val agency = current.firstOrNull()?.agencyId ?: history.firstOrNull()?.agencyId ?: "CP"
     val fleet = pt.carril.app.data.model.FleetCatalog.identify(unit, agency)
     val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
@@ -459,25 +508,48 @@ fun UnitScreen(nav: AppNav, unit: String) {
     val carrilHistory by androidx.compose.runtime.produceState(emptyList<pt.carril.app.data.remote.UnitContribution>(), unit) {
         value = runCatching { container.contrib.unitHistory(unit) }.getOrDefault(emptyList())
     }
-    // Rota e hora de partida pelo horário de hoje do mesmo número de comboio.
-    // shortcut: usa o horário de hoje para qualquer dia (um comboio que só circule noutros dias fica sem rota/hora); pedir o GTFS de cada dia se fizer falta.
+    // Rota pelo horário de hoje do mesmo número, só quando o registo não a tem (os registos antigos).
+    // shortcut: um comboio que hoje não circula fica sem rota nesses registos antigos; pedir o GTFS de cada dia se fizer falta.
     val todayTrips by androidx.compose.runtime.produceState(emptyMap<Int, pt.carril.app.data.model.TimetableTrip>()) {
         value = runCatching { container.timetable.ensureToday() }.getOrDefault(emptyMap())
     }
-    fun route(train: Int, origin: String? = null, destination: String? = null): String? {
-        val t = todayTrips[train]
-        val a = origin ?: t?.originName
-        val b = destination ?: t?.destinationName
-        return if (a != null || b != null) "${a ?: "—"} → ${b ?: "—"}" else null
+    // Serviços por dia: registos públicos (Supabase) + o que este telemóvel viu, juntos por comboio e dia (G8).
+    val services = remember(history, carrilHistory, todayTrips) {
+        val m = LinkedHashMap<Pair<Int, String>, UnitService>()
+        fun add(sv: UnitService) {
+            val k = sv.train to sv.date
+            m[k] = m[k]?.let { o ->
+                o.copy(
+                    dep = o.dep ?: sv.dep, origin = o.origin ?: sv.origin, destination = o.destination ?: sv.destination,
+                    service = o.service ?: sv.service, seen = o.seen ?: sv.seen, seenAt = o.seenAt ?: sv.seenAt,
+                    sources = (o.sources + sv.sources).distinct(),
+                )
+            } ?: sv
+        }
+        carrilHistory.forEach { h ->
+            add(UnitService(h.train, h.date.toString(), h.dep, h.origin, h.destination, null, null, null,
+                listOf(if (h.fromTrainStatus) "trainstatus.pt" else (h.author ?: "CarrilPT"))))
+        }
+        history.forEach { s ->
+            val live = s.source == pt.carril.app.data.local.UnitSighting.SOURCE_LIVE
+            add(UnitService(s.trainNumber, s.date, s.dep, s.origin, s.destination, s.service,
+                if (live) (if (s.lastSeenAt - s.seenAt > 60_000) "visto ${hhmm(s.seenAt)}–${hhmm(s.lastSeenAt)}" else "visto às ${hhmm(s.seenAt)}") else null,
+                if (live) s.seenAt else null,
+                listOf(if (live) "tempo real" else s.source)))
+        }
+        m.values.map { sv ->
+            if (sv.origin != null || sv.destination != null) sv
+            else todayTrips[sv.train]?.let { t -> sv.copy(origin = t.originName, destination = t.destinationName) } ?: sv
+        }
     }
-    // Segundos desde a meia-noite da partida (horário), senão a hora a que foi visto.
-    fun depSec(s: pt.carril.app.data.local.UnitSighting): Int = todayTrips[s.trainNumber]?.depSeconds
-        ?: java.time.Instant.ofEpochMilli(s.seenAt).atZone(TimeUtils.Lisbon).toLocalTime().toSecondOfDay()
-    val publicHistory = carrilHistory.sortedWith(
-        compareByDescending<pt.carril.app.data.remote.UnitContribution> { it.date }.thenByDescending { it.dep ?: todayTrips[it.train]?.departure ?: "" },
-    )
+    val byDate = services.groupBy { it.date }.toSortedMap(compareByDescending { it })
+    var shownDays by rememberSaveable { mutableStateOf(3) }
 
-    ScreenScaffold(title = "${fleet.model.code} · ${fleet.number}", subtitle = fleet.model.description, onBack = nav::back) { padding ->
+    ScreenScaffold(
+        title = "${fleet.model.code} · ${fleet.number}",
+        subtitle = listOfNotNull(fleet.model.description, fleet.note).joinToString(" · "),
+        onBack = nav::back,
+    ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             item {
                 FlatCard(Modifier.fillMaxWidth()) {
@@ -505,43 +577,21 @@ fun UnitScreen(nav: AppNav, unit: String) {
                     }
                 }
             }
-            if (carrilHistory.isNotEmpty()) {
-                item {
-                    SectionHeader("Registos públicos", caption = "Serviços desta unidade indicados na CarrilPT e no trainstatus.pt")
-                    FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                        publicHistory.forEachIndexed { i, h ->
-                            ListRow(
-                                title = "Comboio ${h.train}",
-                                subtitle = listOfNotNull(
-                                    route(h.train),
-                                    TimeUtils.niceDate(h.date) + (h.dep?.let { ", partida às $it" } ?: ""),
-                                    h.units.takeIf { it.size > 1 }?.joinToString(" + "),
-                                    h.author,
-                                    if (h.fromTrainStatus) "trainstatus.pt" else "CarrilPT",
-                                ).joinToString(" · "),
-                                leading = { Icon(Icons.Outlined.Train, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                                onClick = { nav.train(h.train, h.date.toString()) },
-                            )
-                            if (i < publicHistory.lastIndex) RowDivider(56.dp)
-                        }
-                    }
-                }
-            }
             item {
                 SectionHeader(
-                    "Histórico de serviços",
-                    caption = "${history.map { it.trainNumber to it.date }.distinct().size} viagem(ns) em ${byDate.size} dia(s)",
+                    "Serviços por dia",
+                    caption = "${services.size} viagem(ns) em ${byDate.size} dia(s) · CarrilPT, trainstatus.pt e tempo real",
                 )
-                if (history.isEmpty()) {
+                if (services.isEmpty()) {
                     Text(
-                        "Ainda sem histórico. É construído automaticamente (a cada 15 min, mesmo com a app fechada) " +
-                            "sempre que esta unidade aparece em tempo real, e pelas contribuições.",
+                        "Ainda sem histórico. É construído automaticamente sempre que esta unidade aparece em tempo real, " +
+                            "pelas contribuições e pelo arquivo do trainstatus.pt.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            byDate.forEach { (d, list) ->
+            byDate.entries.take(shownDays).forEach { (d, list) ->
                 item(key = "d-$d") {
                     Text(
                         runCatching { TimeUtils.niceDate(LocalDate.parse(d)) }.getOrDefault(d),
@@ -550,27 +600,51 @@ fun UnitScreen(nav: AppNav, unit: String) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                        // Por hora de partida, a mais tardia (ou a planeada mais tarde) em cima.
-                        val trips = list.distinctBy { it.trainNumber }.sortedByDescending { depSec(it) }
-                        trips.forEachIndexed { i, s ->
+                        // Pela hora de partida real do serviço, a mais tardia em cima (sem ela, a hora a que foi visto).
+                        val trips = list.sortedByDescending { it.sortKey() }
+                        trips.forEachIndexed { i, sv ->
                             ListRow(
-                                title = "Comboio ${s.trainNumber}" + (s.service?.let { " · $it" } ?: ""),
+                                title = "Comboio ${sv.train}" + (sv.service?.let { " · $it" } ?: "") + (sv.dep?.let { " · $it" } ?: ""),
                                 subtitle = listOfNotNull(
-                                    route(s.trainNumber, s.origin, s.destination),
-                                    if (s.source == pt.carril.app.data.local.UnitSighting.SOURCE_LIVE) {
-                                        if (s.lastSeenAt - s.seenAt > 60_000) "visto ${hhmm(s.seenAt)}–${hhmm(s.lastSeenAt)}" else "visto às ${hhmm(s.seenAt)}"
-                                    } else s.source,
+                                    if (sv.origin != null || sv.destination != null) "${sv.origin ?: "—"} → ${sv.destination ?: "—"}" else null,
+                                    sv.seen,
+                                    sv.sources.joinToString(", "),
                                 ).joinToString(" · "),
                                 leading = { Icon(Icons.Outlined.Train, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                                onClick = { nav.train(s.trainNumber, s.date) },
+                                onClick = { nav.train(sv.train, sv.date) },
                             )
                             if (i < trips.lastIndex) RowDivider(56.dp)
                         }
                     }
                 }
             }
+            if (byDate.size > shownDays) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center) {
+                        androidx.compose.material3.OutlinedButton(onClick = { shownDays += 7 }) { Text("Mostrar mais") }
+                    }
+                }
+            }
         }
     }
+}
+
+/** Um serviço feito pela unidade num dia (junta as várias fontes). */
+private data class UnitService(
+    val train: Int,
+    val date: String,
+    val dep: String?,
+    val origin: String?,
+    val destination: String?,
+    val service: String?,
+    val seen: String?,
+    val seenAt: Long?,
+    val sources: List<String>,
+) {
+    /** Minutos do dia da partida (ou da hora a que foi visto), para ordenar. */
+    fun sortKey(): Int = TimeUtils.parseHHmm(dep)?.toSecondOfDay()?.div(60)
+        ?: seenAt?.let { java.time.Instant.ofEpochMilli(it).atZone(TimeUtils.Lisbon).toLocalTime().toSecondOfDay() / 60 }
+        ?: -1
 }
 
 /** Família (modelo) de material circulante com o n.º de unidades em serviço. */

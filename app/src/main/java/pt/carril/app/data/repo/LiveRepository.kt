@@ -299,6 +299,8 @@ class LiveRepository(
                         seenAt = now,
                         lastSeenAt = now,
                         agencyId = v.agencyId,
+                        // Hora de partida do serviço (horário de hoje), para ordenar o histórico da unidade.
+                        dep = timetable.today.value[v.trainNumber]?.takeIf { (v.runDate ?: today) == today }?.departure?.take(5),
                     )
                 }
             }

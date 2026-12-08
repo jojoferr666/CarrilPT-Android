@@ -167,10 +167,8 @@ object WidgetUpdater {
             v == null -> "Sem dados" to pt.carril.app.ui.theme.Cancelled
             v.status == VehicleStatus.CANCELLED -> "Suprimido" to pt.carril.app.ui.theme.BigDelay
             v.delaySeconds == null -> v.status.label to pt.carril.app.ui.theme.Cancelled
-            v.delaySeconds <= 60 -> "A horas" to pt.carril.app.ui.theme.OnTime
-            v.delaySeconds <= 300 -> (TimeUtils.formatDelaySeconds(v.delaySeconds) ?: "") to pt.carril.app.ui.theme.OnTime
-            v.delaySeconds <= 900 -> (TimeUtils.formatDelaySeconds(v.delaySeconds) ?: "") to pt.carril.app.ui.theme.SmallDelay
-            else -> (TimeUtils.formatDelaySeconds(v.delaySeconds) ?: "") to pt.carril.app.ui.theme.BigDelay
+            v.delaySeconds <= 60 -> "A horas" to pt.carril.app.ui.theme.NoDelay
+            else -> (TimeUtils.formatDelaySeconds(v.delaySeconds) ?: "") to (pt.carril.app.ui.theme.delayTint(v.delaySeconds) ?: pt.carril.app.ui.theme.NoDelay)
         }
         views.setTextViewText(R.id.w_delay, delayText)
         views.setTextColor(R.id.w_delay, delayColor.toArgb())
@@ -219,9 +217,7 @@ object WidgetUpdater {
                 views.setTextViewText(info, infoText)
                 val color = when {
                     a.suppressed -> pt.carril.app.ui.theme.BigDelay
-                    (a.delayMinutes ?: 0) > 5 -> pt.carril.app.ui.theme.BigDelay
-                    (a.delayMinutes ?: 0) > 0 -> pt.carril.app.ui.theme.SmallDelay
-                    else -> pt.carril.app.ui.theme.Cancelled
+                    else -> pt.carril.app.ui.theme.delayTint((a.delayMinutes ?: 0) * 60) ?: pt.carril.app.ui.theme.NoDelay
                 }
                 views.setTextColor(info, color.toArgb())
             }

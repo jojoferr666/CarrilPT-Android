@@ -235,6 +235,42 @@ data class TrainSchedule(
     val suppressed: Boolean get() = situation?.contains("suprim", true) == true || (stops.isNotEmpty() && stops.all { it.suppressed })
 }
 
+/**
+ * Horas impossíveis da IP (H2). Um "00:00" que não está perto da meia-noite é um valor vazio
+ * (a IP manda-o na origem de alguns comboios de serviço); nenhuma hora pode andar para trás ao
+ * longo do percurso; e a 1.ª/última paragem mostram a mesma hora que o cabeçalho.
+ * Devolve as paragens corrigidas e as horas de partida/chegada do cabeçalho.
+ */
+fun sanitizeSchedule(stops: List<TrainStop>, departure: String?, arrival: String?): Triple<List<TrainStop>, String?, String?> {
+    fun min(t: String?): Int? = t?.let { pt.carril.app.util.TimeUtils.parseHHmm(it) }?.let { it.hour * 60 + it.minute }
+    fun nearMidnight(m: Int?) = m != null && (m >= 22 * 60 || m <= 2 * 60)
+    val head = departure?.takeIf { it != "00:00" }
+    val tail = arrival?.takeIf { it != "00:00" }
+    val out = stops.toMutableList()
+    var prev: Int? = null
+    out.forEachIndexed { i, st ->
+        var t = min(st.scheduled)
+        val next = out.drop(i + 1).firstNotNullOfOrNull { min(it.scheduled)?.takeIf { m -> m != 0 } }
+        // "00:00" longe da meia-noite (antes e depois): vazio.
+        if (st.scheduled == "00:00" && !nearMidnight(prev) && !nearMidnight(next)) t = null
+        // Uma hora que anda para trás (menos de 12 h para trás; mais do que isso é passar a meia-noite): vazia.
+        if (t != null && prev != null) {
+            var d = t - prev!!
+            if (d < -720) d += 1440
+            if (d < 0) t = null
+        }
+        val fixed = when {
+            i == 0 && head != null -> head
+            i == out.lastIndex && tail != null && t == null -> tail
+            t == null -> null
+            else -> st.scheduled
+        }
+        if (fixed != st.scheduled) out[i] = st.copy(scheduled = fixed)
+        min(fixed)?.let { prev = it }
+    }
+    return Triple(out, head ?: out.firstOrNull()?.scheduled, tail ?: out.lastOrNull()?.scheduled)
+}
+
 // ---------- trainstatus.pt (página pública) ----------
 
 @Immutable

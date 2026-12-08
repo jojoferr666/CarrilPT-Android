@@ -62,4 +62,20 @@ class TripMathTest {
         assertEquals(1, TripMath.nearestStop(stops, 40.051, -8.0))
         assertNull(TripMath.nearestStop(stops, 40.075, -8.0))
     }
+
+    @Test fun notDepartedBeforeTime() {
+        // À espera do comboio seguinte na estação do transbordo: o GPS está na 1.ª paragem.
+        assertTrue(!TripMath.departed(stops, 0, base - 60, gpsIndex = 0, movedAway = false))
+    }
+
+    @Test fun notDepartedWithoutGpsMovement() {
+        assertTrue(!TripMath.departed(stops, 0, base + 120, gpsIndex = 0, movedAway = false))
+        assertTrue(TripMath.departed(stops, 0, base + 120, gpsIndex = 0, movedAway = true))
+        assertTrue(TripMath.departed(stops, 0, base + 700, gpsIndex = 1, movedAway = false))
+    }
+
+    @Test fun departedByTimeWithoutGps() {
+        assertTrue(!TripMath.departed(stops, 300, base + 120, gpsIndex = null, movedAway = null))
+        assertTrue(TripMath.departed(stops, 300, base + 400, gpsIndex = null, movedAway = null))
+    }
 }

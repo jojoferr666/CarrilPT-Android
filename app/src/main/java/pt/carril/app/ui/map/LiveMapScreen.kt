@@ -102,7 +102,19 @@ class MapViewModel(private val c: AppContainer) : ViewModel() {
     val stations: StateFlow<List<LiveStation>> = c.live.stations
     val railGraph = c.railNetwork.graph
 
-    init { c.railNetwork.ensure() }
+    private val _freight = MutableStateFlow<List<LiveVehicle>>(emptyList())
+    /** Mercadorias e serviço com posição estimada pelo horário da IP (B3). */
+    val freight: StateFlow<List<LiveVehicle>> = _freight.asStateFlow()
+
+    init {
+        c.railNetwork.ensure()
+        viewModelScope.launch {
+            while (true) {
+                runCatching { c.freight.estimate() }.onSuccess { _freight.value = it }
+                kotlinx.coroutines.delay(60_000)
+            }
+        }
+    }
 
     private val _arrivals = MutableStateFlow<Load<List<LiveArrival>>>(Load.Loading)
     val arrivals: StateFlow<Load<List<LiveArrival>>> = _arrivals.asStateFlow()
@@ -144,7 +156,13 @@ fun LiveMapScreen(
     focus: LatLng? = null,
 ) {
     val vm = appViewModel { MapViewModel(it) }
-    val live by vm.live.collectAsStateWithLifecycle()
+    val liveState by vm.live.collectAsStateWithLifecycle()
+    val freight by vm.freight.collectAsStateWithLifecycle()
+    // Tempo real + mercadorias/serviço estimados, como um só conjunto de comboios no mapa.
+    val live = remember(liveState, freight) {
+        val known = liveState.vehicles.mapTo(HashSet()) { it.trainNumber }
+        liveState.copy(vehicles = liveState.vehicles + freight.filter { it.trainNumber !in known })
+    }
     val stations by vm.stations.collectAsStateWithLifecycle()
     val arrivals by vm.arrivals.collectAsStateWithLifecycle()
     val occupancy by vm.occupancy.collectAsStateWithLifecycle()
@@ -158,6 +176,14 @@ fun LiveMapScreen(
     var follow by rememberSaveable { mutableStateOf(false) }
     var colorMode by rememberSaveable { mutableStateOf(MarkerColorMode.SERVICE) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) } // nome da ServiceCategory
+    // Âmbito (B1): todos, só os comboios que sigo, ou só os da minha viagem. Muda só quando escolhido.
+    var scope by rememberSaveable { mutableStateOf(MapScope.ALL) }
+    val followed by pt.carril.app.follow.FollowState.targets.collectAsStateWithLifecycle()
+    val myTrip by pt.carril.app.follow.MyTripState.live.collectAsStateWithLifecycle()
+    val followedTrains = remember(followed) {
+        followed.flatMap { t -> t.journey?.legs?.map { it.train } ?: listOf(t.trainNumber) }.toSet()
+    }
+    val tripTrains = remember(myTrip?.trip) { myTrip?.trip?.legs?.map { it.train }?.toSet().orEmpty() }
     var searching by rememberSaveable { mutableStateOf(false) }
     var pendingTrain by rememberSaveable { mutableStateOf<Int?>(null) }
     LaunchedEffect(initialTrain) {
@@ -172,8 +198,14 @@ fun LiveMapScreen(
     LaunchedEffect(focus) { if (focus != null) camFocus = focus }
     var recenterTick by remember { mutableStateOf(0) }
 
-    val visible = remember(live.vehicles, filter) {
-        live.vehicles.filter { filter == null || mapFilterOf(it).key == filter }
+    val visible = remember(live.vehicles, filter, scope, followedTrains, tripTrains) {
+        live.vehicles.filter { v ->
+            (filter == null || mapFilterOf(v).key == filter) && when (scope) {
+                MapScope.ALL -> true
+                MapScope.FOLLOWED -> v.trainNumber in followedTrains
+                MapScope.MY_TRIP -> v.trainNumber in tripTrains
+            }
+        }
     }
     val selected = live.vehicles.firstOrNull { it.key == selectedKey }
     val selectedStation = stations.firstOrNull { it.code == selectedStationCode }
@@ -285,7 +317,17 @@ fun LiveMapScreen(
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
-                    MapChip("Todos", selected = filter == null) { filter = null }
+                    MapChip("Todos", selected = filter == null && scope == MapScope.ALL) { filter = null; scope = MapScope.ALL }
+                }
+                if (followedTrains.isNotEmpty()) item {
+                    MapChip("Os que sigo", selected = scope == MapScope.FOLLOWED) {
+                        scope = if (scope == MapScope.FOLLOWED) MapScope.ALL else MapScope.FOLLOWED
+                    }
+                }
+                if (tripTrains.isNotEmpty()) item {
+                    MapChip("A minha viagem", selected = scope == MapScope.MY_TRIP) {
+                        scope = if (scope == MapScope.MY_TRIP) MapScope.ALL else MapScope.MY_TRIP
+                    }
                 }
                 items(categories, key = { it.key }) { cat ->
                     MapChip(cat.label, selected = filter == cat.key, dot = cat.color) {
@@ -454,9 +496,9 @@ private fun DelayLegend() {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LegendItem(pt.carril.app.ui.theme.OnTime, "≤ 5 min")
-            LegendItem(pt.carril.app.ui.theme.SmallDelay, "≤ 15 min")
-            LegendItem(pt.carril.app.ui.theme.BigDelay, "> 15 min")
+            LegendItem(pt.carril.app.ui.theme.NoDelay, "até 4 min")
+            LegendItem(pt.carril.app.ui.theme.SmallDelay, "5–14 min")
+            LegendItem(pt.carril.app.ui.theme.BigDelay, "15+ min")
             LegendItem(pt.carril.app.ui.theme.Cancelled, "s/ dados")
         }
     }
@@ -533,7 +575,7 @@ private fun VehicleCard(
                     )
                     if (v.positionEstimated) {
                         Text(
-                            "Posição estimada pelo horário (sem GPS neste momento)",
+                            if (v.agencyId == "IP") "Posição estimada pelo horário da IP" else "Posição estimada pelo horário (sem GPS neste momento)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -644,7 +686,7 @@ fun ArrivalRow(a: LiveArrival, onClick: () -> Unit) {
         Column(Modifier.width(56.dp)) {
             Text(time ?: "--:--", style = MaterialTheme.typography.titleMedium)
             if (live != null && live != time) {
-                Text(live, style = MaterialTheme.typography.labelMedium, color = pt.carril.app.ui.theme.SmallDelay, fontWeight = FontWeight.SemiBold)
+                Text(live, style = MaterialTheme.typography.labelMedium, color = pt.carril.app.ui.theme.delayTint((a.delayMinutes ?: 0) * 60) ?: MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
             }
         }
         ServiceBadge(a.category)
@@ -791,6 +833,9 @@ private fun InfraLegend(mode: InfraMode) {
 
 
 /** Filtro do mapa: a categoria do serviço, com os urbanos separados por área (Porto, Coimbra, Lisboa). */
+/** Âmbito do mapa (B1). */
+private enum class MapScope { ALL, FOLLOWED, MY_TRIP }
+
 private data class MapFilter(val key: String, val label: String, val color: androidx.compose.ui.graphics.Color, val order: Int)
 
 private fun mapFilterOf(v: pt.carril.app.data.model.LiveVehicle): MapFilter {

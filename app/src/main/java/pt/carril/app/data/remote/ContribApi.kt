@@ -37,9 +37,20 @@ data class UnitContribution(
     val source: String = "carril",
     /** Quando foi indicada (ISO). */
     val reportedIso: String? = null,
+    /** Modelo de cada unidade (mesma ordem de [units]); vazio nos registos antigos e do trainstatus. */
+    val models: List<String?> = emptyList(),
+    /** Origem e destino do serviço (registos do trainstatus, pelo GTFS). */
+    val origin: String? = null,
+    val destination: String? = null,
 ) {
     val fromTrainStatus: Boolean get() = source == "trainstatus"
+
+    /** Modelo da unidade [i]: o próprio, senão o geral (registos antigos). */
+    fun modelOf(i: Int): String? = models.getOrNull(i) ?: model
 }
+
+/** Resumo de uma unidade em toda a rede (Material circulante → Por modelo). */
+data class UnitSummary(val unit: String, val model: String?, val lastTrain: Int, val lastDate: LocalDate, val lastDep: String?, val trips: Int)
 
 /** Ocorrência escrita pelo contribuidor. */
 data class CarrilOccurrence(
@@ -170,15 +181,53 @@ class ContribApi(baseUrl: String, private val key: String) {
                 dep = o.str("dep"),
                 source = o.str("source") ?: "carril",
                 reportedIso = o.str("reported"),
+                models = o["models"].arr()?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty(),
+                origin = o.str("origin"),
+                destination = o.str("destination"),
             )
         }
 
-    suspend fun setUnits(token: String, train: Int, date: LocalDate, units: List<String>, model: String?, dep: String?) {
+    /** Unidades vistas na rede desde [since] (Material circulante → Recentes). */
+    suspend fun recentUnits(since: LocalDate, limit: Int = 500): List<UnitContribution> {
+        val url = "$base/rest/v1/public_units".toHttpUrl().newBuilder()
+            .addQueryParameter("service_date", "gte.$since")
+            .addQueryParameter("select", UNIT_COLS)
+            .addQueryParameter("order", "service_date.desc,dep.desc.nullslast,reported.desc")
+            .addQueryParameter("limit", limit.toString())
+            .build()
+        return parseUnits(Http.get(url, headers()))
+    }
+
+    /** Todas as unidades já vistas, com a última viagem e o n.º de viagens (função unit_summary do 07). */
+    suspend fun unitSummary(): List<UnitSummary> {
+        val text = Http.postJson("$base/rest/v1/rpc/unit_summary".toHttpUrl(), "{}", headers())
+        return (parseJson(text).arr() ?: JsonArray(emptyList())).mapNotNull { el ->
+            val o = el.obj() ?: return@mapNotNull null
+            UnitSummary(
+                unit = o.str("unit") ?: return@mapNotNull null,
+                model = o.str("model"),
+                lastTrain = o.int("last_train") ?: return@mapNotNull null,
+                lastDate = runCatching { LocalDate.parse(o.str("last_date")) }.getOrNull() ?: return@mapNotNull null,
+                lastDep = o.str("last_dep"),
+                trips = o.int("trips") ?: 1,
+            )
+        }
+    }
+
+    /** Oculta um registo do trainstatus mal formatado (só contribuidores; ts_hide do 07). */
+    suspend fun hideTrainStatus(token: String, train: Int, date: LocalDate) {
+        val body = buildJsonObject { put("p_train", train); put("p_date", date.toString()) }.toString()
+        Http.postJson("$base/rest/v1/rpc/ts_hide".toHttpUrl(), body, headers(token))
+    }
+
+    suspend fun setUnits(token: String, train: Int, date: LocalDate, units: List<String>, models: List<String?>, dep: String?) {
         val body = buildJsonObject {
             put("train", train)
             put("service_date", date.toString())
             put("units", buildJsonArray { units.forEach { add(it) } })
-            put("model", model)
+            // "model" continua preenchido (1.ª unidade) para versões antigas da app.
+            put("model", models.firstOrNull())
+            put("models", buildJsonArray { models.forEach { add(it) } })
             put("dep", dep)
         }.toString()
         val url = "$base/rest/v1/carril_units".toHttpUrl().newBuilder().addQueryParameter("on_conflict", "train,service_date").build()
@@ -222,7 +271,7 @@ class ContribApi(baseUrl: String, private val key: String) {
     }
 
     private companion object {
-        const val UNIT_COLS = "train,service_date,units,model,author,dep,source,reported"
+        const val UNIT_COLS = "train,service_date,units,models,model,author,dep,source,reported,origin,destination"
     }
 
     suspend fun addOccurrence(token: String, text: String, train: Int?, station: String?) {

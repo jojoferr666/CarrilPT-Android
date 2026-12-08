@@ -74,6 +74,18 @@ object TripMath {
         return TripPosition(passed, atIndex, next, (end - now).coerceAtLeast(0), progress)
     }
 
+    /**
+     * O utilizador já saiu da 1.ª paragem do troço (D1)? Nunca antes da hora de partida prevista
+     * (+ atraso). Com GPS ([movedAway] não nulo), só quando ele mostra movimento no sentido do
+     * percurso: afastou-se da estação ou já passou na paragem seguinte ([gpsIndex] ≥ 1).
+     * Sem GPS, conta a hora.
+     */
+    fun departed(stops: List<TripStop>, delaySec: Int, now: Long, gpsIndex: Int?, movedAway: Boolean?): Boolean {
+        val dep = (stops.first().dep ?: stops.first().arr ?: return true) + delaySec.coerceAtLeast(0)
+        if (now < dep) return false
+        return movedAway == null || movedAway || (gpsIndex ?: -1) >= 1
+    }
+
     /** Distância aproximada entre paragens seguidas (em linha reta, + 12 % pelas curvas da linha). */
     fun distanceKm(stops: List<TripStop>): Double? {
         val pts = stops.mapNotNull { s -> if (s.lat != null && s.lon != null) s.lat to s.lon else null }

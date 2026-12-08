@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -274,6 +275,7 @@ fun MyTripScreen(nav: AppNav) {
                 Text(
                     when {
                         l.cancelled -> "Comboio suprimido"
+                        l.waiting -> "À espera do ${ServiceCategory.from(l.leg.category).short} ${l.leg.train} em"
                         l.position.atIndex != null -> "Parado em"
                         next != null && l.position.passedIndex < 0 -> "Parte de"
                         else -> "Próxima paragem"
@@ -296,8 +298,8 @@ fun MyTripScreen(nav: AppNav) {
                     Tile("Até ${l.destName}", "${l.minutesToDest} min", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
                     val (txt, col) = when {
                         delay == null -> "—" to MaterialTheme.colorScheme.onSurface
-                        delay <= 60 -> "A horas" to OnTime
-                        else -> (TimeUtils.formatDelaySeconds(delay) ?: "—") to (if (delay > 300) BigDelay else SmallDelay)
+                        delay <= 60 -> "A horas" to MaterialTheme.colorScheme.onSurface
+                        else -> (TimeUtils.formatDelaySeconds(delay) ?: "—") to (pt.carril.app.ui.theme.delayTint(delay) ?: MaterialTheme.colorScheme.onSurface)
                     }
                     Tile("Atraso", txt, col, Modifier.weight(1f))
                     l.arrivalPlatform?.let { Tile("Linha à chegada", it, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) }
@@ -324,15 +326,34 @@ fun MyTripScreen(nav: AppNav) {
             }
             item {
                 Spacer(Modifier.height(20.dp))
-                OutlinedButton(onClick = { confirmEnd = true }, modifier = Modifier.fillMaxWidth()) { Text("Terminar viagem") }
+                // Confirmação manual (A2): passa à frente da estimativa da app.
+                if (l.waiting) {
+                    val first = l.leg.stops.first()
+                    val dep = (first.dep ?: first.arr)?.let { clock(it + (l.delaySec ?: 0).coerceAtLeast(0), ref) }
+                    Text(
+                        "Sai às ${dep ?: "--:--"}" + (first.platform?.let { " da linha $it" } ?: ""),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.Button(onClick = { MyTripState.boarded(context) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Entrei no ${ServiceCategory.from(l.leg.category).short} ${l.leg.train}")
+                    }
+                } else {
+                    androidx.compose.material3.FilledTonalButton(onClick = { MyTripState.leftTrain(context) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Saí do comboio")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { confirmEnd = true }, modifier = Modifier.fillMaxWidth()) { Text("Parar viagem") }
             }
         }
     }
     if (confirmEnd) AlertDialog(
         onDismissRequest = { confirmEnd = false },
-        title = { Text("Terminar a viagem?") },
+        title = { Text("Parar a viagem?") },
         text = { Text("Os avisos param. O que já fizeste fica no histórico das tuas viagens.") },
-        confirmButton = { TextButton(onClick = { confirmEnd = false; MyTripState.stop(context); nav.back() }) { Text("Terminar") } },
+        confirmButton = { TextButton(onClick = { confirmEnd = false; MyTripState.stop(context); nav.back() }) { Text("Parar") } },
         dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Continuar") } },
     )
 }
@@ -426,12 +447,14 @@ fun MyTripHomeCard(nav: AppNav, modifier: Modifier = Modifier) {
 // ---------- Estatísticas ----------
 
 /** As minhas viagens: estatísticas do histórico local (sem conta). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TripStatsScreen(nav: AppNav) {
     val c = LocalAppContainer.current
     val data by c.local.data.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var confirmClear by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<TripRecord?>(null) }
     val trips = data.trips.sortedByDescending { it.depPlanned }
     // Códigos da IP ("ip-<nó>") passam a código de estação, para abrir a estação ou pesquisar o percurso.
     fun stationCode(raw: String): String = c.live.station(raw)?.code
@@ -497,7 +520,7 @@ fun TripStatsScreen(nav: AppNav) {
                     st.worst?.let { r -> Text("Maior atraso: ${(r.arrDelaySec ?: 0) / 60} min, ${r.fromName} → ${r.toName} (${TimeUtils.niceDate(LocalDate.parse(r.date))})", style = MaterialTheme.typography.bodyMedium) }
                 }
             }
-            item { SectionHeader("Recentes", caption = "Toca para pesquisar outra vez o percurso") }
+            item { SectionHeader("Recentes", caption = "Toca para pesquisar outra vez o percurso; toque longo para apagar") }
             trips.take(10).forEach { r ->
                 item {
                     val ref = LocalDate.parse(r.date)
@@ -506,7 +529,11 @@ fun TripStatsScreen(nav: AppNav) {
                     val from = legs.minBy { it.depPlanned }.fromCode
                     val to = legs.maxBy { it.arrPlanned }.toCode
                     Row(
-                        Modifier.fillMaxWidth().clickable { nav.go(Routes.journeys(stationCode(from), stationCode(to), TimeUtils.today().toString(), null)) }.padding(vertical = 8.dp),
+                        Modifier.fillMaxWidth().combinedClickable(
+                            onClick = { nav.go(Routes.journeys(stationCode(from), stationCode(to), TimeUtils.today().toString(), null)) },
+                            onLongClick = { deleting = r },
+                            onLongClickLabel = "Apagar esta viagem",
+                        ).padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ServiceBadge(ServiceCategory.from(r.category))
@@ -528,6 +555,15 @@ fun TripStatsScreen(nav: AppNav) {
                 OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Apagar histórico") }
             }
         }
+    }
+    deleting?.let { r ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Apagar esta viagem?") },
+            text = { Text("${ServiceCategory.from(r.category).short} ${r.train}, ${r.fromName} → ${r.toName} (${TimeUtils.niceDate(LocalDate.parse(r.date))}). As outras viagens ficam.") },
+            confirmButton = { TextButton(onClick = { deleting = null; scope.launch { c.local.deleteTrip(r) } }) { Text("Apagar") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
+        )
     }
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },

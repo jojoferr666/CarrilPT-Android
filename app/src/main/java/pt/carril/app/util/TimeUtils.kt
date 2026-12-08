@@ -61,6 +61,9 @@ object TimeUtils {
         runCatching { LocalTime.parse(it, hhmm) }.getOrNull()
     }
 
+    /** "HH:mm" + [minutes] (dá a volta à meia-noite). */
+    fun plusMinutes(time: String?, minutes: Int): String? = parseHHmm(time)?.plusMinutes(minutes.toLong())?.format(hhmm)
+
     /** Diferença em minutos (b - a), considerando passagem da meia-noite. */
     fun minutesBetween(a: LocalTime, b: LocalTime): Int {
         var diff = Duration.between(a, b).toMinutes().toInt()

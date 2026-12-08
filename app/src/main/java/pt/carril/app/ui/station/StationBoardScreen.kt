@@ -544,27 +544,40 @@ private fun BoardRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.width(62.dp)) {
-            // Atrasado: a hora prevista (com o atraso) em destaque; a do horário pequena e riscada.
-            val expected = e.expectedTime?.takeIf { it != e.time && !e.suppressed }
+            // Atraso pelo comboios.live; o da IP só quando não há dados ao vivo (mercadorias, serviço…).
+            val delayMin = live?.takeIf { it.status != VehicleStatus.CANCELLED }?.delaySeconds?.let { Math.round(it / 60.0).toInt() }
+                ?: e.delayMinutes
+            // Em "Todos", a hora grande é a de chegada; a de partida vai por baixo, pequena, se for diferente.
+            val main = arrivesAt ?: e.time
+            val departsLater = arrivesAt != null && arrivesAt != e.time
+            val expected = delayMin?.takeIf { it > 0 && !e.suppressed }?.let { TimeUtils.plusMinutes(main, it) }?.takeIf { it != main }
             if (expected != null) {
                 Text(
                     expected,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = (if ((e.delayMinutes ?: 0) > 5) BigDelay else SmallDelay).copy(alpha = alpha),
+                    color = (pt.carril.app.ui.theme.delayTint(delayMin!! * 60) ?: MaterialTheme.colorScheme.onSurface).copy(alpha = alpha),
                 )
                 Text(
-                    e.time,
+                    main,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
                     textDecoration = TextDecoration.LineThrough,
                 )
             } else {
                 Text(
-                    e.time,
+                    main,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
                     textDecoration = if (e.suppressed) TextDecoration.LineThrough else null,
+                )
+            }
+            if (departsLater) {
+                Text(
+                    "parte ${delayMin?.takeIf { it > 0 && !e.suppressed }?.let { TimeUtils.plusMinutes(e.time, it) } ?: e.time}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+                    maxLines = 1,
                 )
             }
         }
@@ -585,7 +598,7 @@ private fun BoardRow(
             Text(
                 listOfNotNull(
                     when {
-                        arrivesAt != null -> "Chega $arrivesAt · parte ${e.time}"
+                        arrivesAt != null -> "Chegada e partida"
                         showKind -> if (isDeparture) "Partida" else "Chegada"
                         else -> null
                     },

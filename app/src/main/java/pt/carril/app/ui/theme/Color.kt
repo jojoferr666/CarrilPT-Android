@@ -37,6 +37,19 @@ val SmallDelay = Color(0xFFB77B00)
 val BigDelay = Color(0xFFD93025)
 val Cancelled = Color(0xFF8A8F8D)
 
+/** Sem destaque (atraso de 0 a 4 min) onde é preciso uma cor concreta: mapa e widgets. */
+val NoDelay = Color(0xFF8A8F8D)
+
+/**
+ * Cor de um atraso, igual em toda a app (o planeador tem as suas próprias regras):
+ * 0–4 min sem destaque (null: usar a cor normal do texto), 5–14 min laranja, 15 min ou mais vermelho.
+ */
+fun delayTint(seconds: Int?): Color? = when {
+    seconds == null || seconds < 300 -> null
+    seconds < 900 -> SmallDelay
+    else -> BigDelay
+}
+
 // Serviços
 object ServiceColors {
     val AlfaPendular = Color(0xFFB0063A)

@@ -147,18 +147,24 @@ class InfraestruturasApi(private val baseUrl: String = BASE_URL) {
             )
         }.orEmpty()
         if (stops.isEmpty() && o.str("Origem") == null) return null
+        // Horas impossíveis (ex.: 00:00 na origem) corrigidas antes de chegarem ao ecrã (H2).
+        val (cleanStops, dep, arr) = pt.carril.app.data.model.sanitizeSchedule(
+            stops,
+            TimeUtils.timeFromIp(o.str("DataHoraOrigem")) ?: stops.firstOrNull()?.scheduled,
+            TimeUtils.timeFromIp(o.str("DataHoraDestino")) ?: stops.lastOrNull()?.scheduled,
+        )
         return TrainSchedule(
             trainNumber = number,
             date = date.format(TimeUtils.isoDate),
             origin = o.str("Origem")?.let(::prettyName),
             destination = o.str("Destino")?.let(::prettyName),
-            departure = TimeUtils.timeFromIp(o.str("DataHoraOrigem")) ?: stops.firstOrNull()?.scheduled,
-            arrival = TimeUtils.timeFromIp(o.str("DataHoraDestino")) ?: stops.lastOrNull()?.scheduled,
+            departure = dep,
+            arrival = arr,
             duration = o.str("DuracaoViagem"),
             operator = o.str("Operador")?.let(::prettyName),
             serviceType = o.str("TipoServico"),
             situation = o.str("SituacaoComboio"),
-            stops = stops,
+            stops = cleanStops,
         )
     }
 

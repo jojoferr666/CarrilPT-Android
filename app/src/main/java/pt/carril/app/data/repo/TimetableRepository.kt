@@ -92,8 +92,11 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
      */
     private suspend fun internationalTrips(d: LocalDate, inGtfs: Set<Int>, names: Map<String, String>): List<PlanTrip> = coroutineScope {
         val ip = ip ?: return@coroutineScope emptyList()
-        val board = ip.stationBoard(VALENCA_NODE, d.atStartOfDay(), d.atTime(23, 59), InfraestruturasApi.INTERNATIONAL_TYPES.first())
-        val numbers = (board.departures + board.arrivals).map { it.trainNumber }.distinct().filter { it !in inGtfs }
+        val board = runCatching { ip.stationBoard(VALENCA_NODE, d.atStartOfDay(), d.atTime(23, 59), InfraestruturasApi.INTERNATIONAL_TYPES.first()) }
+        // O quadro de Valença deixa de listar os comboios que já passaram: junta-se sempre os Celta conhecidos (F1).
+        val numbers = ((board.getOrNull()?.let { b -> (b.departures + b.arrivals).map { it.trainNumber } } ?: emptyList()) + KNOWN_INTERNATIONAL)
+            .distinct().filter { it !in inGtfs }
+        if (board.isFailure && numbers.isEmpty()) throw board.exceptionOrNull()!!
         if (numbers.isEmpty()) return@coroutineScope emptyList()
         numbers.map { n ->
             async {
@@ -103,8 +106,21 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
         }.awaitAll().filterNotNull()
     }
 
+    /** Internacionais já obtidos por dia: não desaparecem da lista depois de terminarem (F1). */
+    private val intlByDate = HashMap<LocalDate, Map<Int, TimetableTrip>>()
+
     /** Internacionais do dia [d] (Celta, pela IP) que não estão em [inGtfs], no formato da lista de comboios. */
-    suspend fun internationalTimetable(d: LocalDate, inGtfs: Set<Int>): List<TimetableTrip> =
+    suspend fun internationalTimetable(d: LocalDate, inGtfs: Set<Int>): List<TimetableTrip> {
+        val fresh = runCatching { internationalTimetableFromIp(d, inGtfs) }.getOrNull().orEmpty()
+        return mutex.withLock {
+            val merged = intlByDate[d].orEmpty() + fresh.associateBy { it.train }
+            if (intlByDate.size > 4) intlByDate.keys.filter { it != d }.forEach { intlByDate.remove(it) }
+            intlByDate[d] = merged
+            merged.values.sortedBy { it.depSeconds ?: 0 }
+        }
+    }
+
+    private suspend fun internationalTimetableFromIp(d: LocalDate, inGtfs: Set<Int>): List<TimetableTrip> =
         internationalTrips(d, inGtfs, emptyMap()).map { p ->
             val a = p.stops.first()
             val b = p.stops.last()
@@ -200,5 +216,8 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
     companion object {
         /** Valença (94-7005): todos os Celta passam aqui. */
         const val VALENCA_NODE = 9_407_005L
+
+        /** Celta (Porto – Vigo): pedidos sempre à IP, mesmo que o quadro de Valença já não os liste. */
+        val KNOWN_INTERNATIONAL = listOf(420, 421, 422, 423)
     }
 }

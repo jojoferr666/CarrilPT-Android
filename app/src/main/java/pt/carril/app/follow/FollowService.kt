@@ -567,13 +567,13 @@ class FollowService : Service() {
         const val EXTRA_KEY = "key"
         const val ACTION_STOP = "pt.carril.app.follow.STOP"
         const val CHANNEL_ONGOING = "follow_ongoing"
-        // v2: canal novo com o som próprio da CarrilPT (o som de um canal não muda depois de criado)
-        const val CHANNEL_EVENTS = "follow_events_v2"
+        // v3: canal novo com o anúncio da CP como som (o som de um canal não muda depois de criado)
+        const val CHANNEL_EVENTS = "follow_events_v3"
         private const val ONGOING_ID = 4100
         private const val EVENT_BASE_ID = 5000
 
-        /** O som das notificações da CarrilPT (res/raw/notificacao.ogg). */
-        fun soundUri(context: Context): android.net.Uri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.notificacao}")
+        /** Som standard das notificações da CarrilPT: o anúncio da CP (res/raw/cp_anuncio.mp3). */
+        fun soundUri(context: Context): android.net.Uri = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.cp_anuncio}")
 
         fun ensureChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -585,6 +585,7 @@ class FollowService : Service() {
                 }
             )
             nm.deleteNotificationChannel("follow_events")
+            nm.deleteNotificationChannel("follow_events_v2")
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_EVENTS, "Alertas do comboio seguido", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Chegada a estações, comboio imóvel, aumento do atraso"

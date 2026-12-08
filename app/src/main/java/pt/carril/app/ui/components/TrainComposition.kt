@@ -60,6 +60,65 @@ fun trainImageRes(key: String?): Int? = when (key) {
     "loc5600_sorefame" -> R.drawable.train_loc5600_sorefame
     "loc2600_arco" -> R.drawable.train_loc2600_arco
     "loc1400_douro" -> R.drawable.train_loc1400_douro
+    "udd0450_amarela" -> R.drawable.train_udd0450_amarela
+    "uqe2400" -> R.drawable.train_uqe2400
+    "uqe3150" -> R.drawable.train_uqe3150
+    "loc5600_arco" -> R.drawable.train_loc5600_arco
+    "loc2600_corail" -> R.drawable.train_loc2600_corail
+    "loc2600_sorefame" -> R.drawable.train_loc2600_sorefame
+    "loc2600_schindler" -> R.drawable.train_loc2600_schindler
+    "loc2600v_arco" -> R.drawable.train_loc2600v_arco
+    "loc1400" -> R.drawable.train_loc1400
+    "loc1400_azul" -> R.drawable.train_loc1400_azul
+    "loc1400_azul_carr" -> R.drawable.train_loc1400_azul_carr
+    "historico" -> R.drawable.train_historico
+    "socorro" -> R.drawable.train_socorro
+    "vapor" -> R.drawable.train_vapor
+    "ip_inspecao" -> R.drawable.train_ip_inspecao
+    "medway1400" -> R.drawable.train_medway1400
+    "medway1900" -> R.drawable.train_medway1900
+    "medway1900_vagoes" -> R.drawable.train_medway1900_vagoes
+    "medway1900_misc" -> R.drawable.train_medway1900_misc
+    "medway4700" -> R.drawable.train_medway4700
+    "medway4700_altos" -> R.drawable.train_medway4700_altos
+    "medway4700_carros" -> R.drawable.train_medway4700_carros
+    "medway4700_cimento" -> R.drawable.train_medway4700_cimento
+    "medway4700_contentores" -> R.drawable.train_medway4700_contentores
+    "medway4700_dupla" -> R.drawable.train_medway4700_dupla
+    "medway4700_fueiros" -> R.drawable.train_medway4700_fueiros
+    "medway4700_madeira" -> R.drawable.train_medway4700_madeira
+    "medway4700_plataforma" -> R.drawable.train_medway4700_plataforma
+    "medway4700_tremonha" -> R.drawable.train_medway4700_tremonha
+    "medway4700_vagoes" -> R.drawable.train_medway4700_vagoes
+    "medway4700_vazio" -> R.drawable.train_medway4700_vazio
+    "medway5000" -> R.drawable.train_medway5000
+    "medway5000_contentores" -> R.drawable.train_medway5000_contentores
+    "medway5000_fueiros" -> R.drawable.train_medway5000_fueiros
+    "medway5000_madeira" -> R.drawable.train_medway5000_madeira
+    "medway5000_misc" -> R.drawable.train_medway5000_misc
+    "medway5000_vagoes" -> R.drawable.train_medway5000_vagoes
+    "medway5600_vagoes" -> R.drawable.train_medway5600_vagoes
+    "medway5600_altos" -> R.drawable.train_medway5600_altos
+    "medway5600_cimento" -> R.drawable.train_medway5600_cimento
+    "medway5600_contentores" -> R.drawable.train_medway5600_contentores
+    "medway5600_tremonha" -> R.drawable.train_medway5600_tremonha
+    "captrain1550" -> R.drawable.train_captrain1550
+    "captrain1550_carros" -> R.drawable.train_captrain1550_carros
+    "captrain1550_contentores" -> R.drawable.train_captrain1550_contentores
+    "captrain1550_plataforma" -> R.drawable.train_captrain1550_plataforma
+    "captrain1550_vazio" -> R.drawable.train_captrain1550_vazio
+    "captrain6000" -> R.drawable.train_captrain6000
+    "captrain6000_amoniaco" -> R.drawable.train_captrain6000_amoniaco
+    "captrain6000_contentores" -> R.drawable.train_captrain6000_contentores
+    "captrain6000_fueiros" -> R.drawable.train_captrain6000_fueiros
+    "captrain6000_jetfuel" -> R.drawable.train_captrain6000_jetfuel
+    "captrain6000_madeira" -> R.drawable.train_captrain6000_madeira
+    "captrain6000_tramesa" -> R.drawable.train_captrain6000_tramesa
+    "takargo_cimento" -> R.drawable.train_takargo_cimento
+    "takargo_contentores" -> R.drawable.train_takargo_contentores
+    "takargo_fueiros" -> R.drawable.train_takargo_fueiros
+    "takargo_madeira" -> R.drawable.train_takargo_madeira
+    "continental" -> R.drawable.train_continental
     else -> null
 }
 
@@ -142,6 +201,9 @@ private fun UnitImage(unit: FleetUnit, onClick: (() -> Unit)?) {
                 Spacer(Modifier.width(6.dp))
                 Text(unit.number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        if (unit.note != null) {
+            Text(unit.note, Modifier.padding(start = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

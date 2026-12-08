@@ -71,11 +71,22 @@ class ContribRepository(private val api: ContribApi, private val settings: Setti
 
     suspend fun checkTrainStatusUnit(train: Int, date: LocalDate) { if (enabled) api.checkTrainStatusUnit(train, date) }
 
-    suspend fun setUnits(train: Int, date: LocalDate, units: List<String>, model: String?, dep: String? = null) {
-        validateUnits(units, model)
-        api.setUnits(token(), train, date, units, model, dep)
+    suspend fun setUnits(train: Int, date: LocalDate, units: List<String>, models: List<String?>, dep: String? = null) {
+        validateUnits(units, models)
+        api.setUnits(token(), train, date, units, models, dep)
         synchronized(unitCache) { unitCache.remove(train to date) }
     }
+
+    /** Oculta o registo do trainstatus deste comboio neste dia (só contribuidores). */
+    suspend fun hideTrainStatus(train: Int, date: LocalDate) {
+        api.hideTrainStatus(token(), train, date)
+        synchronized(unitCache) { unitCache.remove(train to date) }
+    }
+
+    suspend fun recentUnits(days: Long = 3): List<UnitContribution> =
+        if (enabled) api.recentUnits(pt.carril.app.util.TimeUtils.today().minusDays(days)) else emptyList()
+
+    suspend fun unitSummary(): List<pt.carril.app.data.remote.UnitSummary> = if (enabled) api.unitSummary() else emptyList()
 
     suspend fun deleteUnits(train: Int, date: LocalDate) {
         api.deleteUnits(token(), train, date)
@@ -99,11 +110,11 @@ class ContribRepository(private val api: ContribApi, private val settings: Setti
         const val MAX_OCCURRENCE_LEN = 280
 
         /** Os mesmos limites que a base de dados aplica (06_limpeza.sql). */
-        fun validateUnits(units: List<String>, model: String?) {
+        fun validateUnits(units: List<String>, models: List<String?>) {
             require(units.isNotEmpty()) { "Indica pelo menos uma unidade." }
             require(units.size <= MAX_UNITS) { "No máximo $MAX_UNITS unidades." }
             require(units.all { it.trim().length in 1..MAX_UNIT_LEN }) { "Cada unidade tem no máximo $MAX_UNIT_LEN caracteres." }
-            require((model?.length ?: 0) <= MAX_MODEL_LEN) { "O modelo tem no máximo $MAX_MODEL_LEN caracteres." }
+            require(models.size <= MAX_UNITS && models.all { (it?.length ?: 0) <= MAX_MODEL_LEN }) { "O modelo tem no máximo $MAX_MODEL_LEN caracteres." }
         }
 
         fun validateOccurrence(text: String) {
