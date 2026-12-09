@@ -8,6 +8,9 @@ object Config {
     /** Repositório do projeto (aparece no ecrã "Sobre"). */
     const val REPO_URL = "https://github.com/jojoferr666/CarrilPT-Android"
 
+    /** Rede ferroviária publicada todas as semanas pela Action "Publicar rede ferroviária". */
+    const val RAILNET_URL = "$REPO_URL/releases/download/rede/railnet.json.gz"
+
     /**
      * Política de privacidade e termos publicados (docs/privacidade.html e docs/termos.html
      * no GitHub Pages do repositório).

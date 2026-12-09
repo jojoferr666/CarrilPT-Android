@@ -28,6 +28,11 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.13.4
+
+- Rede ferroviária publicada no GitHub: a Action "Publicar rede ferroviária" pede-a ao Overpass uma vez por semana e guarda-a no release `rede`. A app descarrega esse ficheiro (~2 MB) e só recorre ao Overpass se falhar.
+- A minha viagem: durante um transbordo, à espera do comboio seguinte, a barra de progresso da notificação fica parada no ponto do transbordo.
+
 ### Novidades da versão 1.13.3
 
 - Material circulante: retirada a lista de unidades por operador. O desenho vem da série (pelo número) e do operador do comboio: CP, Captrain ou Medway (ex.: a 5628 num IC da CP aparece com carruagens da CP).

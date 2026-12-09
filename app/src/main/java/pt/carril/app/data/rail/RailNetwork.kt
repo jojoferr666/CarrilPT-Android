@@ -126,8 +126,10 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
 
     private suspend fun download(): Parsed? {
         val tmp = File(dir, "railnet.json.tmp")
-        for (endpoint in ENDPOINTS) {
-            val ok = runCatching { Http.download(overpassUrl(endpoint), tmp) }.isSuccess
+        // Primeiro a rede publicada no GitHub (um pedido ao Overpass por semana, não um por telemóvel).
+        val urls = listOf(pt.carril.app.Config.RAILNET_URL.toHttpUrl()) + ENDPOINTS.map(::overpassUrl)
+        for (url in urls) {
+            val ok = runCatching { Http.download(url, tmp) }.isSuccess
             if (!ok || tmp.length() < 10_000) continue
             val parsed = withContext(Dispatchers.IO) { runCatching { parseOverpass(tmp) }.getOrNull() }
             tmp.delete()
@@ -155,7 +157,11 @@ class RailNetwork(private val dir: File, private val scope: CoroutineScope) {
     private fun parseOverpass(file: File): Parsed {
         val out = ArrayList<Way>(8000)
         val points = ArrayList<OpPoint>(1200)
-        JsonReader(InputStreamReader(BufferedInputStream(file.inputStream()), Charsets.UTF_8)).use { r ->
+        val raw = BufferedInputStream(file.inputStream()).apply { mark(2) }
+        // A rede publicada no GitHub vem em gzip; a do Overpass vem em JSON simples.
+        val gz = raw.read() == 0x1f && raw.read() == 0x8b
+        raw.reset()
+        JsonReader(InputStreamReader(if (gz) GZIPInputStream(raw) else raw, Charsets.UTF_8)).use { r ->
             r.beginObject()
             while (r.hasNext()) {
                 if (r.nextName() != "elements") { r.skipValue(); continue }

@@ -601,7 +601,7 @@ class MyTripService : Service() {
     private fun ongoing(l: MyTripLive) {
         val tt = tripText(l)
         val overall = overallProgress(l)
-        val legDone = (l.position.atIndex ?: l.position.passedIndex) + 1
+        val legDone = if (l.waiting) 0 else (l.position.atIndex ?: l.position.passedIndex) + 1
         val signature = "${tt.title}|${tt.lines}|${l.waiting}|$legDone|${(overall * 100).toInt()}"
         if (signature == lastSignature) return
         lastSignature = signature
@@ -619,12 +619,16 @@ class MyTripService : Service() {
         notify(ONGOING_ID, n)
     }
 
-    /** Progresso total (0..1) pelo tempo planeado de toda a viagem. */
+    /**
+     * Progresso total (0..1) pelo tempo planeado de toda a viagem. À espera de um comboio, fica
+     * parado no ponto onde o anterior chegou (o ponto do transbordo), em vez de avançar com o relógio.
+     */
     private fun overallProgress(l: MyTripLive): Float {
         val legs = l.trip.legs
         val start = legs.first().stops.first().dep ?: return 0f
         val end = legs.last().stops.last().arr ?: return 0f
-        val now = System.currentTimeMillis() / 1000 - (l.delaySec ?: 0).coerceAtLeast(0)
+        val now = if (l.waiting) legs.getOrNull(l.legIndex - 1)?.stops?.last()?.arr ?: start
+            else System.currentTimeMillis() / 1000 - (l.delaySec ?: 0).coerceAtLeast(0)
         return if (end <= start) 1f else ((now - start).toFloat() / (end - start)).coerceIn(0f, 1f)
     }
 

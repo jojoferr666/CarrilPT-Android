@@ -1,0 +1,32 @@
+name: Publicar rede ferroviária
+
+# Uma vez por semana (segunda, 04:20 UTC) pede a rede ao Overpass e publica-a no release "rede".
+# A app descarrega https://github.com/<repo>/releases/download/rede/railnet.json.gz em vez de pedir
+# ao Overpass. Também pode ser corrido à mão: Actions → "Publicar rede ferroviária" → Run workflow.
+on:
+  schedule:
+    - cron: "20 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Descarregar do Overpass
+        run: python tools/railnet_publish.py railnet.json.gz
+      - name: Publicar no release "rede"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view rede >/dev/null 2>&1 || \
+            gh release create rede --title "Rede ferroviária (OpenStreetMap)" \
+              --notes "Atualizada todas as semanas pela Action. Dados © contribuidores do OpenStreetMap, licença ODbL."
+          gh release upload rede railnet.json.gz --clobber
