@@ -165,6 +165,7 @@ fun UnitContributionDialog(
     initialModels: List<TrainModel?>,
     typicalModel: TrainModel?,
     canDelete: Boolean,
+    operator: String? = null,
     onSave: suspend (models: List<TrainModel?>, units: List<String>) -> Unit,
     onDelete: suspend () -> Unit,
     onDismiss: () -> Unit,
@@ -218,7 +219,7 @@ fun UnitContributionDialog(
                         shape = MaterialTheme.shapes.small,
                     )
                     Spacer(Modifier.height(6.dp))
-                    val auto = rows[i].first?.let { FleetCatalog.identify(it).model }?.takeIf { it.code != "—" }
+                    val auto = rows[i].first?.let { FleetCatalog.identify(it, operator = operator).model }?.takeIf { it.code != "—" }
                     ModelPicker(
                         selected = rows[i].second,
                         auto = auto,

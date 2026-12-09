@@ -473,7 +473,6 @@ fun RollingStockScreen(nav: AppNav) {
                                 "Última viagem: comboio ${u.lastTrain}, ${runCatching { TimeUtils.niceDate(LocalDate.parse(u.lastDate)) }.getOrDefault(u.lastDate)}" +
                                     (u.lastDep?.let { " às $it" } ?: ""),
                                 "${u.trips} viage${if (u.trips == 1) "m" else "ns"}",
-                                u.fleet.note,
                             ).joinToString(" · "),
                             leading = { UnitLeading(u.fleet.model) },
                             onClick = { nav.unit(u.unit) },
@@ -550,7 +549,7 @@ fun UnitScreen(nav: AppNav, unit: String) {
 
     ScreenScaffold(
         title = "${fleet.model.code} · ${fleet.number}",
-        subtitle = listOfNotNull(fleet.model.description, fleet.note).joinToString(" · "),
+        subtitle = fleet.model.description,
         onBack = nav::back,
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {

@@ -4,25 +4,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FleetCatalogTest {
-    private fun check(raw: String, model: String, note: String? = null, agency: String = "CP") {
-        val u = FleetCatalog.identify(raw, agency)
-        assertEquals(raw, model, u.model.name)
-        assertEquals(raw, note, u.note)
+    private fun check(raw: String, model: String, agency: String = "CP", operator: String? = null, isolated: Boolean = false) =
+        assertEquals(raw, model, FleetCatalog.identify(raw, agency, operator = operator, isolated = isolated).model.name)
+
+    @Test fun drawingComesFromTrainOperator() {
+        // 731 (IC da CP) com a 5628: desenho da CP, não da Medway.
+        check("5628", "LOC 5600 + Corail", operator = "CP Longo Curso")
+        check("5628", "LOC 5600 Medway + contentores", operator = "MEDWAY")
+        check("1404", "LOC 1400 + carruagens")
+        check("1404", "LOC 1400 Medway", operator = "Medway")
+        check("3505", "UQE 3500")
+        check("3505", "UQE 3500 Fertagus", agency = "FT")
+        check("0459", "UDD 0450")
+        check("4705", "Unidade") // sem operador Medway não há desenho da série 4700
     }
 
-    @Test fun uqe3500ByNumberNotOperator() {
-        check("3505", "UQE 3500 Fertagus", "Fertagus")
-        check("3520", "UQE 3500")
-        check("3570", "UQE 3500", agency = "FT")
-    }
-
-    @Test fun liveriesAndStates() {
-        check("1404", "LOC 1400 Medway", "Medway")
-        check("1413", "LOC 1400 original (azul)", "CP (pintura original)")
-        check("1441", "LOC 1400", "Somafel")
-        check("0459", "UDD 0450 amarela", "Pintura amarela")
-        check("2294", "UTE 2240", "Demolida")
-        check("5625", "LOC 5600 Medway + vagões", "Vendida e cedida à Medway")
+    @Test fun isolatedCpLocomotive() {
+        check("2603", "LOC 2600", isolated = true)
+        check("2603", "LOC 2600 + Arco")
+        check("1404", "LOC 1400", isolated = true)
+        check("5610", "LOC 5600 + Corail", isolated = true) // sem desenho isolado da 5600
     }
 
     @Test fun freightSeriesFromNumberAndOperator() {

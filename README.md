@@ -28,6 +28,12 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.13.3
+
+- Material circulante: retirada a lista de unidades por operador. O desenho vem da série (pelo número) e do operador do comboio: CP, Captrain ou Medway (ex.: a 5628 num IC da CP aparece com carruagens da CP).
+- Nova escolha "LOC 2600" (locomotiva isolada) nas contribuições; "isolada" no registo também a escolhe.
+- O atraso no cabeçalho do comboio usa as mesmas cores do resto da app (15 min ou mais a vermelho).
+
 ### Novidades da versão 1.13.2
 
 - Percursos pela via: a rede passa a incluir as ligações entre as duas vias de uma linha dupla. Sem elas, o caminho mais curto podia dar a volta a Lisboa (ex.: 95205 Entroncamento → Vilar Formoso). A rede é descarregada de novo na primeira abertura.

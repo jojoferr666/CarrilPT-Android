@@ -149,6 +149,7 @@ import pt.carril.app.ui.navigation.Routes
 import pt.carril.app.ui.theme.BigDelay
 import pt.carril.app.ui.theme.OnTime
 import pt.carril.app.ui.theme.SmallDelay
+import pt.carril.app.ui.theme.delayTint
 import pt.carril.app.util.TimeUtils
 import java.time.LocalDate
 
@@ -790,23 +791,16 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     val routeHint = "${sched?.origin ?: liveVehicle?.origin?.name.orEmpty()} ${sched?.destination ?: liveVehicle?.destination?.name.orEmpty()}"
                     // Mercadorias sem desenho da série: o padrão do operador (captrain6000_contentores, medway4700_contentores).
                     val opDefault = if (category.group != pt.carril.app.data.model.TrainGroup.PASSENGERS) FleetCatalog.freightDefault(sched?.operator) else null
-                    val freight = opDefault != null
                     // "isolada" no registo do trainstatus: locomotiva sem vagões.
                     val isolated = (listOfNotNull(tsUnit?.takeIf { it.first == date }?.second) +
                         carrilUnit?.takeIf { it.first == date }?.second?.units.orEmpty()).any { it.contains("isolad", ignoreCase = true) }
                     fun withDefault(list: List<FleetUnit>) = if (opDefault == null) list else list.map { if (it.model.image == null) it.copy(model = opDefault) else it }
-                    fun ids(units: List<String>) = withDefault(units.map { u ->
-                        val f = FleetCatalog.identify(u, agency, routeHint)
-                        (if (freight) FleetCatalog.freightModel(f.number, sched?.operator, isolated) else null)?.let { f.copy(model = it) } ?: f
-                    })
+                    fun ids(units: List<String>) = withDefault(units.map { FleetCatalog.identify(it, agency, routeHint, sched?.operator, isolated) })
                     val carril = carrilUnit?.takeIf { it.first == date }?.second
                     fun carrilIds(cu: pt.carril.app.data.remote.UnitContribution): List<FleetUnit> = withDefault(
                         cu.units.mapIndexed { i, u ->
                             val m = FleetCatalog.modelNamed(cu.modelOf(i))
-                            FleetCatalog.identify(u, agency, routeHint).let { f ->
-                                val auto = if (freight) FleetCatalog.freightModel(f.number, sched?.operator, isolated) else null
-                                (m ?: auto)?.let { f.copy(model = it) } ?: f
-                            }
+                            FleetCatalog.identify(u, agency, routeHint, sched?.operator, isolated).let { f -> if (m != null) f.copy(model = m) else f }
                         })
                     val seenToday = local.history.filter { it.date == dateStr }.map { it.unit }.distinct()
                     val lastDate = local.history.firstOrNull()?.date
@@ -1135,6 +1129,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
             initialUnits = cu?.units.orEmpty(),
             initialModels = cu?.units?.indices?.map { i -> FleetCatalog.modelNamed(cu.modelOf(i)) }.orEmpty(),
             typicalModel = FleetCatalog.typicalFor(category, sched?.origin, sched?.destination)?.firstOrNull()?.model,
+            operator = sched?.operator,
             canDelete = cu != null,
             onSave = { m, u -> vm.saveUnits(m, u) },
             onDelete = { vm.deleteUnits() },
@@ -1210,7 +1205,12 @@ private fun situationColor(text: String?): Color? {
     val t = text?.lowercase() ?: return null
     return when {
         "suprim" in t -> BigDelay
-        "atras" in t || "segundo a ip" in t -> SmallDelay
+        // Mesmas cores do resto da app: 5–14 min laranja, 15+ vermelho.
+        "atras" in t -> {
+            val min = Regex("""(\d+)\s*min""").find(t)?.groupValues?.get(1)?.toIntOrNull()
+            if (min == null) SmallDelay else delayTint(min * 60)
+        }
+        "segundo a ip" in t -> SmallDelay
         "realizado" in t || "hora" in t || "circula" in t -> OnTime
         else -> null
     }

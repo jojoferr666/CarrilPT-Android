@@ -11,17 +11,16 @@ data class TrainModel(
     val image: String?,
 )
 
-/** @param note pintura/operador/estado desta unidade concreta (ex.: "Medway", "Demolida"). */
-data class FleetUnit(val raw: String, val number: String, val model: TrainModel, val note: String? = null) {
+data class FleetUnit(val raw: String, val number: String, val model: TrainModel) {
     /** O mesmo, com o modelo indicado numa contribuição (se for conhecido). */
     fun withModel(name: String?): FleetUnit = FleetCatalog.modelNamed(name)?.let { copy(model = it) } ?: this
 }
 
 /**
  * Catálogo do material circulante (CP, Fertagus, Medway, Captrain, Takargo…).
- *  - [identify]: modelo a partir do número da unidade (dados em tempo real / contribuições);
+ *  - [identify]: série a partir do número da unidade; o desenho vem do operador do comboio
+ *    (CP, Captrain ou Medway), não de uma lista de unidades por operador;
  *  - [typicalFor]: material habitual de cada serviço/linha quando não se conhece a unidade.
- * Números, pinturas e estados das unidades indicados pelo autor da app (briefing 1.13, K).
  */
 object FleetCatalog {
     val CPA4000 = TrainModel("CPA 4000", "Alfa Pendular", "Elétrico pendular, 6 caixas", "cpa4000")
@@ -48,6 +47,7 @@ object FleetCatalog {
     val LOC2600_CORAIL = TrainModel("LOC 2600", "LOC 2600 + Corail", "Locomotiva elétrica com carruagens Corail", "loc2600_corail")
     val LOC2600_SOREFAME = TrainModel("LOC 2600", "LOC 2600 + Sorefame", "Locomotiva elétrica com carruagens Sorefame", "loc2600_sorefame")
     val LOC2600_SCHINDLER = TrainModel("LOC 2600", "LOC 2600 + Schindler", "Locomotiva elétrica com carruagens Schindler", "loc2600_schindler")
+    val LOC2600 = TrainModel("LOC 2600", "LOC 2600", "Locomotiva elétrica isolada", "loc2600")
     val LOC2600V_ARCO = TrainModel("LOC 2600", "LOC 2600 vermelha + Arco", "Locomotiva elétrica (pintura vermelha) com carruagens Arco", "loc2600v_arco")
     val LOC1400 = TrainModel("LOC 1400", "LOC 1400", "Locomotiva diesel", "loc1400")
     val LOC1400_AZUL = TrainModel("LOC 1400", "LOC 1400 original (azul)", "Locomotiva diesel com a pintura original", "loc1400_azul")
@@ -106,7 +106,7 @@ object FleetCatalog {
     /** Modelos que o contribuidor pode escolher (pela ordem em que aparecem na lista). */
     val models: List<TrainModel> = listOf(
         CPA4000, LOC5600_CORAIL, LOC5600_SOREFAME, LOC5600_ARCO, LOC2600_ARCO, LOC2600_CORAIL, LOC2600_SOREFAME,
-        LOC2600_SCHINDLER, LOC2600V_ARCO, LOC1400_DOURO, LOC1400, LOC1400_AZUL, LOC1400_AZUL_CARR, UTE2240, UQE2300,
+        LOC2600_SCHINDLER, LOC2600, LOC2600V_ARCO, LOC1400_DOURO, LOC1400, LOC1400_AZUL, LOC1400_AZUL_CARR, UTE2240, UQE2300,
         UQE2400, UQE3150, UQE3250, UME3400, UQE3500CP, UQE3500FT, UTD592, UDD0450, UDD0450_AMARELA, UDD0350, UDD9630,
         HISTORICO, SOCORRO, VAPOR, IP_INSPECAO,
         MEDWAY1400,
@@ -161,6 +161,7 @@ object FleetCatalog {
     /** Modelo pelo nome guardado numa contribuição (ex.: "LOC 5600 + Sorefame"). */
     fun modelNamed(name: String?): TrainModel? = name?.let { n -> models.firstOrNull { it.name.equals(n, true) } ?: legacyNames[n] }
 
+    /** Séries da CP pelo número. Captrain e Medway: ver [freightModel]. */
     private val ranges: List<Pair<IntRange, TrainModel>> = listOf(
         4001..4010 to CPA4000,
         2241..2297 to UTE2240,
@@ -169,37 +170,17 @@ object FleetCatalog {
         3151..3163 to UQE3150,
         3251..3271 to UQE3250,
         3401..3434 to UME3400,
+        3501..3599 to UQE3500CP,
         451..469 to UDD0450,
         351..369 to UDD0350,
         9631..9637 to UDD9630,
-        5601..5620 to LOC5600_CORAIL,
-        5621..5630 to MEDWAY5600_VAGOES,
-        2601..2612 to LOC2600_ARCO,
-        2621..2629 to LOC2600_ARCO,
+        5601..5630 to LOC5600_CORAIL,
+        2601..2629 to LOC2600_ARCO,
         1401..1499 to LOC1400_DOURO,
-        4701..4725 to MEDWAY4700,
     )
 
-    /** UQE 3500: atribuída pelo número, não pelo operador. */
-    private val ftUnits = (3501..3518) + (3551..3568)
-    private val cpUnits3500 = (3519..3530) + (3569..3580)
-
-    /** Pintura, operador e estado de cada unidade (K). */
-    private val notes: Map<Int, String> = buildMap {
-        listOf(1404, 1412, 1422, 1428, 1431, 1435, 1437, 1444, 1446, 1450, 1456, 1462, 1463, 1465, 1466).forEach { put(it, "Medway") }
-        listOf(1408, 1415, 1429, 1432, 1436, 1438, 1455).forEach { put(it, "CP") }
-        listOf(1413, 1424).forEach { put(it, "CP (pintura original)") }
-        listOf(1427, 1461).forEach { put(it, "Em reparação") }
-        listOf(1441, 1464).forEach { put(it, "Somafel") }
-        listOf(1445, 1449).forEach { put(it, "Captrain") }
-        listOf(459, 461).forEach { put(it, "Pintura amarela") }
-        (451..469).filter { it != 459 && it != 461 }.forEach { put(it, "Pintura azul") }
-        put(2294, "Demolida")
-        put(2287, "Encostada para peças")
-        (5621..5630).forEach { put(it, "Vendida e cedida à Medway") }
-        (4701..4725).forEach { put(it, "Medway") }
-        ftUnits.forEach { put(it, "Fertagus") }
-    }
+    /** Locomotiva isolada (sem carruagens) de cada série da CP com desenho próprio. */
+    private val isolatedCp = mapOf(LOC2600_ARCO to LOC2600, LOC1400_DOURO to LOC1400)
 
     private fun mentions(text: String, vararg words: String) = words.any { text.contains(it, ignoreCase = true) }
 
@@ -207,31 +188,25 @@ object FleetCatalog {
 
     /**
      * @param routeHint origem/destino do comboio, para escolher a variante (ex.: Sorefame nas Beiras).
+     * @param operator operador do comboio (horário da IP): Captrain e Medway usam os desenhos deles.
+     * @param isolated locomotiva sem carruagens/vagões ("isolada" no registo).
      */
-    fun identify(raw: String, agencyId: String = "CP", routeHint: String = ""): FleetUnit {
+    fun identify(raw: String, agencyId: String = "CP", routeHint: String = "", operator: String? = null, isolated: Boolean = false): FleetUnit {
         val digits = raw.filter { it.isDigit() }
         // UTD 592 (Renfe): 592xxx ou 592.2xx
         if (digits.startsWith("592") && digits.length >= 5) {
             return FleetUnit(raw, "${digits.take(3)}-${digits.drop(3)}", UTD592)
         }
         val n = digits.toIntOrNull()
-        if (n != null && n in ftUnits) return FleetUnit(raw, n.toString(), UQE3500FT, notes[n])
-        if (n != null && n in cpUnits3500) return FleetUnit(raw, n.toString(), UQE3500CP)
-        if (agencyId.equals("FT", true) || raw.uppercase().startsWith("UQE")) {
-            val num = digits.trimStart('0')
-            return FleetUnit(raw, num.ifEmpty { raw }, UQE3500FT)
+        val number = if (n != null && n < 1000) digits.padStart(4, '0') else digits.ifEmpty { raw }
+        if (freightOperator(operator) != null) return FleetUnit(raw, number, freightModel(digits, operator, isolated) ?: UNKNOWN)
+        if (agencyId.equals("FT", true) || operator?.contains("fertagus", true) == true || raw.uppercase().startsWith("UQE")) {
+            return FleetUnit(raw, digits.trimStart('0').ifEmpty { raw }, UQE3500FT)
         }
         var model = n?.let { num -> ranges.firstOrNull { num in it.first }?.second } ?: UNKNOWN
         if (model == LOC5600_CORAIL && beiras(routeHint)) model = LOC5600_SOREFAME
-        if (model == UDD0450 && (n == 459 || n == 461)) model = UDD0450_AMARELA
-        if (model == LOC1400_DOURO) model = when (notes[n]) {
-            "Medway" -> MEDWAY1400
-            "CP (pintura original)" -> LOC1400_AZUL
-            "Somafel", "Captrain", "Em reparação" -> LOC1400
-            else -> LOC1400_DOURO
-        }
-        val number = if (n != null && n < 1000) digits.padStart(4, '0') else digits.ifEmpty { raw }
-        return FleetUnit(raw, number, model, n?.let { notes[it] })
+        if (isolated) model = isolatedCp[model] ?: model
+        return FleetUnit(raw, number, model)
     }
 
     private fun typical(model: TrainModel) = listOf(FleetUnit(raw = "", number = "", model = model))
@@ -241,7 +216,7 @@ object FleetCatalog {
      * Sem mais informação, com contentores; [isolated] = locomotiva isolada.
      */
     fun freightModel(number: String, operator: String?, isolated: Boolean): TrainModel? {
-        val op = listOf("captrain", "medway").firstOrNull { operator?.contains(it, true) == true } ?: return null
+        val op = freightOperator(operator) ?: return null
         val n = number.filter { it.isDigit() }.toIntOrNull() ?: return null
         for (series in listOf(n / 50 * 50, n / 100 * 100).distinct()) {
             val base = "$op$series"
@@ -251,6 +226,8 @@ object FleetCatalog {
         }
         return null
     }
+
+    private fun freightOperator(operator: String?) = listOf("captrain", "medway").firstOrNull { operator?.contains(it, true) == true }
 
     /** Mercadorias sem desenho da série: o desenho padrão do operador (Captrain, Medway). */
     fun freightDefault(operator: String?): TrainModel? = when {

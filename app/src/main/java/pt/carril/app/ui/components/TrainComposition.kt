@@ -59,6 +59,7 @@ fun trainImageRes(key: String?): Int? = when (key) {
     "loc5600_corail" -> R.drawable.train_loc5600_corail
     "loc5600_sorefame" -> R.drawable.train_loc5600_sorefame
     "loc2600_arco" -> R.drawable.train_loc2600_arco
+    "loc2600" -> R.drawable.train_loc2600
     "loc1400_douro" -> R.drawable.train_loc1400_douro
     "udd0450_amarela" -> R.drawable.train_udd0450_amarela
     "uqe2400" -> R.drawable.train_uqe2400
@@ -201,9 +202,6 @@ private fun UnitImage(unit: FleetUnit, onClick: (() -> Unit)?) {
                 Spacer(Modifier.width(6.dp))
                 Text(unit.number, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-        if (unit.note != null) {
-            Text(unit.note, Modifier.padding(start = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
