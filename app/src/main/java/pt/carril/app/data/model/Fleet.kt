@@ -19,7 +19,8 @@ data class FleetUnit(val raw: String, val number: String, val model: TrainModel)
 /**
  * Catálogo do material circulante (CP, Fertagus, Medway, Captrain, Takargo…).
  *  - [identify]: série a partir do número da unidade; o desenho vem do operador do comboio
- *    (CP, Captrain ou Medway), não de uma lista de unidades por operador;
+ *    (CP, Captrain ou Medway). Exceção: a lista do autor para UQE 3500 (Fertagus / Azambuja)
+ *    e UDD 0450 (azuis / amarelas);
  *  - [typicalFor]: material habitual de cada serviço/linha quando não se conhece a unidade.
  */
 object FleetCatalog {
@@ -179,6 +180,13 @@ object FleetCatalog {
         1401..1499 to LOC1400_DOURO,
     )
 
+    /** Lista do autor, só para estas duas séries: UQE 3500 da Fertagus e da Linha da Azambuja (CP). */
+    private val ftUnits3500 = (3501..3518) + (3551..3568)
+    private val cpUnits3500 = (3519..3530) + (3569..3580)
+
+    /** Lista do autor: UDD 0450 com pintura amarela (as restantes são azuis). */
+    private val yellow0450 = setOf(459, 461)
+
     /** Locomotiva isolada (sem carruagens) de cada série da CP com desenho próprio. */
     private val isolatedCp = mapOf(LOC2600_ARCO to LOC2600, LOC1400_DOURO to LOC1400)
 
@@ -200,11 +208,14 @@ object FleetCatalog {
         val n = digits.toIntOrNull()
         val number = if (n != null && n < 1000) digits.padStart(4, '0') else digits.ifEmpty { raw }
         if (freightOperator(operator) != null) return FleetUnit(raw, number, freightModel(digits, operator, isolated) ?: UNKNOWN)
+        if (n != null && n in ftUnits3500) return FleetUnit(raw, n.toString(), UQE3500FT)
+        if (n != null && n in cpUnits3500) return FleetUnit(raw, n.toString(), UQE3500CP)
         if (agencyId.equals("FT", true) || operator?.contains("fertagus", true) == true || raw.uppercase().startsWith("UQE")) {
             return FleetUnit(raw, digits.trimStart('0').ifEmpty { raw }, UQE3500FT)
         }
         var model = n?.let { num -> ranges.firstOrNull { num in it.first }?.second } ?: UNKNOWN
         if (model == LOC5600_CORAIL && beiras(routeHint)) model = LOC5600_SOREFAME
+        if (model == UDD0450 && n in yellow0450) model = UDD0450_AMARELA
         if (isolated) model = isolatedCp[model] ?: model
         return FleetUnit(raw, number, model)
     }

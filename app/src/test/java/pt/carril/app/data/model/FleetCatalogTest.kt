@@ -13,9 +13,19 @@ class FleetCatalogTest {
         check("5628", "LOC 5600 Medway + contentores", operator = "MEDWAY")
         check("1404", "LOC 1400 + carruagens")
         check("1404", "LOC 1400 Medway", operator = "Medway")
-        check("3505", "UQE 3500")
-        check("3505", "UQE 3500 Fertagus", agency = "FT")
-        check("0459", "UDD 0450")
+        check("3599", "UQE 3500") // fora da lista: pelo operador
+        check("3599", "UQE 3500 Fertagus", agency = "FT")
+        check("0457", "UDD 0450")
+    }
+
+    @Test fun authorListFor3500And0450() {
+        check("3505", "UQE 3500 Fertagus")
+        check("3555", "UQE 3500 Fertagus", agency = "CP")
+        check("3520", "UQE 3500", agency = "FT")
+        check("3575", "UQE 3500")
+        check("0459", "UDD 0450 amarela")
+        check("461", "UDD 0450 amarela")
+        check("0464", "UDD 0450")
         check("4705", "Unidade") // sem operador Medway não há desenho da série 4700
     }
 

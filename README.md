@@ -32,6 +32,7 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 
 - Rede ferroviária publicada no GitHub: a Action "Publicar rede ferroviária" pede-a ao Overpass uma vez por semana e guarda-a no release `rede`. A app descarrega esse ficheiro (~2 MB) e só recorre ao Overpass se falhar.
 - A minha viagem: durante um transbordo, à espera do comboio seguinte, a barra de progresso da notificação fica parada no ponto do transbordo.
+- Material circulante: volta a lista de unidades só para a UQE 3500 (Fertagus 3501–3518 e 3551–3568; Linha da Azambuja 3519–3530 e 3569–3580) e a UDD 0450 (0459 e 0461 amarelas, as restantes azuis).
 
 ### Novidades da versão 1.13.3
 
