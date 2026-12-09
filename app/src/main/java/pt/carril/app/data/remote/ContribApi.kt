@@ -187,20 +187,25 @@ class ContribApi(baseUrl: String, private val key: String) {
             )
         }
 
-    /** Unidades vistas na rede desde [since] (Material circulante → Recentes). */
-    suspend fun recentUnits(since: LocalDate, limit: Int = 500): List<UnitContribution> {
+    /** Unidades destes comboios desde [since] (Material circulante → Em serviço). */
+    suspend fun unitsForTrains(trains: Collection<Int>, since: LocalDate): List<UnitContribution> {
+        if (trains.isEmpty()) return emptyList()
         val url = "$base/rest/v1/public_units".toHttpUrl().newBuilder()
+            .addQueryParameter("train", "in.(${trains.sorted().joinToString(",")})")
             .addQueryParameter("service_date", "gte.$since")
             .addQueryParameter("select", UNIT_COLS)
-            .addQueryParameter("order", "service_date.desc,dep.desc.nullslast,reported.desc")
-            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("order", "service_date.desc,reported.desc")
             .build()
         return parseUnits(Http.get(url, headers()))
     }
 
-    /** Todas as unidades já vistas, com a última viagem e o n.º de viagens (função unit_summary do 07). */
-    suspend fun unitSummary(): List<UnitSummary> {
-        val text = Http.postJson("$base/rest/v1/rpc/unit_summary".toHttpUrl(), "{}", headers())
+    /**
+     * Unidades já vistas, uma linha por unidade, com a última viagem e o n.º de viagens
+     * (função unit_summary do 07). [days] = só os últimos dias (Recentes); null = tudo (Por modelo).
+     */
+    suspend fun unitSummary(days: Int? = null): List<UnitSummary> {
+        val body = if (days == null) "{}" else """{"p_days":$days}"""
+        val text = Http.postJson("$base/rest/v1/rpc/unit_summary".toHttpUrl(), body, headers())
         return (parseJson(text).arr() ?: JsonArray(emptyList())).mapNotNull { el ->
             val o = el.obj() ?: return@mapNotNull null
             UnitSummary(

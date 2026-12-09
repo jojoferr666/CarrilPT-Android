@@ -128,16 +128,24 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
         runCatching { c.contrib.occurrences() }.onSuccess { _carril.value = it }
     }
 
-    private val _netRecent = MutableStateFlow<List<pt.carril.app.data.remote.UnitContribution>>(emptyList())
-    /** Unidades vistas na rede nos últimos dias (contribuidores + arquivo do trainstatus). */
-    val netRecent: StateFlow<List<pt.carril.app.data.remote.UnitContribution>> = _netRecent.asStateFlow()
+    private val _netRecent = MutableStateFlow<List<pt.carril.app.data.remote.UnitSummary>>(emptyList())
+    /** Unidades vistas na rede nos últimos 3 dias, uma por unidade (contribuidores + arquivo do trainstatus). */
+    val netRecent: StateFlow<List<pt.carril.app.data.remote.UnitSummary>> = _netRecent.asStateFlow()
+    private val _netService = MutableStateFlow<List<pt.carril.app.data.remote.UnitContribution>>(emptyList())
+    /** Unidades (rede) dos comboios a circular agora, hoje e ontem. */
+    val netService: StateFlow<List<pt.carril.app.data.remote.UnitContribution>> = _netService.asStateFlow()
+
+    /** Pede à rede as unidades dos comboios a circular (só quando a lista de comboios muda). */
+    fun refreshService(trains: Set<Int>) = viewModelScope.launch {
+        runCatching { c.contrib.unitsForTrains(trains) }.onSuccess { _netService.value = it }
+    }
     private val _netSummary = MutableStateFlow<List<pt.carril.app.data.remote.UnitSummary>>(emptyList())
     /** Todas as unidades já vistas na rede (última viagem e n.º de viagens). */
     val netSummary: StateFlow<List<pt.carril.app.data.remote.UnitSummary>> = _netSummary.asStateFlow()
 
     /** Material circulante de toda a rede (Supabase), para Recentes e Por modelo (G3). */
     fun refreshNetwork() = viewModelScope.launch {
-        launch { runCatching { c.contrib.recentUnits() }.onSuccess { _netRecent.value = it } }
+        launch { runCatching { c.contrib.unitSummary(days = 3) }.onSuccess { _netRecent.value = it } }
         launch { runCatching { c.contrib.unitSummary() }.onSuccess { _netSummary.value = it } }
     }
 
@@ -273,12 +281,16 @@ fun RollingStockScreen(nav: AppNav) {
     val local by vm.local.collectAsStateWithLifecycle()
     val netRecent by vm.netRecent.collectAsStateWithLifecycle()
     val netSummary by vm.netSummary.collectAsStateWithLifecycle()
+    val netService by vm.netService.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshNetwork() }
+    val runningTrains = remember(live.vehicles) { live.vehicles.filter { it.status.isRunning }.mapTo(HashSet()) { it.trainNumber } }
+    LaunchedEffect(runningTrains) { vm.refreshService(runningTrains) }
     var query by rememberSaveable { mutableStateOf("") }
     val key = unitKey(query)
 
-    val inService = remember(live.vehicles, local.sightings) {
-        val known = unitsByService(local.sightings)
+    val inService = remember(live.vehicles, local.sightings, netService) {
+        // Este telemóvel primeiro (o que abriste agora); o resto vem do arquivo na rede (trainstatus + contribuições).
+        val known = netService.associate { (it.train to it.date.toString()) to it.units } + unitsByService(local.sightings)
         val today = TimeUtils.today().toString()
         live.vehicles.filter { it.status.isRunning }
             .flatMap { v -> v.units.ifEmpty { known[v.trainNumber to (v.runDate ?: today)].orEmpty() }.distinct().map { u -> u to v } }
@@ -287,11 +299,18 @@ fun RollingStockScreen(nav: AppNav) {
     // Recentes: vistas na rede nos últimos dias (Supabase) + o que este telemóvel viu (G3).
     val recent = remember(local.sightings, netRecent) {
         val since = TimeUtils.today().minusDays(3).toString()
-        val net = netRecent.flatMap { r -> r.units.map { u -> Triple(u, r.date.toString(), r.train) } }
-        val mine = local.sightings.filter { it.date >= since }.map { Triple(it.unit, it.date, it.trainNumber) }
-        (net + mine).groupBy { unitKey(it.first) }
-            .map { (_, list) -> Triple(list.maxBy { it.second }.first, list.maxOf { it.second }, list.map { it.third to it.second }.distinct().size) }
-            .sortedByDescending { it.second }
+        // (unidade, último dia, n.º de viagens); a rede já vem resumida por unidade.
+        val net = netRecent.associate { unitKey(it.unit) to Triple(it.unit, it.lastDate.toString(), it.trips) }
+        val mine = local.sightings.filter { it.date >= since }.groupBy { unitKey(it.unit) }
+            .mapValues { (_, l) -> Triple(l.maxBy { it.date }.unit, l.maxOf { it.date }, l.map { it.trainNumber to it.date }.distinct().size) }
+        (net.keys + mine.keys).map { k ->
+            val a = net[k]; val b = mine[k]
+            when {
+                a == null -> b!!
+                b == null -> a
+                else -> Triple(if (a.second >= b.second) a.first else b.first, maxOf(a.second, b.second), maxOf(a.third, b.third))
+            }
+        }.sortedByDescending { it.second }
     }
     // Por série: todas as do catálogo, cada uma com as unidades já observadas (rede + este telemóvel).
     val seen = remember(local.sightings, netSummary) {
@@ -413,7 +432,7 @@ fun RollingStockScreen(nav: AppNav) {
                 }
                 }
                 1 -> {
-                val filteredRecent = recent.filter { key.isEmpty() || unitKey(it.first).startsWith(key) }.take(100)
+                val filteredRecent = recent.filter { key.isEmpty() || unitKey(it.first).startsWith(key) }
                 item { Header("Vistas recentemente") }
                 if (filteredRecent.isEmpty()) {
                     item {

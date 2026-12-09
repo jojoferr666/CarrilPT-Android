@@ -83,10 +83,12 @@ class ContribRepository(private val api: ContribApi, private val settings: Setti
         synchronized(unitCache) { unitCache.remove(train to date) }
     }
 
-    suspend fun recentUnits(days: Long = 3): List<UnitContribution> =
-        if (enabled) api.recentUnits(pt.carril.app.util.TimeUtils.today().minusDays(days)) else emptyList()
+    /** Unidades destes comboios hoje e ontem (comboios que partiram antes da meia-noite). */
+    suspend fun unitsForTrains(trains: Collection<Int>): List<UnitContribution> =
+        if (enabled) api.unitsForTrains(trains, pt.carril.app.util.TimeUtils.today().minusDays(1)) else emptyList()
 
-    suspend fun unitSummary(): List<pt.carril.app.data.remote.UnitSummary> = if (enabled) api.unitSummary() else emptyList()
+    suspend fun unitSummary(days: Int? = null): List<pt.carril.app.data.remote.UnitSummary> =
+        if (enabled) api.unitSummary(days) else emptyList()
 
     suspend fun deleteUnits(train: Int, date: LocalDate) {
         api.deleteUnits(token(), train, date)
