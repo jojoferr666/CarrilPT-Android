@@ -3,6 +3,6 @@
 // Serve a chave publishable (sb_publishable_…) ou a anon antiga (eyJ…): são públicas, já vão dentro da app.
 // NUNCA coloques aqui a secret (sb_secret_…) nem a service_role.
 window.CARRIL = {
-  url: "COLOCA_AQUI_O_SUPABASE_URL",
-  anonKey: "COLOCA_AQUI_A_CHAVE_ANON",
+  url: "https://hcpvnbnsipmjhghrloep.supabase.co",
+  anonKey: "sb_publishable_IIAFiOI1qtpJXOjFpeVycQ_DLb2JSKd",
 };
