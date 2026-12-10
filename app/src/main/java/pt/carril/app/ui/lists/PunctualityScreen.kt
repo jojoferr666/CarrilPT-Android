@@ -280,7 +280,7 @@ fun PunctualityScreen(nav: AppNav) {
             // h) Nota de método.
             item {
                 Text(
-                    "Cálculo próprio com dados públicos (comboios.live, LiveTagus e horários da CP); não são números oficiais. " +
+                    "Cálculo próprio com dados públicos (comboios.live, Infraestruturas de Portugal e horários da CP e da Fertagus); não são números oficiais. " +
                         "Conta cada paragem observada em tempo real: até 5 min de atraso é a horas, 6–15 moderado, 16–30 elevado, " +
                         "mais de 30 severo. Mercadorias e comboios sem dados em tempo real não entram.",
                     Modifier.padding(16.dp),

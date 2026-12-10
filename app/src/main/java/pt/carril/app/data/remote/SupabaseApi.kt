@@ -340,6 +340,12 @@ class SupabaseApi(baseUrl: String, private val key: String) {
             pt.carril.app.data.model.HourPunctuality(o.int("hour") ?: return@mapNotNull null, o.int("departures") ?: 0, o.double("on_time_pct"), o.int("avg_delay"))
         }
 
+    /** Comboios da Fertagus em circulação (JSON por número; ver fertagus_live no Supabase). */
+    suspend fun fertagusLive(): String {
+        check(enabled) { "Supabase não configurado" }
+        return Http.postJson("$base/rest/v1/rpc/fertagus_live".toHttpUrl(), "{}", headers)
+    }
+
     suspend fun punctualityDaily(days: Int): List<pt.carril.app.data.model.DayPunctuality> =
         rpc("punctuality_daily", buildJsonObject { put("p_days", days) }).mapNotNull { o ->
             pt.carril.app.data.model.DayPunctuality(o.str("service_date") ?: return@mapNotNull null, o.int("departures") ?: 0, o.double("on_time_pct"), o.int("avg_delay"))

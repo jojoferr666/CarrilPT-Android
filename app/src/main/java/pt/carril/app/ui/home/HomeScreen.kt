@@ -140,7 +140,7 @@ fun HomeScreen(nav: AppNav) {
                 "Agora na rede",
                 modifier = Modifier.tutorialTarget("home_network"),
                 large = true,
-                caption = live.updatedAt?.let { "Atualizado ${TimeUtils.relative(it)} · comboios.live e LiveTagus" } ?: live.error ?: "A carregar…",
+                caption = live.updatedAt?.let { "Atualizado ${TimeUtils.relative(it)} · comboios.live e IP" } ?: live.error ?: "A carregar…",
             )
             // Calculado a partir da mesma lista de comboios que o mapa usa.
             val stats = live.stats

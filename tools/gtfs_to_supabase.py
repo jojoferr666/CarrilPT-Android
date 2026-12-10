@@ -3,7 +3,7 @@
 Carrega os horários GTFS para o Supabase:
   • CP: GTFS "enhanced" (github.com/joaodcp/cp-gtfs-enhanced, atualizado diariamente);
   • Fertagus: GTFS oficial (fertagus.pt). Os números dos comboios (ex.: 14000) vêm dos horários
-    públicos do LiveTagus, porque o GTFS da Fertagus não os traz.
+    públicos do projeto LiveTagus no GitHub (MIT), porque o GTFS da Fertagus não os traz.
 
 Uso:
     SUPABASE_DB_URL="postgresql://..." python tools/gtfs_to_supabase.py [cp.zip|URL] [fertagus.zip|URL]
@@ -27,8 +27,9 @@ import psycopg
 CP_URL = "https://github.com/joaodcp/cp-gtfs-enhanced/releases/latest/download/cp_gtfs_enhanced.zip"
 FT_URL = "https://www.fertagus.pt/GTFSTMLzip/Fertagus_GTFS.zip"
 LT_JSON = [
-    ("lisboa", os.environ.get("LT_LISBOA", "https://livetagus.pt/json/fertagus_sentido_lisboa.json")),
-    ("margem", os.environ.get("LT_MARGEM", "https://livetagus.pt/json/fertagus_sentido_margem.json")),
+    # Ficheiros públicos do projeto LiveTagus (MIT), lidos do GitHub e não do servidor deles.
+    ("lisboa", os.environ.get("LT_LISBOA", "https://raw.githubusercontent.com/simonsays16/livetagus/main/WebApp/json/fertagus_sentido_lisboa.json")),
+    ("margem", os.environ.get("LT_MARGEM", "https://raw.githubusercontent.com/simonsays16/livetagus/main/WebApp/json/fertagus_sentido_margem.json")),
 ]
 CATEGORY_BY_PREFIX = {"21": "AP", "22": "IC", "23": "IR", "24": "R", "25": "U"}
 

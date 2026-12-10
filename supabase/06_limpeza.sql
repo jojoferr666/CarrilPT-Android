@@ -6,7 +6,7 @@
 --   2. Tempo real em bruto (rt_stop_events) guardado 90 dias (o resumo diário fica para sempre).
 --   3. Comboios que não estão no horário GTFS da CP (Celta e outros internacionais): o atraso em
 --      cada estação vem da lista do comboios.live que o Supabase JÁ pede a cada minuto.
---   4. Fertagus: o Supabase pede o LiveTagus de 2 em 2 minutos e guarda o atraso em cada estação.
+--   4. Fertagus: atraso em cada estação (hoje recolhido na IP, ver 14_fertagus_ip.sql; antes, na LiveTagus).
 --   5. O resumo noturno passa a incluir a Fertagus (FT) e os internacionais (IN).
 --   6. Fiabilidade por dia da semana (feriados nacionais contam como domingo).
 --   7. Contribuidores: cada um só altera o que publicou; limites de tamanho.
@@ -455,15 +455,7 @@ grant execute on function carril_station_id(text), carril_run_date(text), carril
 
 select cron.unschedule(jobname) from cron.job where jobname in ('carril-lt-pedido', 'carril-limpa-registo');
 
--- LiveTagus (Fertagus) de 2 em 2 minutos. A chave é a pública que a página livetagus.pt/mapa usa.
-select cron.schedule(
-  'carril-lt-pedido', '*/2 * * * *',
-  $$ insert into public.rt_requests (id, kind)
-     select net.http_get(
-       url := 'https://api.livetagus.pt/fertagus',
-       headers := '{"Accept": "application/json", "x-api-key": "KoKi30rVWuwkF9lqKL6j4mb0VMg3dIXWs6QDHZ3de0G8lC5qvu", "User-Agent": "CarrilPT-collector"}'::jsonb,
-       timeout_milliseconds := 20000), 'lt' $$
-);
+-- A Fertagus já não vem da LiveTagus (a API deles é só para o site deles): ver 14_fertagus_ip.sql.
 
 -- Registo do cron: só os últimos 7 dias (as tarefas não mudam).
 select cron.schedule('carril-limpa-registo', '15 4 * * *',

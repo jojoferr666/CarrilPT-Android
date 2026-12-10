@@ -3,7 +3,7 @@ package pt.carril.app.data.repo
 import pt.carril.app.data.rail.RailGraph
 import pt.carril.app.data.rail.LatLon
 import pt.carril.app.data.remote.LtTrain
-import pt.carril.app.data.remote.LiveTagusApi
+import pt.carril.app.data.remote.FertagusApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -155,18 +155,18 @@ class LiveRepository(
     }
 
     /** Posições em tempo real: comboios.live (o feed GTFS-RT fica só para a recolha no Supabase). */
-    private val liveTagus = LiveTagusApi()
+    private val fertagus = FertagusApi(timetable)
     private val _ftTrains = MutableStateFlow<Map<Int, LtTrain>>(emptyMap())
-    /** Comboios Fertagus do LiveTagus (horas previstas por estação), por número. */
+    /** Comboios da Fertagus (horas previstas por estação, recolhidas na IP), por número. */
     val ftTrains: StateFlow<Map<Int, LtTrain>> = _ftTrains.asStateFlow()
 
     /**
-     * Posições em tempo real: CP pelo comboios.live; Fertagus pelo LiveTagus (não pelo comboios.live).
+     * Posições em tempo real: CP pelo comboios.live; Fertagus pela IP, através do Supabase (não pelo comboios.live).
      * O feed GTFS-RT da CP fica só para a recolha no Supabase.
      */
     private suspend fun fetchVehicles(includeFertagus: Boolean): List<LiveVehicle> = coroutineScope {
         val cp = async { api.vehicles(false) }
-        val ft = if (includeFertagus) async { runCatching { liveTagus.snapshot() }.getOrNull() } else null
+        val ft = if (includeFertagus) async { runCatching { fertagus.snapshot() }.getOrNull() } else null
         val cpList = cp.await()
         val snap = ft?.await()
         if (snap == null) return@coroutineScope withHeadings(cpList)
@@ -175,19 +175,19 @@ class LiveRepository(
         fun point(code: String): LatLon? = station(code)?.let { st ->
             if (st.latitude != null && st.longitude != null) LatLon(st.latitude, st.longitude) else null
         }
-        val ftList = LiveTagusApi.toVehicles(snap.first, snap.second, ::point).map { v ->
+        val ftList = FertagusApi.toVehicles(snap.first, snap.second, ::point).map { v ->
             v.copy(
                 origin = v.origin?.let { o -> o.copy(name = stationName(o.code) ?: o.name) },
                 destination = v.destination?.let { d -> d.copy(name = stationName(d.code) ?: d.name) },
             )
         }
-        // Só os que estão de facto a circular (o LiveTagus lista o dia inteiro).
+        // Só os que estão de facto a circular.
         withHeadings(cpList.filter { !it.agencyId.equals("FT", true) } + ftList.filter { it.status.isRunning })
     }
 
     /**
      * Nome da próxima paragem de um comboio em tempo real, sem pedir o horário completo:
-     * Fertagus pelos nós do LiveTagus; CP pelas paragens do GTFS (Supabase), a seguir à última estação.
+     * Fertagus pelos nós recolhidos na IP; CP pelas paragens do GTFS (Supabase), a seguir à última estação.
      */
     suspend fun nextStopName(v: LiveVehicle): String? {
         if (v.agencyId.equals("FT", true)) {
@@ -209,7 +209,7 @@ class LiveRepository(
 
     /**
      * Direção para a seta do mapa. O comboios.live só a envia para alguns comboios e o /mapa do
-     * LiveTagus dá só coordenadas: quando falta, calcula-se a partir do movimento entre duas
+     * a Fertagus é estimada: quando falta, calcula-se a partir do movimento entre duas
      * atualizações (GPS real). Parado numa estação fica sem direção (ponto).
      */
     private fun withHeadings(vehicles: List<LiveVehicle>): List<LiveVehicle> = synchronized(lastFix) {

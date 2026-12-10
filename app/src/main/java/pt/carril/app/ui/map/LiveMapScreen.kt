@@ -552,7 +552,7 @@ private fun VehicleCard(
     notify: pt.carril.app.ui.follow.FollowController,
 ) {
     val container = pt.carril.app.ui.LocalAppContainer.current
-    // O mapa não carrega o horário: a próxima paragem vem do GTFS (CP) ou do LiveTagus (Fertagus).
+    // O mapa não carrega o horário: a próxima paragem vem do GTFS (CP) ou dos nós da Fertagus (IP).
     val nextStop by androidx.compose.runtime.produceState<String?>(null, v.key, v.lastStation) {
         value = runCatching { container.live.nextStopName(v) }.getOrNull()
     }

@@ -37,6 +37,7 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 - **Chegada ao destino**: o tempo real costuma parar pouco antes da última estação. Passa a ficar gravada uma chegada estimada com o último atraso conhecido (só se o comboio foi visto até 30 min antes do destino), também para os 90 dias anteriores. Melhora as estações terminais (ex.: São Bento) e as probabilidades de transbordo nessas estações.
 - **Estação**: o separador "Serviços" passa a "Informações", com fotografia da Wikimedia Commons (autor e licença) e a pontualidade da estação nos últimos 7 dias. No quadro de partidas, "parte" é substituído por um ícone ↗.
 - **Mapa**: ao tocar numa estação aparecem só os próximos 4 comboios.
+- **Fertagus pela Infraestruturas de Portugal**: a API da LiveTagus passou a ser só para o site deles (e o README deles pede que não se use). O Supabase pede agora à IP, de 2 em 2 minutos, o estado de cada comboio da Fertagus em circulação e a app lê-o do Supabase (`fertagus_live`). A IP só diz se o comboio já passou em cada estação; a hora de passagem é a do primeiro pedido em que aparece passada (precisão de cerca de 1 min). Comboios sem dados recentes aparecem pelo horário, a cinzento, "sem tempo real". A composição e os números dos comboios vêm dos ficheiros públicos do projeto LiveTagus no GitHub (MIT).
 - **Aba Pontualidade**: gráfico "Dia a dia", com um ponto por dia.
 - **Partilhar um comboio**: o texto de partilha da página do comboio traz um link "Segue em direto". Abre na app (se instalada) ou numa página web com um minimapa (traçado, estações e posição estimada do comboio), as paragens, as horas com atraso e a paragem seguinte, atualizada a cada 30 segundos. Nas viagens partilhadas, o minimapa mostra a posição que a app do viajante envia.
 - **Pesquisa do Início**: Favoritos (comboios e estações) logo abaixo de Recentes.
@@ -47,7 +48,7 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 
 0. Se copiaste o zip por cima do projeto, apaga `app/src/main/java/pt/carril/app/ui/station/StationsScreen.kt` (já não existe na 1.14 e impede o build).
 
-1. **Supabase → SQL Editor**: corre, por esta ordem, `supabase/09_pontualidade.sql`, `supabase/10_fotos.sql`, `supabase/11_partilha.sql`, `supabase/12_chegadas_partilha.sql` (refaz os resumos dos 90 dias e agenda `carril-chegadas`, 04:20 UTC) e `supabase/13_minimapa.sql` (coordenadas e traçado para o minimapa dos links). O primeiro preenche os resumos dos últimos 90 dias (pode demorar um ou dois minutos) e agenda o resumo noturno (`carril-pontualidade`, 04:45 UTC). O terceiro agenda a limpeza das partilhas (`carril-partilhas`).
+1. **Supabase → SQL Editor**: corre, por esta ordem, `supabase/09_pontualidade.sql`, `supabase/10_fotos.sql`, `supabase/11_partilha.sql`, `supabase/12_chegadas_partilha.sql` (refaz os resumos dos 90 dias e agenda `carril-chegadas`, 04:20 UTC) e `supabase/13_minimapa.sql` (coordenadas e traçado para o minimapa dos links) e `supabase/14_fertagus_ip.sql` (Fertagus pela IP; desliga o pedido à LiveTagus). O primeiro preenche os resumos dos últimos 90 dias (pode demorar um ou dois minutos) e agenda o resumo noturno (`carril-pontualidade`, 04:45 UTC). O terceiro agenda a limpeza das partilhas (`carril-partilhas`).
 2. **GitHub → Actions → "Fotos das estações" → Run workflow** uma vez. Depois corre sozinha aos domingos. Se uma estação ficar com a foto errada, indica o ficheiro certo em `tools/station_photos_overrides.csv` (`codigo,ficheiro`).
 3. **Página das partilhas**: em `docs/v/config.js` coloca o mesmo `SUPABASE_URL` e a mesma chave **anon** de `local.properties` (nunca a service_role). A página fica em `https://jojoferr666.github.io/CarrilPT-Android/v/` com o GitHub Pages ligado à pasta `docs`.
 4. **Abrir o link diretamente na app (opcional)**: o Android só abre o link na app sem perguntar se existir `https://jojoferr666.github.io/.well-known/assetlinks.json`. Esse ficheiro tem de estar no repositório `jojoferr666.github.io` (o site raiz, não o deste projeto) e precisa da impressão digital SHA-256 do certificado com que assinas a app (Android Studio → Gradle → `signingReport`, ou Play Console → Integridade da app). Sem ele o link abre a página web, que funciona na mesma.
@@ -497,15 +498,16 @@ app/src/main/java/pt/carril/app/
 | Mapa | OpenFreeMap (camada `transportation` do OpenMapTiles) | As linhas ferroviárias vêm dos dados do OpenStreetMap. |
 | trainstatus.pt | página inicial e `train/{n}?date=` (HTML) | **Não existe API pública.** As ocorrências e a unidade indicada de cada comboio são lidas das páginas públicas (cache de 15 min). |
 | IP — estações | `servicos.infraestruturasdeportugal.pt/negocios-e-servicos/estacoes/getServicos/{nodeId}` | Equipamentos e serviços de cada estação (o mesmo pedido da página "Estações" da IP). |
-| LiveTagus | `api.livetagus.pt/fertagus`, `/mapa`; `livetagus.pt/json/fertagus_sentido_*.json` | Tempo real e números dos comboios da Fertagus. A chave `x-api-key` é a pública usada pela página do LiveTagus — pede autorização ao autor antes de publicar. |
+| IP — comboio | `infraestruturasdeportugal.pt/negocios-e-servicos/horarios-ncombio/{n}/{data}` | Estado de cada comboio da Fertagus em circulação, pedido pelo Supabase de 2 em 2 minutos (`14_fertagus_ip.sql`); a app lê-o do Supabase (`fertagus_live`). |
+| LiveTagus (GitHub, MIT) | `raw.githubusercontent.com/simonsays16/livetagus/main/WebApp/json/…` | Números, composição e ocupação prevista dos comboios da Fertagus (ficheiros públicos do projeto). O servidor da LiveTagus (`api.livetagus.pt`) **não** é usado: é só para o site deles. |
 | Fertagus | `fertagus.pt/GTFSTMLzip/Fertagus_GTFS.zip` | Horários (GTFS oficial), carregados diariamente no Supabase. |
 
 - O **contribuidor** escreve no Supabase do projeto (`03_contribuidor.sql`); nada é enviado ao trainstatus.pt.
 - Comboios de **mercadorias** só aparecem se a IP os devolver no quadro da estação.
-- O tempo real cobre a **CP** (comboios.live) e a **Fertagus** (LiveTagus).
+- O tempo real cobre a **CP** (comboios.live) e a **Fertagus** (Infraestruturas de Portugal, recolhida pelo Supabase).
 - Os **cruzamentos** são uma estimativa: a app procura, em cada paragem, outros comboios na mesma estação a ±6 minutos (no horário da IP). Em via dupla aparecem cruzamentos que não obrigam a esperar.
 - O **histórico de unidades** só inclui o que a app viu (desde que foi instalada) e as contribuições. O histórico completo do trainstatus.pt não é público.
-- **Pede autorização** aos autores do trainstatus.pt, do comboios.live e do LiveTagus antes de publicar a app numa loja.
+- **Pede autorização** aos autores do trainstatus.pt e do comboios.live antes de publicar a app numa loja. Da LiveTagus só se usam ficheiros do repositório público (licença MIT, com crédito no "Sobre").
 
 ### Rede ferroviária (OpenStreetMap)
 

@@ -283,12 +283,12 @@ fun SettingsScreen(nav: AppNav) {
                 Spacer(Modifier.height(16.dp))
                 SwitchRow(
                     "Incluir Fertagus",
-                    "Mostra também os comboios da Fertagus (dados do LiveTagus; posição real quando disponível, senão estimada).",
+                    "Mostra também os comboios da Fertagus (dados da Infraestruturas de Portugal; posição estimada pelo horário e pelo atraso).",
                     settings.includeFertagus,
                 ) { v -> store.setIncludeFertagus(v); container.live.refresh() }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS da CP e da Fertagus, suprimidos do dia e fiabilidade (CP, Fertagus e internacionais). Tempo real: comboios.live (CP) e LiveTagus (Fertagus)."
+                    if (container.timetable.enabled) "Base de dados (Supabase): ligada — horários GTFS da CP e da Fertagus, suprimidos do dia e fiabilidade (CP, Fertagus e internacionais). Tempo real: comboios.live (CP) e Infraestruturas de Portugal (Fertagus, recolhida pelo Supabase)."
                     else "Base de dados (Supabase): não configurada — vê o README para a ligar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -546,7 +546,7 @@ fun AboutScreen(nav: AppNav) {
             RowDivider()
             ListRow("comboios.live", subtitle = "Posição, velocidade e ocupação dos comboios da CP", onClick = { openUrl(context, Config.COMBOIOS_LIVE_URL) })
             RowDivider()
-            ListRow("LiveTagus", subtitle = "Fertagus em tempo real: posição, atrasos, composição e ocupação prevista", onClick = { openUrl(context, "https://livetagus.pt") })
+            ListRow("LiveTagus (código aberto, MIT)", subtitle = "Números, composição e ocupação prevista dos comboios da Fertagus, e a forma de seguir a Fertagus na IP", onClick = { openUrl(context, "https://github.com/simonsays16/livetagus") })
             RowDivider()
             ListRow("trainstatus.pt", subtitle = "Ocorrências e unidades indicadas pela comunidade (arquivadas pela CarrilPT)", onClick = { openUrl(context, Config.TRAINSTATUS_URL) })
             RowDivider()
@@ -597,7 +597,7 @@ fun PrivacyScreen(nav: AppNav) {
         Heading("Pedidos à internet")
         Paragraph(
             "Para mostrar a informação, a app faz pedidos diretos a: infraestruturasdeportugal.pt (horários e alertas), " +
-                "comboios.live (tempo real da CP), livetagus.pt (Fertagus), trainstatus.pt, cp.pt (avisos), " +
+                "comboios.live (tempo real da CP), raw.githubusercontent.com (composição da Fertagus), trainstatus.pt, cp.pt (avisos), " +
                 "overpass-api.de e overpass.kumi.systems (rede ferroviária do OpenStreetMap), tiles.openfreemap.org (mapa) " +
                 "e à base de dados Supabase do projeto. Como qualquer site, estes serviços recebem o teu endereço IP e podem " +
                 "registá-lo segundo as suas próprias regras. A app não envia o teu nome, email nem localização."

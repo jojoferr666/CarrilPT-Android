@@ -378,7 +378,7 @@ private fun SheetLabel(text: String) {
 
 // ---------- Tempo real (partilhado) ----------
 
-/** Tempo real dos comboios (só pede ao comboios.live/LiveTagus enquanto o ecrã está aberto). */
+/** Tempo real dos comboios (só pede ao comboios.live e ao Supabase enquanto o ecrã está aberto). */
 class LiveLookup(private val vehicles: List<pt.carril.app.data.model.LiveVehicle>, private val cancelled: Set<Int>, val active: Boolean) {
     fun of(leg: Leg): LegLive? = if (!active) null else legLive(leg, vehicles, cancelled)
     fun all(j: Journey): List<LegLive>? = if (!active) null else j.legs.map { legLive(it, vehicles, cancelled) }

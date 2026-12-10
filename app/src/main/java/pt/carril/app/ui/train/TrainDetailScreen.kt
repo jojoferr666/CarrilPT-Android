@@ -851,7 +851,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
             if (liveVehicle != null) {
                 item {
                     SectionHeader("Em tempo real", caption = liveState.updatedAt?.let {
-                        "Atualizado ${TimeUtils.relative(it)} · " + if (liveVehicle.agencyId.equals("FT", true)) "Fertagus · LiveTagus" else "CP · comboios.live"
+                        "Atualizado ${TimeUtils.relative(it)} · " + if (liveVehicle.agencyId.equals("FT", true)) "Fertagus · IP" + (if (liveVehicle.delaySeconds == null) " · sem tempo real (pelo horário)" else "") else "CP · comboios.live"
                     })
                     val split = remember(path, progress, liveVehicle.latitude, liveVehicle.longitude) {
                         runCatching { splitRoute(path, progress, liveVehicle) }.getOrNull()

@@ -125,7 +125,7 @@ class RailRepository(
             catch (e: Throwable) { Result.failure(e) }
         }
         val g = gt.await()
-        // Fertagus: horas previstas e passagens do LiveTagus (só para o dia em circulação).
+        // Fertagus: horas previstas e passagens recolhidas na IP (só para o dia em circulação).
         val ft = live.ftTrains.value[number]?.takeIf { it.runDate == date }
         if (g == null || g.stops.size < 2) {
             val ipSched = ipRes.await()
@@ -153,7 +153,7 @@ class RailRepository(
     /** Última versão vista do horário (mostrada logo ao abrir, enquanto se atualiza). */
     fun cachedTrain(number: Int, date: LocalDate): TrainSchedule? = synchronized(trainCache) { trainCache[number to date] }
 
-    /** Passagens e horas previstas do LiveTagus nas paragens de um horário da Fertagus. */
+    /** Passagens e horas previstas (IP, via Supabase) nas paragens de um horário da Fertagus. */
     private fun applyLiveTagus(s: TrainSchedule, ft: LtTrain): TrainSchedule = s.copy(
         situation = ft.situation ?: s.situation,
         stops = s.stops.map { st ->

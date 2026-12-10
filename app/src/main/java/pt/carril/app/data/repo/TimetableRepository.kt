@@ -212,6 +212,7 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
     suspend fun punctualityTrend() = if (!enabled) emptyList() else api.punctualityTrend()
     suspend fun punctualityByHour(days: Int) = if (!enabled) emptyList() else api.punctualityByHour(days)
     suspend fun punctualityDaily(days: Int) = if (!enabled) emptyList() else api.punctualityDaily(days)
+    suspend fun fertagusLive(): String? = if (!enabled) null else api.fertagusLive()
     suspend fun punctualityByWeekday(days: Int) = if (!enabled) emptyList() else api.punctualityByWeekday(days)
     suspend fun stationRanking(days: Int = 7) = if (!enabled) emptyList() else api.stationRanking(days)
     suspend fun stationPunctuality(code: String) = if (!enabled) null else api.stationPunctuality(code)

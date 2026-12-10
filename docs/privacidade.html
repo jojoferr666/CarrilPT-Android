@@ -35,7 +35,7 @@ td,th{border-bottom:1px solid #dfe5e3;padding:8px 6px;text-align:left;vertical-a
 <tr><td>Supabase (base de dados do projeto)</td><td>Horários, pontualidade, unidades, ocorrências publicadas e viagens partilhadas</td></tr>
 <tr><td>infraestruturasdeportugal.pt</td><td>Horários, partidas e chegadas, alertas da rede</td></tr>
 <tr><td>comboios.live</td><td>Posição e atraso dos comboios da CP</td></tr>
-<tr><td>livetagus.pt</td><td>Tempo real da Fertagus</td></tr>
+<tr><td>raw.githubusercontent.com</td><td>Composição prevista dos comboios da Fertagus (ficheiros públicos do projeto LiveTagus)</td></tr>
 <tr><td>trainstatus.pt</td><td>Ocorrências e unidades públicas</td></tr>
 <tr><td>cp.pt</td><td>Avisos da CP</td></tr>
 <tr><td>github.com (e, em alternativa, overpass-api.de, overpass.kumi.systems e maps.mail.ru)</td><td>Rede ferroviária do OpenStreetMap (de tempos a tempos, para desenhar as linhas)</td></tr>
@@ -46,7 +46,7 @@ td,th{border-bottom:1px solid #dfe5e3;padding:8px 6px;text-align:left;vertical-a
 
 <h2>5. O que a base de dados da CarrilPT guarda</h2>
 <ul>
-<li><strong>Tempo real dos comboios</strong> (horas de passagem e atrasos por estação), recolhido automaticamente pelo servidor a partir do comboios.live e do LiveTagus. Não contém dados pessoais.</li>
+<li><strong>Tempo real dos comboios</strong> (horas de passagem e atrasos por estação), recolhido automaticamente pelo servidor a partir do comboios.live e da Infraestruturas de Portugal (Fertagus). Não contém dados pessoais.</li>
 <li><strong>Arquivo do trainstatus.pt</strong>: o que o site mostra sem login — a ocorrência em destaque (com o nome do autor, tal como aparece no site, e o dia) e a unidade indicada em cada comboio.</li>
 <li><strong>Viagens partilhadas em direto</strong> (só se tocares em “Partilhar em direto”): o comboio em que vais, as estações da viagem, a próxima paragem, o atraso, a chegada prevista e a posição do <em>comboio</em>. Não inclui o teu nome nem a localização do teu telemóvel. Quem tiver o link consegue ver; o link deixa de mostrar a viagem quando a paras ou uma hora depois da chegada. A página web dos links mostra um mapa do OpenFreeMap (carregado a partir de unpkg.com) e não usa cookies.</li>
 <li><strong>Fotografias das estações</strong>: vêm da Wikimedia Commons (via Wikidata), com o autor e a licença de cada foto.</li>
