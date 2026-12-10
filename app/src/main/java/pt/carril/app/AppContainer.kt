@@ -39,6 +39,10 @@ class AppContainer(val context: Context) {
     /** Posição estimada de mercadorias e serviço (sem GPS público). */
     val freight = pt.carril.app.data.repo.FreightEstimator(rail, live, railNetwork)
 
+    init {
+        live.railGraph = { railNetwork.graph.value }
+    }
+
     /** Descarrega o horário dos comboios das viagens guardadas que ainda não o têm (para abrir sem rede). */
     suspend fun prefetchOffline() {
         local.missingOffline().forEach { (n, d) ->

@@ -175,7 +175,7 @@ class LiveRepository(
         fun point(code: String): LatLon? = station(code)?.let { st ->
             if (st.latitude != null && st.longitude != null) LatLon(st.latitude, st.longitude) else null
         }
-        val ftList = FertagusApi.toVehicles(snap.first, snap.second, ::point).map { v ->
+        val ftList = FertagusApi.toVehicles(snap.first, snap.second, ::point, along = ::alongTrack).map { v ->
             v.copy(
                 origin = v.origin?.let { o -> o.copy(name = stationName(o.code) ?: o.name) },
                 destination = v.destination?.let { d -> d.copy(name = stationName(d.code) ?: d.name) },
@@ -202,6 +202,27 @@ class LiveRepository(
         val i = stops.indexOfFirst { StationIds.same(it.code, last) }
         if (i < 0) return null
         return stops.getOrNull(i + 1)?.let { stationName(it.code) ?: it.name }
+    }
+
+    /** Rede ferroviária (OSM) para pôr a posição estimada em cima da via; ligada no AppContainer. */
+    var railGraph: () -> pt.carril.app.data.rail.RailGraph? = { null }
+    private val trackCache = HashMap<String, List<LatLon>>()
+
+    /** Ponto a [f] do caminho pela via entre [a] e [b] (guardado por par de estações); null se não houver rede. */
+    private fun alongTrack(a: LatLon, b: LatLon, f: Double): LatLon? {
+        val g = railGraph() ?: return null
+        val line = synchronized(trackCache) {
+            trackCache.getOrPut("${a.lat},${a.lon}|${b.lat},${b.lon}") {
+                val i = g.nearest(a, 500.0)
+                val j = g.nearest(b, 500.0)
+                val p = if (i != null && j != null) g.path(i, j, maxExpanded = 50_000) else null
+                val pts = p?.map { LatLon(g.lat[it], g.lon[it]) }.orEmpty()
+                val len = pts.zipWithNext { x, y -> RailGraph.distance(x.lat, x.lon, y.lat, y.lon) }.sum()
+                // Desvio grande demais (via errada ou rede incompleta): fica a linha reta.
+                if (pts.size < 2 || len > 3 * RailGraph.distance(a.lat, a.lon, b.lat, b.lon) + 500) emptyList() else pts
+            }
+        }
+        return if (line.size < 2) null else pt.carril.app.data.repo.FreightEstimator.pointAt(line, f)
     }
 
     /** Última posição e direção conhecidas de cada comboio, para calcular a direção quando a fonte não a dá. */

@@ -208,6 +208,8 @@ class FertagusApi(private val timetable: pt.carril.app.data.repo.TimetableReposi
             positions: Map<Int, LatLon>,
             stationPoint: (String) -> LatLon?,
             now: LocalDateTime = TimeUtils.now().toLocalDateTime(),
+            /** Ponto à fração f do caminho pela via entre duas estações (null = linha reta). */
+            along: (LatLon, LatLon, Double) -> LatLon? = { _, _, _ -> null },
         ): List<LiveVehicle> = trains.map { t ->
             val days = java.time.temporal.ChronoUnit.DAYS.between(t.runDate, now.toLocalDate()).toInt()
             val nowSec = now.toLocalTime().toSecondOfDay() + days * 86_400
@@ -251,7 +253,7 @@ class FertagusApi(private val timetable: pt.carril.app.data.repo.TimetableReposi
                 val tb = next?.let(::sec)
                 pos = if (b != null && ta != null && tb != null && tb > ta) {
                     val f = ((nowSec - ta).toDouble() / (tb - ta)).coerceIn(0.0, 1.0)
-                    LatLon(a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f)
+                    along(a, b, f) ?: LatLon(a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f)
                 } else a
             }
             LiveVehicle(
