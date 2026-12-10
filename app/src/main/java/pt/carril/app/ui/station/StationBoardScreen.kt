@@ -6,6 +6,9 @@ import kotlinx.coroutines.async
 import pt.carril.app.data.model.VehicleStatus
 import pt.carril.app.data.repo.GtfsBoard
 import androidx.compose.foundation.clickable
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StarBorder
@@ -277,8 +281,31 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     /** N.º de comboios de mercadorias e de serviço que passam aqui no dia (IP). */
     val freightDay: StateFlow<Pair<LocalDate, Load<Pair<Int, Int>>>?> = _freightDay.asStateFlow()
 
-    /** Dados da aba "Serviços" (pedidos só quando a aba é aberta). */
+    private val _photo = MutableStateFlow<Pair<pt.carril.app.data.remote.StationPhoto, androidx.compose.ui.graphics.ImageBitmap>?>(null)
+    /** Foto da estação (Wikimedia Commons) já descodificada; null = sem foto. */
+    val photo: StateFlow<Pair<pt.carril.app.data.remote.StationPhoto, androidx.compose.ui.graphics.ImageBitmap>?> = _photo.asStateFlow()
+    private val _punctuality = MutableStateFlow<Load<pt.carril.app.data.model.DelayCounts?>?>(null)
+    /** Pontualidade das partidas desta estação nos últimos 7 dias. */
+    val punctuality: StateFlow<Load<pt.carril.app.data.model.DelayCounts?>?> = _punctuality.asStateFlow()
+    private var photoRequested = false
+
+    /** Dados da aba "Informações" (pedidos só quando a aba é aberta). */
     fun loadServicesTab() {
+        if (!photoRequested) {
+            photoRequested = true
+            viewModelScope.launch {
+                _photo.value = runCatching {
+                    val p = c.timetable.stationPhoto(code) ?: return@runCatching null
+                    val bytes = pt.carril.app.data.remote.Http.bytes(p.thumbUrl.toHttpUrl())
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+                    p to bmp.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+        if (_punctuality.value == null || _punctuality.value is Load.Error) viewModelScope.launch {
+            _punctuality.value = Load.Loading
+            _punctuality.value = loadCatching { c.timetable.stationPunctuality(code) }
+        }
         val id = nodeId ?: return
         if (_facilities.value == null || _facilities.value is Load.Error) viewModelScope.launch {
             _facilities.value = Load.Loading
@@ -344,6 +371,8 @@ fun StationBoardScreen(nav: AppNav, code: String) {
     val hours by vm.hours.collectAsStateWithLifecycle()
     val liveByNumber by vm.liveByNumber.collectAsStateWithLifecycle()
     val services by vm.services.collectAsStateWithLifecycle()
+    val photo by vm.photo.collectAsStateWithLifecycle()
+    val punctuality by vm.punctuality.collectAsStateWithLifecycle()
     val platformOf = remember(services) { services.orEmpty().associate { it.train to it.platform } }
 
     // Separadores: Serviços, Partidas, Chegadas, Todos. Deslizar acompanha o dedo (como as abas principais).
@@ -381,10 +410,10 @@ fun StationBoardScreen(nav: AppNav, code: String) {
         },
     ) { padding ->
       Column(Modifier.fillMaxSize().padding(padding)) {
-        // "Serviços" primeiro, depois partidas, chegadas e ambos.
+        // "Informações" primeiro, depois partidas, chegadas e ambos.
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             val n = BoardDirection.entries.size + 1
-            val labels = listOf("Serviços") + BoardDirection.entries.map { it.label }
+            val labels = listOf("Informações") + BoardDirection.entries.map { it.label }
             labels.forEachIndexed { i, label ->
                 SegmentedButton(
                     selected = pager.targetPage == i,
@@ -398,6 +427,7 @@ fun StationBoardScreen(nav: AppNav, code: String) {
         val pageServices = page == 0
         val direction = if (pageServices) BoardDirection.DEPARTURES else BoardDirection.entries[page - 1]
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            if (pageServices) photo?.let { (p, bmp) -> item { StationPhotoCard(p, bmp) } }
             item {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Spacer(Modifier.height(12.dp))
@@ -435,6 +465,14 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     )
                 }
                 item { StationFacilitiesCard(facilities) }
+                item {
+                    // "Agora": comboios da próxima hora no quadro e quantos vêm atrasados.
+                    val now = (result as? Load.Ok)?.value?.board?.let { b ->
+                        val soon = (b.departures + b.arrivals).distinctBy { it.trainNumber }.filter { !it.passed && !it.suppressed }
+                        soon.size to soon.count { pt.carril.app.ui.theme.isDelayed((it.delayMinutes ?: 0) * 60) }
+                    }
+                    StationPunctualityCard(punctuality, now)
+                }
                 return@LazyColumn
             }
 
@@ -573,14 +611,25 @@ private fun BoardRow(
                 )
             }
             if (departsLater) {
-                Text(
-                    "parte ${delayMin?.takeIf { it > 0 && !e.suppressed }?.let { TimeUtils.plusMinutes(e.time, it) } ?: e.time}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
-                    maxLines = 1,
-                )
+                // Ícone em vez da palavra "parte": mais curto, deixa espaço para a coluna da direita.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.NorthEast,
+                        contentDescription = "parte às",
+                        modifier = Modifier.size(12.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        delayMin?.takeIf { it > 0 && !e.suppressed }?.let { TimeUtils.plusMinutes(e.time, it) } ?: e.time,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+                        maxLines = 1,
+                    )
+                }
             }
         }
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ServiceBadge(e.category)
@@ -638,6 +687,73 @@ private fun BoardRow(
 
 /** Serviços da estação no dia: categorias, linhas, destinos e primeiro/último comboio. */
 @OptIn(ExperimentalLayoutApi::class)
+/** Foto da estação, com a legenda que a licença obriga (autor · licença · Wikimedia Commons). */
+@Composable
+private fun StationPhotoCard(p: pt.carril.app.data.remote.StationPhoto, bmp: androidx.compose.ui.graphics.ImageBitmap) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp)) {
+        androidx.compose.foundation.Image(
+            bmp,
+            contentDescription = "Fotografia da estação",
+            modifier = Modifier.fillMaxWidth().height(180.dp).clip(MaterialTheme.shapes.medium),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        )
+        Text(
+            listOfNotNull("Foto: ${p.author ?: "autor desconhecido"}", p.license, "Wikimedia Commons").joinToString(" · "),
+            modifier = Modifier.padding(top = 4.dp).clickable { pt.carril.app.ui.more.openUrl(context, p.pageUrl) },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+        )
+    }
+}
+
+/** Pontualidade das partidas da estação (7 dias), como no Radar de Trenes, e a próxima hora. */
+@Composable
+private fun StationPunctualityCard(state: Load<pt.carril.app.data.model.DelayCounts?>?, now: Pair<Int, Int>?) {
+    Column(Modifier.padding(horizontal = 16.dp).padding(top = 16.dp)) {
+        pt.carril.app.ui.components.SectionHeader("Pontualidade", caption = "Partidas nos últimos 7 dias · até 5 min = a horas")
+        pt.carril.app.ui.components.FlatCard(Modifier.fillMaxWidth()) {
+            if (now != null && now.first > 0) {
+                Text(
+                    "Agora: ${now.first} comboio(s) no quadro" + if (now.second > 0) ", ${now.second} com atraso" else ", nenhum com atraso",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+            when (state) {
+                null, is Load.Loading -> Text("A calcular…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is Load.Error -> Text(state.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is Load.Ok -> {
+                    val d = state.value
+                    if (d == null) {
+                        Text("Ainda sem partidas registadas nesta estação.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        val pct = d.onTimePct
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                pct?.let { "%.0f %%".format(it) } ?: "—",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = pt.carril.app.ui.components.pctColor(pct, MaterialTheme.colorScheme.onSurface),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "de ${d.total} partidas a horas · média ${pt.carril.app.ui.components.delayMinutesLabel(d.avgDelay)}" +
+                                    (d.maxDelay?.let { " · pior +${it / 60} min" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        pt.carril.app.ui.components.DelayDistribution(d)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun StationServicesCard(list: List<StationService>, dayLabel: String, freight: Load<Pair<Int, Int>>?) {
     val byCat = list.groupBy { it.category }.toList().sortedBy { it.first.ordinal }

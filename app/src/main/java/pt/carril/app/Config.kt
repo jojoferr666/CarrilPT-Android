@@ -18,6 +18,9 @@ object Config {
     const val PRIVACY_URL = "https://jojoferr666.github.io/CarrilPT-Android/privacidade.html"
     const val TERMS_URL = "https://jojoferr666.github.io/CarrilPT-Android/termos.html"
 
+    /** Página para ver uma viagem partilhada em direto (docs/v/ no GitHub Pages). */
+    const val SHARE_URL = "https://jojoferr666.github.io/CarrilPT-Android/v/"
+
     const val TRAINSTATUS_URL = "https://trainstatus.pt"
     const val TRAINSTATUS_DONATE_URL = "https://trainstatus.pt/donate"
     const val COMBOIOS_LIVE_URL = "https://comboios.live"

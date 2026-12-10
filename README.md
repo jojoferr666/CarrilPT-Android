@@ -28,6 +28,24 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.14
+
+- **Pontualidade** é uma aba principal (Início · Pontualidade · Mapa · Viagens · Mais) e substitui a aba Estações. Mostra a rede agora, histórico de 7/30/90 dias, pontualidade por serviço, por hora prevista e por dia da semana, e as estações com mais atrasos. A "Fiabilidade" sai do menu Mais e fica acessível a partir desta aba.
+- **Regra única de atraso**: a horas até 5 min, moderado 6–15 (amarelo), elevado 16–30 (laranja), severo mais de 30 (vermelho). O mapa distingue os 4 níveis e a legenda foi atualizada. As métricas no Supabase usam a mesma regra.
+- **Comboio**: cartão de pontualidade dos últimos 30 dias (percentagem a horas, média, mediana, pior atraso, suprimidos, barras por dia e distribuição).
+- **Estação**: o separador "Serviços" passa a "Informações", com fotografia da Wikimedia Commons (autor e licença) e a pontualidade da estação nos últimos 7 dias. No quadro de partidas, "parte" é substituído por um ícone ↗.
+- **Mapa**: ao tocar numa estação aparecem só os próximos 4 comboios.
+- **Pesquisa do Início**: Favoritos (comboios e estações) logo abaixo de Recentes.
+- **Viagens**: probabilidade de chegar a horas ao destino e de apanhar cada transbordo, a partir dos últimos 90 dias.
+- **A minha viagem → Partilhar em direto**: cria um link que mostra o comboio, a próxima paragem, o atraso e a chegada prevista. Quem tiver a app abre-o na app; os outros veem uma página web. A partilha termina quando a paras ou uma hora depois da chegada. Não envia a localização do telemóvel, só a do comboio.
+
+#### O que tens de fazer para a 1.14
+
+1. **Supabase → SQL Editor**: corre, por esta ordem, `supabase/09_pontualidade.sql`, `supabase/10_fotos.sql` e `supabase/11_partilha.sql`. O primeiro preenche os resumos dos últimos 90 dias (pode demorar um ou dois minutos) e agenda o resumo noturno (`carril-pontualidade`, 04:45 UTC). O terceiro agenda a limpeza das partilhas (`carril-partilhas`).
+2. **GitHub → Actions → "Fotos das estações" → Run workflow** uma vez. Depois corre sozinha aos domingos. Se uma estação ficar com a foto errada, indica o ficheiro certo em `tools/station_photos_overrides.csv` (`codigo,ficheiro`).
+3. **Página das partilhas**: em `docs/v/config.js` coloca o mesmo `SUPABASE_URL` e a mesma chave **anon** de `local.properties` (nunca a service_role). A página fica em `https://jojoferr666.github.io/CarrilPT-Android/v/` com o GitHub Pages ligado à pasta `docs`.
+4. **Abrir o link diretamente na app (opcional)**: o Android só abre o link na app sem perguntar se existir `https://jojoferr666.github.io/.well-known/assetlinks.json`. Esse ficheiro tem de estar no repositório `jojoferr666.github.io` (o site raiz, não o deste projeto) e precisa da impressão digital SHA-256 do certificado com que assinas a app (Android Studio → Gradle → `signingReport`, ou Play Console → Integridade da app). Sem ele o link abre a página web, que funciona na mesma.
+
 ### Novidades da versão 1.13.4
 
 - Rede ferroviária publicada no GitHub: a Action "Publicar rede ferroviária" pede-a ao Overpass uma vez por semana e guarda-a no release `rede`. A app descarrega esse ficheiro (~2 MB) e só recorre ao Overpass se falhar.

@@ -1,0 +1,23 @@
+name: Fotos das estações
+
+# Uma vez por semana (domingo, 05:20 UTC): fotos da Wikimedia Commons (via Wikidata) para a
+# aba "Informações" de cada estação. Também pode ser corrido à mão: Actions → "Fotos das estações" → Run workflow.
+on:
+  schedule:
+    - cron: "20 5 * * 0"
+  workflow_dispatch:
+
+jobs:
+  photos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install "psycopg[binary]>=3.2"
+      - name: Ligar estações às fotos e gravar
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: python tools/station_photos.py

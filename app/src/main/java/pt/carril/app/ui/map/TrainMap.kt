@@ -54,6 +54,9 @@ import pt.carril.app.data.model.ServiceCategory
 import pt.carril.app.data.model.VehicleStatus
 import pt.carril.app.ui.LocalDarkTheme
 import pt.carril.app.ui.theme.BigDelay
+import pt.carril.app.ui.theme.DelayLevel
+import pt.carril.app.ui.theme.delayLevel
+import pt.carril.app.ui.theme.delayLevelColor
 import pt.carril.app.ui.theme.Cancelled
 import pt.carril.app.ui.theme.OnTime
 import pt.carril.app.ui.theme.SmallDelay
@@ -393,19 +396,14 @@ private fun colorKey(v: LiveVehicle, mode: MarkerColorMode): String = when (mode
     MarkerColorMode.DELAY -> when {
         v.status == VehicleStatus.CANCELLED -> "D_UNKNOWN"
         v.delaySeconds == null -> "D_UNKNOWN"
-        v.delaySeconds < 300 -> "D_ONTIME"
-        v.delaySeconds < 900 -> "D_SMALL"
-        else -> "D_BIG"
+        else -> "D_" + delayLevel(v.delaySeconds)!!.name
     }
 }
 
 private fun markerPalette(): Map<String, Color> =
-    ServiceCategory.entries.associate { it.name to it.color } + mapOf(
-        "D_ONTIME" to OnTime, // no mapa, até 4 min fica a verde
-        "D_SMALL" to SmallDelay,
-        "D_BIG" to BigDelay,
-        "D_UNKNOWN" to Cancelled,
-    )
+    ServiceCategory.entries.associate { it.name to it.color } +
+        DelayLevel.entries.associate { "D_${it.name}" to delayLevelColor(it) } +
+        ("D_UNKNOWN" to Cancelled)
 
 private fun vehicleFeatures(vehicles: List<LiveVehicle>, mode: MarkerColorMode, positions: Map<String, LatLng>): FeatureCollection {
     val features = vehicles.filter { it.hasPosition && it.status != VehicleStatus.CANCELLED && it.status != VehicleStatus.COMPLETED }

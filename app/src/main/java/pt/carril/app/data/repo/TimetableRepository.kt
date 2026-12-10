@@ -207,6 +207,27 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
     suspend fun worst(days: Int = 30): List<WorstTrain> =
         if (!enabled) emptyList() else api.worstTrains(days)
 
+    // Pontualidade (1.14). Probabilidades em cache 1 dia: só mudam com o resumo noturno.
+    suspend fun punctualityByService(days: Int) = if (!enabled) emptyList() else api.punctualityByService(days)
+    suspend fun punctualityTrend() = if (!enabled) emptyList() else api.punctualityTrend()
+    suspend fun punctualityByHour(days: Int) = if (!enabled) emptyList() else api.punctualityByHour(days)
+    suspend fun punctualityByWeekday(days: Int) = if (!enabled) emptyList() else api.punctualityByWeekday(days)
+    suspend fun stationRanking(days: Int = 7) = if (!enabled) emptyList() else api.stationRanking(days)
+    suspend fun stationPunctuality(code: String) = if (!enabled) null else api.stationPunctuality(code)
+    suspend fun stationPhoto(code: String) = if (!enabled) null else api.stationPhoto(code)
+    suspend fun trainPunctuality(train: Int) = if (!enabled) null else api.trainPunctuality(train)
+
+    private val oddsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<java.time.LocalDate, pt.carril.app.data.model.Odds?>>()
+    private suspend fun cachedOdds(key: String, load: suspend () -> pt.carril.app.data.model.Odds?): pt.carril.app.data.model.Odds? {
+        if (!enabled) return null
+        val today = pt.carril.app.util.TimeUtils.today()
+        oddsCache[key]?.takeIf { it.first == today }?.let { return it.second }
+        return load().also { oddsCache[key] = today to it }
+    }
+    suspend fun arrivalOdds(train: Int, code: String) = cachedOdds("a$train@$code") { api.arrivalOdds(train, code) }
+    suspend fun transferOdds(trainA: Int, trainB: Int, code: String, plannedMin: Int, minTransfer: Int) =
+        cachedOdds("t$trainA>$trainB@$code/$plannedMin/$minTransfer") { api.transferOdds(trainA, trainB, code, plannedMin, minTransfer) }
+
     suspend fun reliabilityByRoute(days: Int): List<pt.carril.app.data.model.RouteReliability> =
         if (!enabled) emptyList() else api.reliabilityByRoute(days)
 

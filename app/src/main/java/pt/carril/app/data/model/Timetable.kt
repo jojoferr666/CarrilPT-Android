@@ -164,3 +164,48 @@ data class RtStopUpdate(
     val arrEpoch: Long?,
     val depEpoch: Long?,
 )
+
+// ---------- Pontualidade (1.14): regra única a horas / moderado / elevado / severo ----------
+
+/** Contagens pelas categorias da regra única, em paragens (comboio) ou partidas (estação). */
+@Immutable
+data class DelayCounts(
+    val total: Int,
+    val onTime: Int,
+    val moderate: Int,
+    val high: Int,
+    val severe: Int,
+    val avgDelay: Int?,
+    val maxDelay: Int?,
+) {
+    val onTimePct: Double? get() = if (total > 0) 100.0 * onTime / total else null
+}
+
+@Immutable
+data class ServicePunctuality(val category: ServiceCategory, val trains: Int, val departures: Int, val onTimePct: Double?, val avgDelay: Int?, val highPct: Double?)
+
+/** Últimos [windowDays] dias contra os [windowDays] anteriores. */
+@Immutable
+data class PunctualityTrend(val windowDays: Int, val curPct: Double?, val curAvg: Int?, val prevPct: Double?, val prevAvg: Int?)
+
+@Immutable
+data class HourPunctuality(val hour: Int, val departures: Int, val onTimePct: Double?, val avgDelay: Int?)
+
+@Immutable
+data class WeekdayPunctuality(val dow: Int, val days: Int, val departures: Int, val onTimePct: Double?, val avgDelay: Int?)
+
+@Immutable
+data class StationRank(val code: String, val name: String, val departures: Int, val onTimePct: Double?, val avgDelay: Int?, val maxDelay: Int?)
+
+@Immutable
+data class DayDelay(val date: String, val avgDelay: Int?, val stops: Int)
+
+@Immutable
+data class TrainPunctuality(val trips: Int, val counts: DelayCounts, val medianDelay: Int?, val cancelledDays: Int, val days: List<DayDelay>)
+
+/** Probabilidade a partir do histórico: dias observados, dias que correram bem, dias suprimidos. */
+@Immutable
+data class Odds(val observed: Int, val ok: Int, val cancelled: Int) {
+    val total: Int get() = observed + cancelled
+    val pct: Double? get() = if (total > 0) 100.0 * ok / total else null
+}

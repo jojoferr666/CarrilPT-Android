@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.combinedClickable
@@ -306,6 +307,14 @@ fun MyTripScreen(nav: AppNav) {
                 }
                 Spacer(Modifier.height(10.dp))
                 GpsLine(l.gps)
+                // Próximo transbordo: como correu nos últimos 90 dias.
+                l.trip.legs.getOrNull(l.legIndex + 1)?.let { nextLeg ->
+                    pt.carril.app.ui.journey.OddsText(
+                        pt.carril.app.ui.journey.rememberTransferOdds(l.leg, nextLeg, pt.carril.app.ui.LocalSettings.current.minTransferMin),
+                        "Transbordo em ${l.leg.stops.last().name} correu bem",
+                        Modifier.padding(top = 6.dp),
+                    )
+                }
                 l.risk?.let { r ->
                     Spacer(Modifier.height(10.dp))
                     Surface(color = SmallDelay.copy(alpha = 0.16f), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -345,6 +354,8 @@ fun MyTripScreen(nav: AppNav) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                ShareLiveButtons(l)
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { confirmEnd = true }, modifier = Modifier.fillMaxWidth()) { Text("Parar viagem") }
             }
         }
@@ -356,6 +367,53 @@ fun MyTripScreen(nav: AppNav) {
         confirmButton = { TextButton(onClick = { confirmEnd = false; MyTripState.stop(context); nav.back() }) { Text("Parar") } },
         dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Continuar") } },
     )
+}
+
+/** Partilhar a viagem em direto: link que abre no browser (iPhone, PC…) ou na app. */
+@Composable
+private fun ShareLiveButtons(l: MyTripLive) {
+    val context = LocalContext.current
+    val c = LocalAppContainer.current
+    val scope = rememberCoroutineScope()
+    val active by pt.carril.app.follow.TripShare.active.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { pt.carril.app.follow.TripShare.active(context) }
+    var busy by remember { mutableStateOf(false) }
+    fun send(link: String) {
+        val text = "Segue a minha viagem em direto (até ${l.destName}): $link"
+        context.startActivity(
+            android.content.Intent.createChooser(
+                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text),
+                "Partilhar viagem",
+            ),
+        )
+    }
+    val a = active
+    if (a == null) {
+        OutlinedButton(
+            onClick = {
+                busy = true
+                scope.launch {
+                    val link = pt.carril.app.follow.TripShare.start(context, c, l)
+                    busy = false
+                    if (link != null) send(link)
+                    else android.widget.Toast.makeText(context, "Não foi possível partilhar. Verifica a ligação.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (busy) "A preparar o link…" else "Partilhar em direto") }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { send(a.link) }, modifier = Modifier.weight(1f)) { Text("Enviar link") }
+            OutlinedButton(onClick = { pt.carril.app.follow.TripShare.stop(context, c) }, modifier = Modifier.weight(1f)) { Text("Parar partilha") }
+        }
+        Text(
+            "A partilha termina sozinha uma hora depois da chegada. Mostra o comboio, não a tua localização.",
+            Modifier.padding(top = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable

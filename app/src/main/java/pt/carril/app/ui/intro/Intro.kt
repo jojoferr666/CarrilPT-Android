@@ -227,10 +227,10 @@ private data class Step(val tab: Int, val target: String?, val title: String, va
 private val steps = listOf(
     Step(0, "home_search", "Pesquisa", "Procura um comboio pelo número, uma estação, ou escolhe Percurso para ver as viagens entre duas estações, com transbordos."),
     Step(0, "home_network", "Agora na rede", "Comboios a circular, atrasados e suprimidos, atualizados a cada poucos segundos. Toca num número para ver a lista."),
-    Step(1, "nav_1", "Estações", "Partidas, chegadas e serviços de cada estação, com a hora atualizada e a vista de painel."),
+    Step(1, "nav_1", "Pontualidade", "Atrasos agora na rede e o histórico: por serviço, hora, dia da semana, estação e percurso."),
     Step(2, "nav_2", "Mapa", "Todos os comboios ao vivo. Toca num comboio para ver o percurso e o atraso; usa os filtros por tipo."),
     Step(3, "nav_3", "Viagens", "As viagens que guardaste e a que estás a seguir, com o estado dos transbordos."),
-    Step(4, "nav_4", "Mais", "Favoritos, fiabilidade por rota, ocorrências, material circulante e definições."),
+    Step(4, "nav_4", "Mais", "Favoritos, ocorrências, material circulante e definições."),
     Step(0, null, "Seguir um comboio", "Na página de um comboio, toca no sino: recebes notificações em cada estação e quando o atraso aumenta."),
 )
 

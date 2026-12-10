@@ -14,12 +14,12 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,14 +48,13 @@ import kotlinx.coroutines.launch
 import pt.carril.app.ui.home.HomeScreen
 import pt.carril.app.ui.map.LiveMapScreen
 import pt.carril.app.ui.more.MoreScreen
-import pt.carril.app.ui.station.StationsScreen
 import kotlin.math.abs
 
 private data class TabItem(val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
 private val tabItems = listOf(
     TabItem("Início", Icons.Outlined.Home, Icons.Filled.Home),
-    TabItem("Estações", Icons.Outlined.Place, Icons.Filled.Place),
+    TabItem("Pontualidade", Icons.Outlined.Insights, Icons.Filled.Insights),
     TabItem("Mapa", Icons.Outlined.Map, Icons.Filled.Map),
     TabItem("Viagens", Icons.Outlined.BookmarkBorder, Icons.Filled.Bookmark),
     TabItem("Mais", Icons.Outlined.Menu, Icons.Filled.Menu),
@@ -64,7 +63,7 @@ private val tabItems = listOf(
 private const val MAP_PAGE = Tabs.MAP
 
 /**
- * Ecrã principal: Início, Estações, Mapa, Viagens e Mais lado a lado, com deslize lateral.
+ * Ecrã principal: Início, Pontualidade, Mapa, Viagens e Mais lado a lado, com deslize lateral.
  * No Mapa o deslize do conteúdo fica desligado (para mexer no mapa); aí troca-se de
  * separador deslizando sobre a barra de baixo, que também funciona em todos os outros.
  */
@@ -157,7 +156,7 @@ fun MainPagerScreen(nav: AppNav) {
         ) { page ->
             when (page) {
                 Tabs.HOME -> HomeScreen(nav)
-                Tabs.STATIONS -> StationsScreen(nav)
+                Tabs.PUNCTUALITY -> pt.carril.app.ui.lists.PunctualityScreen(nav)
                 Tabs.MAP -> LiveMapScreen(
                     nav,
                     initialTrain = mapTrain,

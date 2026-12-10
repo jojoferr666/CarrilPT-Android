@@ -90,7 +90,11 @@ class MainActivity : ComponentActivity() {
         val train = intent.getIntExtra(EXTRA_OPEN_TRAIN, -1)
         val station = intent.getStringExtra(EXTRA_OPEN_STATION)
         val mapTrain = intent.getIntExtra(EXTRA_OPEN_TRAIN_ON_MAP, -1)
+        // Link de uma viagem partilhada em direto (…/CarrilPT-Android/v/?id=…): abre o ecrã na app.
+        val sharedId = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.host == "jojoferr666.github.io" && it.path.orEmpty().startsWith("/CarrilPT-Android/v") }
+            ?.getQueryParameter("id")?.takeIf { Regex("^[A-Za-z0-9]{8,32}$").matches(it) }
         val route = when {
+            sharedId != null -> Routes.shared(sharedId)
             // Só ecrãs de viagem guardada (as notificações do seguimento): outra app não pode abrir ecrãs arbitrários.
             intent.getStringExtra(EXTRA_OPEN_ROUTE)?.takeIf { isAllowedRoute(it) } != null -> intent.getStringExtra(EXTRA_OPEN_ROUTE)
             intent.getBooleanExtra(EXTRA_OPEN_MAP, false) -> Routes.map(mapTrain.takeIf { it > 0 })
@@ -104,6 +108,7 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(EXTRA_OPEN_MAP)
         intent.removeExtra(EXTRA_OPEN_TRAIN_ON_MAP)
         intent.removeExtra(EXTRA_OPEN_ROUTE)
+        if (sharedId != null) intent.data = null // não voltar a abrir ao rodar o ecrã
     }
 
     companion object {

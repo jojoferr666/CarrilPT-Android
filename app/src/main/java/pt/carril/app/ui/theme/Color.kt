@@ -37,17 +37,56 @@ val SmallDelay = Color(0xFFB77B00)
 val BigDelay = Color(0xFFD93025)
 val Cancelled = Color(0xFF8A8F8D)
 
-/** Sem destaque (atraso de 0 a 4 min) onde é preciso uma cor concreta: mapa e widgets. */
+/** Sem destaque (a horas) onde é preciso uma cor concreta: widgets. */
 val NoDelay = Color(0xFF8A8F8D)
 
 /**
- * Cor de um atraso, igual em toda a app (o planeador tem as suas próprias regras):
- * 0–4 min sem destaque (null: usar a cor normal do texto), 5–14 min laranja, 15 min ou mais vermelho.
+ * Regra única de atrasos (1.14), em minutos como a app os mostra (+N min = segundos / 60):
+ * a horas 0–5, moderado 6–15, elevado 16–30, severo mais de 30. O planeador tem as suas cores.
  */
-fun delayTint(seconds: Int?): Color? = when {
-    seconds == null || seconds < 300 -> null
-    seconds < 900 -> SmallDelay
-    else -> BigDelay
+enum class DelayLevel(val label: String, val range: String) {
+    ON_TIME("A horas", "0–5 min"),
+    MODERATE("Atraso moderado", "6–15 min"),
+    HIGH("Atraso elevado", "16–30 min"),
+    SEVERE("Atraso severo", "mais de 30 min"),
+}
+
+fun delayLevel(seconds: Int?): DelayLevel? = seconds?.let {
+    val m = it / 60
+    when {
+        m <= 5 -> DelayLevel.ON_TIME
+        m <= 15 -> DelayLevel.MODERATE
+        m <= 30 -> DelayLevel.HIGH
+        else -> DelayLevel.SEVERE
+    }
+}
+
+/** Atrasado = fora do "a horas" (mais de 5 min). */
+fun isDelayed(seconds: Int?): Boolean = (delayLevel(seconds) ?: DelayLevel.ON_TIME) != DelayLevel.ON_TIME
+
+// Cores para texto: amarelo-escuro e laranja com contraste nos temas claro e escuro (≈4:1).
+val DelayModerate = Color(0xFF9C7500)
+val DelayHigh = Color(0xFFD35400)
+val DelaySevere = BigDelay
+
+// Cores vivas para marcadores do mapa e barras de gráficos.
+val MapDelayModerate = Color(0xFFF2C200)
+val MapDelayHigh = Color(0xFFF57C00)
+
+/** Cor do texto de um atraso (null = a horas: usar a cor normal do texto). */
+fun delayTint(seconds: Int?): Color? = when (delayLevel(seconds)) {
+    null, DelayLevel.ON_TIME -> null
+    DelayLevel.MODERATE -> DelayModerate
+    DelayLevel.HIGH -> DelayHigh
+    DelayLevel.SEVERE -> DelaySevere
+}
+
+/** Cor viva de cada categoria (mapa, gráficos, legendas). */
+fun delayLevelColor(level: DelayLevel): Color = when (level) {
+    DelayLevel.ON_TIME -> OnTime
+    DelayLevel.MODERATE -> MapDelayModerate
+    DelayLevel.HIGH -> MapDelayHigh
+    DelayLevel.SEVERE -> DelaySevere
 }
 
 // Serviços

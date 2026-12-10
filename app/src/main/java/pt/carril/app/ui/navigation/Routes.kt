@@ -11,7 +11,7 @@ data class TabRequest(val tab: Int, val train: Int?, val focus: Pair<Double, Dou
 /** Separadores do ecrã principal, pela ordem da barra. */
 object Tabs {
     const val HOME = 0
-    const val STATIONS = 1
+    const val PUNCTUALITY = 1
     const val MAP = 2
     const val TRIPS = 3
     const val MORE = 4
@@ -51,7 +51,6 @@ object Routes {
     const val MAIN = "main"
     const val HOME = "home"
     const val MAP = "map?train={train}"
-    const val STATIONS = "stations"
     const val MORE = "more"
 
     const val TRAIN = "train/{number}?date={date}"
@@ -60,6 +59,7 @@ object Routes {
     const val OCCURRENCES = "occurrences"
     const val ROLLING_STOCK = "rollingstock"
     const val UNIT = "unit/{unit}"
+    const val SHARED = "shared/{id}"
     const val FAVORITES = "favorites"
     const val SETTINGS = "settings"
     const val ABOUT = "about"
@@ -87,5 +87,6 @@ object Routes {
         "journeys?from=${Uri.encode(from)}&to=${Uri.encode(to)}&date=$date&time=${time ?: -1}"
     fun journey(key: String) = "journey?key=${Uri.encode(key)}"
     fun unit(unit: String) = "unit/${Uri.encode(unit)}"
+    fun shared(id: String) = "shared/$id"
     val topLevel = setOf(MAIN)
 }

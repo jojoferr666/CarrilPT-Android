@@ -394,6 +394,62 @@ fun rememberLive(enabled: Boolean): LiveLookup {
     return remember(live.vehicles, cancelled) { LiveLookup(live.vehicles, cancelled.orEmpty().map { it.train }.toSet(), true) }
 }
 
+// ---------- Probabilidades pelo histórico (últimos 90 dias, 09_pontualidade.sql) ----------
+
+/** Dias em que o último comboio chegou a horas (até 5 min) à estação de destino. */
+@Composable
+fun rememberArrivalOdds(leg: Leg): pt.carril.app.data.model.Odds? {
+    val c = LocalAppContainer.current
+    return androidx.compose.runtime.produceState<pt.carril.app.data.model.Odds?>(null, leg.train, leg.to.code) {
+        value = runCatching { c.timetable.arrivalOdds(leg.train, leg.to.code) }.getOrNull()
+    }.value
+}
+
+/** Dias em que o transbordo de [a] para [b] correu bem (só quando é na mesma estação). */
+@Composable
+fun rememberTransferOdds(a: Leg, b: Leg, minTransferMin: Int): pt.carril.app.data.model.Odds? =
+    rememberTransferOdds(a.train, a.to.code, a.arr, b.train, b.from.code, b.dep, minTransferMin)
+
+/** O mesmo, para uma viagem guardada ("A minha viagem"). */
+@Composable
+fun rememberTransferOdds(a: pt.carril.app.data.local.SavedLeg, b: pt.carril.app.data.local.SavedLeg, minTransferMin: Int): pt.carril.app.data.model.Odds? {
+    val arr = a.stops.last().let { it.arr ?: it.dep } ?: return null
+    val dep = b.stops.first().let { it.dep ?: it.arr } ?: return null
+    return rememberTransferOdds(a.train, a.stops.last().code, arr, b.train, b.stops.first().code, dep, minTransferMin)
+}
+
+@Composable
+private fun rememberTransferOdds(trainA: Int, codeA: String, arrA: Long, trainB: Int, codeB: String, depB: Long, minTransferMin: Int): pt.carril.app.data.model.Odds? {
+    val c = LocalAppContainer.current
+    val planned = ((depB - arrA) / 60).toInt()
+    return androidx.compose.runtime.produceState<pt.carril.app.data.model.Odds?>(null, trainA, trainB, codeA, planned, minTransferMin) {
+        value = if (codeA != codeB) null
+        else runCatching { c.timetable.transferOdds(trainA, trainB, codeA, planned, minTransferMin) }.getOrNull()
+    }.value
+}
+
+/** "Chegou a horas em 74 de 88 dias (84%)"; com menos de 10 dias, "poucos dados". */
+@Composable
+fun OddsText(odds: pt.carril.app.data.model.Odds?, label: String, modifier: Modifier = Modifier) {
+    val o = odds ?: return
+    if (o.total == 0) return
+    val pct = o.pct
+    val text: String
+    val color: Color
+    if (o.total < 10 || pct == null) {
+        text = "$label: poucos dados (${o.total} dias)"
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        text = "$label em ${o.ok} de ${o.total} dias (%.0f%%)".format(pct)
+        color = when {
+            pct >= 85 -> OnTime
+            pct >= 60 -> pt.carril.app.ui.theme.DelayHigh
+            else -> BigDelay
+        }
+    }
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = color)
+}
+
 // ---------- Cartão de uma viagem ----------
 
 @Composable
@@ -435,6 +491,12 @@ fun JourneyCard(j: Journey, live: LiveLookup?, minTransferMin: Int, note: String
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         lives?.let { StatusLine(j, it, tr) }
+        // Histórico: chegar a horas ao destino e cada transbordo.
+        Spacer(Modifier.height(4.dp))
+        OddsText(rememberArrivalOdds(j.legs.last()), "Chegou a horas")
+        j.legs.zipWithNext().forEach { (a, b) ->
+            OddsText(rememberTransferOdds(a, b, minTransferMin), "Transbordo em ${a.to.name} correu bem")
+        }
         note?.let {
             Spacer(Modifier.height(6.dp))
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -646,9 +708,13 @@ fun JourneyDetailScreen(nav: AppNav, key: String) {
                 item(key = "leg$i") { LegCard(leg, lives?.getOrNull(i), ref) { nav.train(leg.train, leg.serviceDate.toString()) } }
                 tr.getOrNull(i)?.let { t -> item(key = "tr$i") { TransferCard(t, leg, journey.legs[i + 1], lives != null, settings.minTransferMin) } }
             }
+            item(key = "odds") {
+                OddsText(rememberArrivalOdds(journey.legs.last()), "Chegou a horas ao destino", Modifier.padding(top = 8.dp))
+            }
             item {
                 Text(
                     "Transbordos calculados com o horário planeado e um mínimo de ${settings.minTransferMin} min (Mais › Definições › Percursos). " +
+                        "As percentagens vêm dos últimos 90 dias observados em tempo real. " +
                         "A CarrilPT não vende bilhetes nem garante ligações.",
                     Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodySmall,
@@ -810,6 +876,7 @@ private fun TransferCard(t: TransferInfo, a: Leg, b: Leg, withLive: Boolean, min
                 Text("Transbordo em ${t.station}", style = MaterialTheme.typography.titleSmall)
                 val plat = listOfNotNull(a.to.platform?.let { "da linha $it" }, b.from.platform?.let { "para a linha $it" }).joinToString(" ")
                 Text("${durationText(t.waitSec)} de espera" + (if (plat.isNotEmpty()) " · $plat" else ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OddsText(rememberTransferOdds(a, b, minTransferMin), "Correu bem", Modifier.padding(top = 4.dp))
                 if (withLive) {
                     val (text, color) = when (t.status) {
                         TransferStatus.OK -> "Ligação OK · sobram ${durationText(t.marginSec)}" to OnTime

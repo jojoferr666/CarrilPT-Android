@@ -164,7 +164,7 @@ fun TrainsListScreen(nav: AppNav, mode: TrainListMode) {
             TrainListMode.RUNNING -> day.filter { it.state == RowState.RUNNING }.sortedBy { it.train }
             TrainListMode.CANCELED -> day.filter { it.state == RowState.CANCELLED }.sortedBy { it.sortKey }
             TrainListMode.SPECIAL -> day.filter { it.live != null && isSpecial(it.live) }.sortedBy { it.train }
-            TrainListMode.DELAYED -> day.filter { it.state == RowState.RUNNING && (it.live?.delaySeconds ?: 0) > 300 }
+            TrainListMode.DELAYED -> day.filter { it.state == RowState.RUNNING && pt.carril.app.ui.theme.isDelayed(it.live?.delaySeconds) }
                 .sortedByDescending { it.live?.delaySeconds ?: 0 }
         }
     }

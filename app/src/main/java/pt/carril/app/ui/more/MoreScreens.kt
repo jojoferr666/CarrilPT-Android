@@ -121,8 +121,6 @@ fun MoreScreen(nav: AppNav) {
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Block, "Comboios suprimidos") { nav.trains(TrainListMode.CANCELED) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.Insights, "Fiabilidade", "Por serviço, por rota e comboios mais atrasados") { nav.go(Routes.RELIABILITY) }
-                RowDivider(56.dp)
                 MoreRow(Icons.Outlined.WarningAmber, "Ocorrências", "CarrilPT e trainstatus.pt, com dia e hora") { nav.go(Routes.OCCURRENCES) }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Campaign, "Avisos", "Constrangimentos da IP e avisos da CP") { nav.go(Routes.ALERTS) }
@@ -553,6 +551,8 @@ fun AboutScreen(nav: AppNav) {
             ListRow("trainstatus.pt", subtitle = "Ocorrências e unidades indicadas pela comunidade (arquivadas pela CarrilPT)", onClick = { openUrl(context, Config.TRAINSTATUS_URL) })
             RowDivider()
             ListRow("OpenStreetMap · OpenFreeMap", subtitle = "Mapa base e rede ferroviária (ODbL)", onClick = { openUrl(context, Config.OSM_COPYRIGHT_URL) })
+            RowDivider()
+            ListRow("Wikimedia Commons", subtitle = "Fotografias das estações (autor e licença em cada foto)", onClick = { openUrl(context, "https://commons.wikimedia.org") })
         }
         Heading("Como se calcula a fiabilidade")
         Paragraph(

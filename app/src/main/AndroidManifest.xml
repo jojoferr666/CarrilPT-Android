@@ -38,6 +38,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Viagem partilhada em direto: o link abre na app (se o Android confirmar o domínio). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="jojoferr666.github.io" android:pathPrefix="/CarrilPT-Android/v" />
+            </intent-filter>
         </activity>
 
         <activity

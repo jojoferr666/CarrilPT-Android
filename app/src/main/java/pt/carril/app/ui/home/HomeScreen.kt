@@ -149,13 +149,13 @@ fun HomeScreen(nav: AppNav) {
             // Total do dia (recolhido no Supabase); sem Supabase, só os que estão no feed agora.
             val dayTotal = cancelledToday?.let { list -> (list.map { it.train } + live.cancelled.map { it.trainNumber }).distinct().size }
             val cancelled = dayTotal ?: stats?.cancelled ?: 0
-            val delayed = live.vehicles.count { it.status.isRunning && it.hasPosition && (it.delaySeconds ?: 0) > 300 }
+            val delayed = live.vehicles.count { it.status.isRunning && it.hasPosition && pt.carril.app.ui.theme.isDelayed(it.delaySeconds) }
             val avg = stats?.avgDelaySeconds?.let { TimeUtils.formatDelaySeconds(it.toInt())?.removePrefix("+") ?: "0 min" } ?: "—"
             val max = stats?.maxRunningDelaySeconds?.let { if (it <= 0) "0 min" else TimeUtils.formatDelaySeconds(it)?.removePrefix("+") } ?: "—"
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatTile(if (loaded) running.toString() else "—", "Em circulação", Modifier.weight(1f), valueColor = MaterialTheme.colorScheme.primary, onClick = { nav.trains(TrainListMode.RUNNING) })
-                    StatTile(if (loaded) delayed.toString() else "—", "Atrasados > 5 min", Modifier.weight(1f), valueColor = if (delayed > 0) pt.carril.app.ui.theme.SmallDelay else MaterialTheme.colorScheme.onSurface, onClick = { nav.trains(TrainListMode.DELAYED) })
+                    StatTile(if (loaded) delayed.toString() else "—", "Atrasados > 5 min", Modifier.weight(1f), valueColor = if (delayed > 0) pt.carril.app.ui.theme.DelayModerate else MaterialTheme.colorScheme.onSurface, onClick = { nav.trains(TrainListMode.DELAYED) })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatTile(if (loaded) cancelled.toString() else "—", if (dayTotal != null) "Suprimidos hoje" else "Suprimidos agora", Modifier.weight(1f), valueColor = if (cancelled > 0) BigDelay else MaterialTheme.colorScheme.onSurface, onClick = { nav.trains(TrainListMode.CANCELED) })

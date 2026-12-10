@@ -59,7 +59,6 @@ import pt.carril.app.ui.more.MoreScreen
 import pt.carril.app.ui.more.PrivacyScreen
 import pt.carril.app.ui.more.SettingsScreen
 import pt.carril.app.ui.station.StationBoardScreen
-import pt.carril.app.ui.station.StationsScreen
 import pt.carril.app.ui.train.TrainDetailScreen
 
 /** Ações de navegação partilhadas pelos ecrãs. */
@@ -79,12 +78,11 @@ class AppNav(private val nav: NavHostController) {
         MainTabs.select(Tabs.MAP, null, lat to lon)
     }
 
-    /** Mostra um separador (Início, Estações, Mapa, Viagens, Mais) no ecrã principal deslizável. */
+    /** Mostra um separador (Início, Pontualidade, Mapa, Viagens, Mais) no ecrã principal deslizável. */
     @Suppress("UNUSED_PARAMETER")
     fun topLevel(route: String, restore: Boolean = true) {
         val tab = when {
             route.startsWith("map") -> Tabs.MAP
-            route == Routes.STATIONS -> Tabs.STATIONS
             route == Routes.MORE -> Tabs.MORE
             else -> Tabs.HOME
         }
@@ -150,6 +148,9 @@ fun CarrilNavHost() {
             composable(Routes.ROLLING_STOCK) { RollingStockScreen(nav) }
             composable(Routes.UNIT, arguments = listOf(navArgument("unit") { type = NavType.StringType })) { entry ->
                 UnitScreen(nav, unit = Uri.decode(entry.arguments?.getString("unit").orEmpty()))
+            }
+            composable(Routes.SHARED, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                pt.carril.app.ui.mytrip.SharedTripScreen(nav, id = entry.arguments?.getString("id").orEmpty())
             }
             composable(
                 Routes.JOURNEYS,

@@ -440,6 +440,8 @@ class MyTripService : Service() {
                 )
                 MyTripState.set(live)
                 ongoing(live)
+                // Partilha em direto (se estiver ligada): no máximo uma vez por minuto.
+                TripShare.push(this@MyTripService, c, live, v?.latitude, v?.longitude)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -497,6 +499,7 @@ class MyTripService : Service() {
             if (records.isNotEmpty()) (application as CarrilApp).container.appScope.launch { c.local.addTrips(records) }
         }
         trip = null
+        TripShare.stop(this, (application as CarrilApp).container)
         loop?.cancel()
         stopGps()
         wakeLock?.takeIf { it.isHeld }?.release()

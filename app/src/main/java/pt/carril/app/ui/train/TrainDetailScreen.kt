@@ -216,6 +216,9 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
     private val _reliability = MutableStateFlow<Pair<TrainReliability?, List<StationDelay>>?>(null)
     /** Fiabilidade nos últimos 30 dias (null = a carregar / sem Supabase). */
     val reliability: StateFlow<Pair<TrainReliability?, List<StationDelay>>?> = _reliability.asStateFlow()
+    private val _punctuality = MutableStateFlow<pt.carril.app.data.model.TrainPunctuality?>(null)
+    /** Pontualidade nas paragens, últimos 30 dias (cartão como no Radar de Trenes). */
+    val punctuality: StateFlow<pt.carril.app.data.model.TrainPunctuality?> = _punctuality.asStateFlow()
     private val _weekdays = MutableStateFlow<List<pt.carril.app.data.model.WeekdayReliability>>(emptyList())
     /** Pontualidade por dia da semana (últimos 90 dias). */
     val weekdays: StateFlow<List<pt.carril.app.data.model.WeekdayReliability>> = _weekdays.asStateFlow()
@@ -572,7 +575,9 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                     val r = async { runCatching { c.timetable.trainReliability(number) }.getOrNull() }
                     val s = async { runCatching { c.timetable.trainStationDelays(number) }.getOrDefault(emptyList()) }
                     val w = async { runCatching { c.timetable.trainWeekdays(number) }.getOrDefault(emptyList()) }
+                    val p = async { runCatching { c.timetable.trainPunctuality(number) }.getOrNull() }
                     _reliability.value = r.await() to s.await()
+                    _punctuality.value = p.await()
                     _weekdays.value = w.await()
                 }
             }
@@ -598,6 +603,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val crossings by vm.crossings.collectAsStateWithLifecycle()
     val gtfs by vm.gtfs.collectAsStateWithLifecycle()
     val reliability by vm.reliability.collectAsStateWithLifecycle()
+    val punctuality by vm.punctuality.collectAsStateWithLifecycle()
     val weekdays by vm.weekdays.collectAsStateWithLifecycle()
     val contribError by vm.contribError.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -1024,6 +1030,14 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 }
             }
 
+            // Pontualidade nas paragens (resumos noturnos no Supabase).
+            punctuality?.takeIf { category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS }?.let { p ->
+                item {
+                    SectionHeader("Pontualidade", caption = "${p.trips} viagens · 30 dias")
+                    PunctualityCard(p)
+                }
+            }
+
             // Fiabilidade (métricas recolhidas no Supabase)
             reliability?.takeIf { category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS }?.let { (rel, perStation) ->
                 item {
@@ -1205,10 +1219,10 @@ private fun situationColor(text: String?): Color? {
     val t = text?.lowercase() ?: return null
     return when {
         "suprim" in t -> BigDelay
-        // Mesmas cores do resto da app: 5–14 min laranja, 15+ vermelho.
+        // Regra única: até 5 min normal, 6–15 amarelo, 16–30 laranja, mais de 30 vermelho.
         "atras" in t -> {
             val min = Regex("""(\d+)\s*min""").find(t)?.groupValues?.get(1)?.toIntOrNull()
-            if (min == null) SmallDelay else delayTint(min * 60)
+            if (min == null) pt.carril.app.ui.theme.DelayModerate else delayTint(min * 60)
         }
         "segundo a ip" in t -> SmallDelay
         "realizado" in t || "hora" in t || "circula" in t -> OnTime
@@ -1747,7 +1761,7 @@ private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDela
             buildString {
                 append("${rel.daysObserved} dia(s) observado(s)")
                 if (rel.daysCancelled > 0) append(" · suprimido em ${rel.daysCancelled}")
-                rel.maxFinalDelay?.takeIf { it > 300 }?.let { append(" · pior: +${it / 60} min") }
+                rel.maxFinalDelay?.takeIf { pt.carril.app.ui.theme.isDelayed(it) }?.let { append(" · pior: +${it / 60} min") }
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1769,6 +1783,57 @@ private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDela
                 }
             }
         }
+    }
+}
+
+/** Cartão de pontualidade do comboio: %, média, mediana, pior, atraso por dia e distribuição. */
+@Composable
+private fun PunctualityCard(p: pt.carril.app.data.model.TrainPunctuality) {
+    FlatCard(Modifier.fillMaxWidth()) {
+        if (p.trips < 5) {
+            Text(
+                "Poucos dados: só ${p.trips} viagem(ns) registada(s) nos últimos 30 dias." +
+                    if (p.cancelledDays > 0) " Suprimido em ${p.cancelledDays} dia(s)." else "",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            return@FlatCard
+        }
+        val pct = p.counts.onTimePct
+        val color = pt.carril.app.ui.components.pctColor(pct, MaterialTheme.colorScheme.onSurface)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(pct?.let { "%.0f %%".format(it) } ?: "—", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, color = color)
+            Spacer(Modifier.width(12.dp))
+            Text("das paragens a horas (até 5 min)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val verdict = when {
+            pct == null -> null
+            pct >= 90 -> "Muito pontual"
+            pct >= 75 -> "Pontual"
+            pct >= 50 -> "Irregular"
+            else -> "Pouco pontual"
+        }
+        verdict?.let { Spacer(Modifier.height(6.dp)); Pill(it, color = color) }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricTile(pt.carril.app.ui.components.delayMinutesLabel(p.counts.avgDelay), "Atraso médio", Modifier.weight(1f))
+            MetricTile(pt.carril.app.ui.components.delayMinutesLabel(p.medianDelay), "Mediana", Modifier.weight(1f))
+            MetricTile(p.counts.maxDelay?.let { "+${it / 60} min" } ?: "—", "Pior atraso", Modifier.weight(1f))
+        }
+        if (p.cancelledDays > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text("Suprimido em ${p.cancelledDays} dia(s)", style = MaterialTheme.typography.bodySmall, color = pt.carril.app.ui.theme.BigDelay)
+        }
+        if (p.days.size >= 2) {
+            Spacer(Modifier.height(14.dp))
+            Text("Atraso médio por dia", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(8.dp))
+            pt.carril.app.ui.components.DayDelayBars(p.days)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Distribuição dos atrasos", style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(8.dp))
+        pt.carril.app.ui.components.DelayDistribution(p.counts)
     }
 }
 

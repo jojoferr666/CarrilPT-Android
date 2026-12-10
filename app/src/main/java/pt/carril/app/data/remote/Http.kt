@@ -40,6 +40,15 @@ object Http {
         }
 
     /** POST com corpo JSON (usado para as funções do Supabase). */
+    /** Conteúdo binário (ex.: miniatura de uma foto). */
+    suspend fun bytes(url: HttpUrl): ByteArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).get().build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} em ${url.host}")
+            response.body?.bytes() ?: throw IOException("Resposta vazia")
+        }
+    }
+
     suspend fun postJson(url: HttpUrl, json: String, headers: Map<String, String> = emptyMap()): String =
         withContext(Dispatchers.IO) {
             val request = Request.Builder()

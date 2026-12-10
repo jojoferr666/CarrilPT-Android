@@ -131,7 +131,7 @@ class MapViewModel(private val c: AppContainer) : ViewModel() {
         arrivalsJob?.cancel()
         _arrivals.value = Load.Loading
         arrivalsJob = viewModelScope.launch {
-            _arrivals.value = loadCatching { c.rail.liveArrivals(code).filter { !it.suppressed }.take(8) }
+            _arrivals.value = loadCatching { c.rail.liveArrivals(code).filter { !it.suppressed }.take(4) }
         }
     }
 
@@ -495,10 +495,12 @@ private fun DelayLegend() {
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LegendItem(pt.carril.app.ui.theme.OnTime, "até 4 min")
-            LegendItem(pt.carril.app.ui.theme.SmallDelay, "5–14 min")
-            LegendItem(pt.carril.app.ui.theme.BigDelay, "15+ min")
+        // Regra única de atrasos: a horas, moderado, elevado, severo (minutos de atraso).
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LegendItem(pt.carril.app.ui.theme.delayLevelColor(pt.carril.app.ui.theme.DelayLevel.ON_TIME), "0–5 min")
+            LegendItem(pt.carril.app.ui.theme.delayLevelColor(pt.carril.app.ui.theme.DelayLevel.MODERATE), "6–15")
+            LegendItem(pt.carril.app.ui.theme.delayLevelColor(pt.carril.app.ui.theme.DelayLevel.HIGH), "16–30")
+            LegendItem(pt.carril.app.ui.theme.delayLevelColor(pt.carril.app.ui.theme.DelayLevel.SEVERE), "+30")
             LegendItem(pt.carril.app.ui.theme.Cancelled, "s/ dados")
         }
     }

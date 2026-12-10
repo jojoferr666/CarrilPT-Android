@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Viagem em direto · CarrilPT</title>
+<style>
+  :root { --bg:#FAFAF9; --card:#FFFFFF; --text:#1A1E1D; --muted:#5B6361; --line:#E6E8E7; --brand:#0F766E;
+          --ok:#1E8E3E; --mod:#9C7500; --high:#D35400; --sev:#D93025; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111413; --card:#1A1E1D; --text:#ECEFEE; --muted:#A9B1AE; --line:#323836; --brand:#6FD3BF; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  .brand { color:var(--brand); font-weight:600; font-size:.9rem; letter-spacing:.01em; }
+  .label { color:var(--muted); font-size:.9rem; margin-top:1.25rem; }
+  h1 { font-size:1.9rem; line-height:1.15; margin:.15rem 0 .35rem; font-weight:600; }
+  .eta { font-size:1.15rem; }
+  .delay { font-weight:600; font-size:1.1rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:1rem 1.1rem; margin-top:1rem; }
+  .card p { margin:.2rem 0; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  ol { list-style:none; padding:0; margin:.5rem 0 0; }
+  li { padding:.55rem 0; border-top:1px solid var(--line); }
+  li:first-child { border-top:0; }
+  li.now strong::after { content:" · agora"; color:var(--brand); font-weight:600; }
+  .ended { color:var(--muted); font-weight:600; }
+  footer { margin-top:2rem; color:var(--muted); font-size:.8rem; }
+</style>
+<script src="config.js"></script>
+</head>
+<body>
+<main>
+  <div class="brand">CarrilPT · viagem em direto</div>
+  <div id="app"><p class="label">A abrir…</p></div>
+  <footer>Mostra o comboio, não a localização de quem partilhou. A página atualiza-se sozinha a cada 30 segundos.</footer>
+</main>
+<script>
+(function () {
+  const app = document.getElementById("app");
+  const id = new URLSearchParams(location.search).get("id") || "";
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  const clock = e => e ? new Date(e * 1000).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Lisbon" }) : "";
+  // Regra única da app: a horas até 5 min, moderado 6–15, elevado 16–30, severo mais de 30.
+  const delayColor = s => { const m = Math.floor((s || 0) / 60); return m <= 5 ? "var(--ok)" : m <= 15 ? "var(--mod)" : m <= 30 ? "var(--high)" : "var(--sev)"; };
+  const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? "agora mesmo" : m === 1 ? "há 1 minuto" : "há " + m + " minutos"; };
+  const message = (title, text) => { app.innerHTML = '<h1>' + esc(title) + '</h1><p class="muted">' + esc(text) + '</p>'; };
+
+  if (!/^[A-Za-z0-9]{8,32}$/.test(id)) { message("Link inválido", "Pede a quem partilhou que volte a enviar o link."); return; }
+  if (!window.CARRIL || !/^https:\/\//.test(window.CARRIL.url)) { message("Página por configurar", "Falta preencher docs/v/config.js."); return; }
+
+  let timer = null;
+  async function load() {
+    try {
+      const r = await fetch(window.CARRIL.url.replace(/\/+$/, "") + "/rest/v1/rpc/share_get", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: window.CARRIL.anonKey, Authorization: "Bearer " + window.CARRIL.anonKey },
+        body: JSON.stringify({ p_id: id }),
+      });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const rows = await r.json();
+      if (!rows.length) { message("Partilha não encontrada", "O link pode estar errado ou a partilha já foi apagada."); return stop(); }
+      render(rows[0]);
+      if (rows[0].expired) stop();
+    } catch (e) {
+      if (!app.dataset.loaded) message("Sem ligação", "Não foi possível obter a viagem. A página tenta outra vez daqui a 30 segundos.");
+    }
+  }
+  function stop() { if (timer) clearInterval(timer); timer = null; }
+
+  function render(row) {
+    app.dataset.loaded = "1";
+    const p = row.payload || {};
+    const legs = Array.isArray(p.legs) ? p.legs : [];
+    const cur = legs[p.leg || 0];
+    const d = p.delay;
+    const delayText = p.cancelled ? "Comboio suprimido" : d == null ? "Sem informação de atraso" : d < 60 ? "A horas" : "Atraso de " + Math.floor(d / 60) + " min";
+    const delayCol = p.cancelled ? "var(--sev)" : d == null ? "var(--muted)" : delayColor(d);
+    const updated = Math.floor(new Date(row.updated).getTime() / 1000);
+    let html = "";
+    if (row.expired) html += '<p class="label ended">Viagem terminada</p>';
+    html += '<p class="label">A caminho de</p><h1>' + esc(p.dest || "—") + '</h1>';
+    if (p.eta) html += '<div class="eta">Chegada prevista às <strong>' + clock(p.eta) + '</strong></div>';
+    html += '<div class="delay" style="color:' + delayCol + '">' + esc(delayText) + '</div>';
+    html += '<div class="card">';
+    if (cur) html += '<p><strong>' + (p.waiting ? "À espera do " : "No ") + esc(cur.cat) + " " + esc(cur.train) + '</strong></p><p class="muted">' + esc(cur.from) + " → " + esc(cur.to) + '</p>';
+    if (p.at) html += '<p>Parado em ' + esc(p.at) + '</p>';
+    if (p.next) html += '<p>Próxima paragem: ' + esc(p.next.name) + (p.next.time ? " (" + clock(p.next.time) + ")" : "") + '</p>';
+    html += '<p class="muted">Atualizado ' + ago(updated) + '</p></div>';
+    if (legs.length > 1) {
+      html += '<div class="card"><strong>Viagem</strong><ol>';
+      legs.forEach((l, i) => {
+        html += '<li' + (i === (p.leg || 0) && !row.expired ? ' class="now"' : '') + '><strong>' + esc(l.cat) + " " + esc(l.train) + '</strong><br>' +
+          '<span class="muted">' + esc(l.from) + " " + clock(l.dep) + " → " + esc(l.to) + " " + clock(l.arr) + '</span></li>';
+      });
+      html += '</ol></div>';
+    }
+    app.innerHTML = html;
+  }
+
+  load();
+  timer = setInterval(load, 30000);
+})();
+</script>
+</body>
+</html>

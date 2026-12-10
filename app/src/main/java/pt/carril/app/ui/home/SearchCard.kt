@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -152,6 +153,12 @@ fun HomeSearchCard(nav: AppNav) {
                             Pill("Comboio $n", icon = Icons.Outlined.Train, onClick = { focus.clearFocus(); nav.train(n) })
                         }
                     }
+                    // Favoritos (estrela na página do comboio), por baixo dos recentes.
+                    if (recent.favoriteTrains.isNotEmpty()) RecentRow("Favoritos") {
+                        recent.favoriteTrains.forEach { n ->
+                            Pill("Comboio $n", icon = Icons.Outlined.Star, onClick = { focus.clearFocus(); nav.train(n) })
+                        }
+                    }
                 }
             } else {
                 Column {
@@ -201,6 +208,11 @@ fun HomeSearchCard(nav: AppNav) {
                                 Pill(stationNames[e.key]?.name ?: e.label, icon = Icons.Outlined.Place, onClick = { focus.clearFocus(); nav.station(e.key) })
                             }
                         }
+                        if (recent.favoriteStations.isNotEmpty()) RecentRow("Favoritos") {
+                            recent.favoriteStations.forEach { code ->
+                                Pill(stationNames[code]?.name ?: code, icon = Icons.Outlined.Star, onClick = { focus.clearFocus(); nav.station(code) })
+                            }
+                        }
                     }
                 }
             }
@@ -214,12 +226,12 @@ fun HomeSearchCard(nav: AppNav) {
 
 private const val RECENT_MAX = 6
 
-/** Atalhos "Recentes" por baixo da pesquisa (como no Percurso). */
+/** Atalhos "Recentes" (ou "Favoritos") por baixo da pesquisa (como no Percurso). */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun RecentRow(content: @Composable () -> Unit) {
+private fun RecentRow(title: String = "Recentes", content: @Composable () -> Unit) {
     Spacer(Modifier.height(14.dp))
-    Text("Recentes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(6.dp))
     androidx.compose.foundation.layout.FlowRow(
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),

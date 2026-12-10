@@ -273,6 +273,128 @@ class SupabaseApi(baseUrl: String, private val key: String) {
             )
         }
 
+    /** Foto da estação (10_fotos.sql), com autor e licença para a legenda obrigatória. */
+    suspend fun stationPhoto(code: String): StationPhoto? {
+        check(enabled) { "Supabase não configurado" }
+        val url = "$base/rest/v1/station_photos".toHttpUrl().newBuilder()
+            .addQueryParameter("station_code", "eq.$code")
+            .addQueryParameter("select", "thumb_url,author,license,license_url,page_url")
+            .build()
+        val o = parseJson(Http.get(url, headers)).arr()?.firstOrNull()?.obj() ?: return null
+        return StationPhoto(
+            thumbUrl = o.str("thumb_url") ?: return null,
+            author = o.str("author"),
+            license = o.str("license"),
+            licenseUrl = o.str("license_url"),
+            pageUrl = o.str("page_url") ?: return null,
+        )
+    }
+
+    // ---------- Partilha em direto (11_partilha.sql) ----------
+
+    suspend fun shareUpsert(id: String, secret: String, payload: JsonObject, expiresEpoch: Long): Boolean {
+        val body = buildJsonObject {
+            put("p_id", id); put("p_secret", secret); put("p_payload", payload)
+            put("p_expires", java.time.Instant.ofEpochSecond(expiresEpoch).toString())
+        }
+        return Http.postJson("$base/rest/v1/rpc/share_upsert".toHttpUrl(), body.toString(), headers).trim() == "true"
+    }
+
+    suspend fun shareStop(id: String, secret: String) {
+        Http.postJson("$base/rest/v1/rpc/share_stop".toHttpUrl(), buildJsonObject { put("p_id", id); put("p_secret", secret) }.toString(), headers)
+    }
+
+    /** Estado partilhado, quando foi atualizado (epoch) e se já terminou. */
+    suspend fun shareGet(id: String): Triple<JsonObject, Long, Boolean>? =
+        rpc("share_get", buildJsonObject { put("p_id", id) }).firstOrNull()?.let { o ->
+            val payload = o["payload"] as? JsonObject ?: return null
+            val updated = o.str("updated")?.let { runCatching { java.time.OffsetDateTime.parse(it).toEpochSecond() }.getOrNull() } ?: 0L
+            Triple(payload, updated, o["expired"]?.toString() == "true")
+        }
+
+    // ---------- Pontualidade (09_pontualidade.sql) ----------
+
+    suspend fun punctualityByService(days: Int): List<pt.carril.app.data.model.ServicePunctuality> =
+        rpc("punctuality_by_service", buildJsonObject { put("p_days", days) }).map { o ->
+            pt.carril.app.data.model.ServicePunctuality(
+                category = cat(o.str("category")),
+                trains = o.int("trains") ?: 0,
+                departures = o.int("departures") ?: 0,
+                onTimePct = o.double("on_time_pct"),
+                avgDelay = o.int("avg_delay"),
+                highPct = o.double("high_pct"),
+            )
+        }
+
+    suspend fun punctualityTrend(): List<pt.carril.app.data.model.PunctualityTrend> =
+        rpc("punctuality_trend", buildJsonObject { }).mapNotNull { o ->
+            pt.carril.app.data.model.PunctualityTrend(
+                windowDays = o.int("window_days") ?: return@mapNotNull null,
+                curPct = o.double("cur_pct"), curAvg = o.int("cur_avg"),
+                prevPct = o.double("prev_pct"), prevAvg = o.int("prev_avg"),
+            )
+        }
+
+    suspend fun punctualityByHour(days: Int): List<pt.carril.app.data.model.HourPunctuality> =
+        rpc("punctuality_by_hour", buildJsonObject { put("p_days", days) }).mapNotNull { o ->
+            pt.carril.app.data.model.HourPunctuality(o.int("hour") ?: return@mapNotNull null, o.int("departures") ?: 0, o.double("on_time_pct"), o.int("avg_delay"))
+        }
+
+    suspend fun punctualityByWeekday(days: Int): List<pt.carril.app.data.model.WeekdayPunctuality> =
+        rpc("punctuality_by_weekday", buildJsonObject { put("p_days", days) }).mapNotNull { o ->
+            pt.carril.app.data.model.WeekdayPunctuality(o.int("dow") ?: return@mapNotNull null, o.int("days") ?: 0, o.int("departures") ?: 0, o.double("on_time_pct"), o.int("avg_delay"))
+        }
+
+    suspend fun stationRanking(days: Int): List<pt.carril.app.data.model.StationRank> =
+        rpc("station_ranking", buildJsonObject { put("p_days", days) }).mapNotNull { o ->
+            pt.carril.app.data.model.StationRank(
+                code = o.str("code") ?: return@mapNotNull null, name = o.str("name").orEmpty(),
+                departures = o.int("departures") ?: 0, onTimePct = o.double("on_time_pct"),
+                avgDelay = o.int("avg_delay"), maxDelay = o.int("max_delay"),
+            )
+        }
+
+    suspend fun stationPunctuality(code: String, days: Int = 7): pt.carril.app.data.model.DelayCounts? =
+        rpc("station_punctuality", buildJsonObject { put("p_code", code); put("p_days", days) }).firstOrNull()?.let { o ->
+            pt.carril.app.data.model.DelayCounts(
+                total = o.int("departures") ?: 0, onTime = o.int("on_time") ?: 0, moderate = o.int("moderate") ?: 0,
+                high = o.int("high") ?: 0, severe = o.int("severe") ?: 0, avgDelay = o.int("avg_delay"), maxDelay = o.int("max_delay"),
+            )
+        }?.takeIf { it.total > 0 }
+
+    suspend fun trainPunctuality(train: Int, days: Int = 30): pt.carril.app.data.model.TrainPunctuality? {
+        val o = rpc("train_punctuality", buildJsonObject { put("p_train", train); put("p_days", days) }).firstOrNull() ?: return null
+        val trips = o.int("trips") ?: 0
+        val cancelled = o.int("cancelled_days") ?: 0
+        if (trips == 0 && cancelled == 0) return null
+        val dayRows = rpc("train_punctuality_days", buildJsonObject { put("p_train", train); put("p_days", days) }).mapNotNull { d ->
+            pt.carril.app.data.model.DayDelay(d.str("service_date") ?: return@mapNotNull null, d.int("avg_delay"), d.int("stops") ?: 0)
+        }
+        return pt.carril.app.data.model.TrainPunctuality(
+            trips = trips,
+            counts = pt.carril.app.data.model.DelayCounts(
+                total = o.int("stops") ?: 0, onTime = o.int("on_time") ?: 0, moderate = o.int("moderate") ?: 0,
+                high = o.int("high") ?: 0, severe = o.int("severe") ?: 0, avgDelay = o.int("avg_delay"), maxDelay = o.int("max_delay"),
+            ),
+            medianDelay = o.int("median_delay"),
+            cancelledDays = cancelled,
+            days = dayRows,
+        )
+    }
+
+    suspend fun arrivalOdds(train: Int, code: String): pt.carril.app.data.model.Odds? =
+        rpc("arrival_odds", buildJsonObject { put("p_train", train); put("p_code", code) }).firstOrNull()?.let { o ->
+            pt.carril.app.data.model.Odds(o.int("days_observed") ?: 0, o.int("days_on_time") ?: 0, o.int("days_cancelled") ?: 0)
+        }
+
+    suspend fun transferOdds(trainA: Int, trainB: Int, code: String, plannedMin: Int, minTransfer: Int): pt.carril.app.data.model.Odds? =
+        rpc("transfer_odds", buildJsonObject {
+            put("p_train_a", trainA); put("p_train_b", trainB); put("p_code", code)
+            put("p_planned_min", plannedMin); put("p_min_transfer", minTransfer)
+        }).firstOrNull()?.let { o ->
+            pt.carril.app.data.model.Odds(o.int("days_observed") ?: 0, o.int("days_ok") ?: 0, o.int("days_cancelled") ?: 0)
+        }
+
     suspend fun worstTrains(days: Int = 30, limit: Int = 15): List<WorstTrain> =
         rpc("worst_trains", buildJsonObject { put("p_days", days); put("p_limit", limit) }).mapNotNull { o ->
             WorstTrain(
@@ -312,3 +434,6 @@ class SupabaseApi(baseUrl: String, private val key: String) {
         }
     }
 }
+
+/** Foto de uma estação na Wikimedia Commons (licença livre: autor e licença têm de aparecer). */
+data class StationPhoto(val thumbUrl: String, val author: String?, val license: String?, val licenseUrl: String?, val pageUrl: String)
