@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -419,7 +420,16 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     selected = pager.targetPage == i,
                     onClick = { pagerScope.launch { pager.animateScrollToPage(i) } },
                     shape = SegmentedButtonDefaults.itemShape(i, n),
-                    label = { Text(label, maxLines = 1) },
+                    icon = {}, // sem o visto: em 4 segmentos não sobra espaço para "Informações"
+                    // Reduz a letra só se não couber (ecrãs estreitos), em vez de cortar a palavra.
+                    label = {
+                        androidx.compose.foundation.text.BasicText(
+                            label,
+                            style = MaterialTheme.typography.labelLarge.copy(color = androidx.compose.material3.LocalContentColor.current),
+                            maxLines = 1,
+                            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 14.sp),
+                        )
+                    },
                 )
             }
         }

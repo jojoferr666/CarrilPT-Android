@@ -13,7 +13,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -35,8 +41,14 @@ const val WEEKDAY_MIN_RUNS = 3
  * circula e com pelo menos [WEEKDAY_MIN_RUNS] dias observados; feriados contam como domingo.
  */
 @Composable
-fun WeekdayBars(data: List<WeekdayReliability>, modifier: Modifier = Modifier) {
+fun WeekdayBars(
+    data: List<WeekdayReliability>,
+    modifier: Modifier = Modifier,
+    unit: String = "viagens",
+    note: String = "Percentagem de viagens até 5 min de atraso · últimos 90 dias · feriados contam como domingo",
+) {
     val shown = data.filter { it.dow in 1..7 && it.runs >= WEEKDAY_MIN_RUNS && it.onTimePct != null }.sortedBy { it.dow }
+    var sel by remember(data) { mutableStateOf<Int?>(null) }
     Column(modifier.fillMaxWidth()) {
         Text("Por dia da semana", style = MaterialTheme.typography.labelLarge)
         Spacer(Modifier.height(8.dp))
@@ -59,7 +71,7 @@ fun WeekdayBars(data: List<WeekdayReliability>, modifier: Modifier = Modifier) {
                 Column(
                     Modifier.weight(1f).fillMaxHeight().semantics {
                         contentDescription = "${DAY_LONG[d.dow - 1]}: ${"%.0f".format(pct)}% até 5 minutos, ${d.runs} viagens"
-                    },
+                    }.pointerInput(d.dow) { detectTapGestures { sel = if (sel == d.dow) null else d.dow } },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Bottom,
                 ) {
@@ -68,7 +80,7 @@ fun WeekdayBars(data: List<WeekdayReliability>, modifier: Modifier = Modifier) {
                     Box(Modifier.weight(1f, fill = false).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                         Box(
                             Modifier.width(22.dp).fillMaxHeight((pct / 100.0).toFloat().coerceIn(0.04f, 1f))
-                                .background(color, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)),
+                                .background(if (sel == null || sel == d.dow) color else color.copy(alpha = 0.35f), RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)),
                         )
                     }
                     Spacer(Modifier.height(4.dp))
@@ -76,9 +88,13 @@ fun WeekdayBars(data: List<WeekdayReliability>, modifier: Modifier = Modifier) {
                 }
             }
         }
+        ChartDetail(shown.firstOrNull { it.dow == sel }?.let { d ->
+            DAY_LONG[d.dow - 1].replaceFirstChar { it.uppercase() } + " · ${"%.0f".format(d.onTimePct)} % a horas · ${d.runs} $unit" +
+                (if (d.cancelled > 0) " · ${d.cancelled} suprimida(s)" else "") + " · média ${delayText(d.avgFinalDelay)}"
+        })
         Spacer(Modifier.height(6.dp))
         Text(
-            "Percentagem de viagens até 5 min de atraso · últimos 90 dias · feriados contam como domingo",
+            note,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -32,16 +32,22 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 
 - **Pontualidade** é uma aba principal (Início · Pontualidade · Mapa · Viagens · Mais) e substitui a aba Estações. Mostra a rede agora, histórico de 7/30/90 dias, pontualidade por serviço, por hora prevista e por dia da semana, e as estações com mais atrasos. A "Fiabilidade" sai do menu Mais e fica acessível a partir desta aba.
 - **Regra única de atraso**: a horas até 5 min, moderado 6–15 (amarelo), elevado 16–30 (laranja), severo mais de 30 (vermelho). O mapa distingue os 4 níveis e a legenda foi atualizada. As métricas no Supabase usam a mesma regra.
-- **Comboio**: cartão de pontualidade dos últimos 30 dias (percentagem a horas, média, mediana, pior atraso, suprimidos, barras por dia e distribuição).
+- **Comboio**: um só cartão de pontualidade (30 dias): % de dias que chegou ao destino a horas, atraso médio à chegada, "9 em 10 dias até", % de paragens a horas, a chegada ao destino dia a dia, os dias da semana, a distribuição de todas as paragens e onde mais atrasa.
+- **Gráficos tocáveis**: tocar numa barra (dia, hora, dia da semana, categoria de atraso) mostra o detalhe por baixo do gráfico.
+- **Chegada ao destino**: o tempo real costuma parar pouco antes da última estação. Passa a ficar gravada uma chegada estimada com o último atraso conhecido (só se o comboio foi visto até 30 min antes do destino), também para os 90 dias anteriores. Melhora as estações terminais (ex.: São Bento) e as probabilidades de transbordo nessas estações.
 - **Estação**: o separador "Serviços" passa a "Informações", com fotografia da Wikimedia Commons (autor e licença) e a pontualidade da estação nos últimos 7 dias. No quadro de partidas, "parte" é substituído por um ícone ↗.
 - **Mapa**: ao tocar numa estação aparecem só os próximos 4 comboios.
+- **Aba Pontualidade**: gráfico "Dia a dia", com um ponto por dia.
+- **Partilhar um comboio**: o texto de partilha da página do comboio traz um link "Segue em direto". Abre na app (se instalada) ou numa página web com as paragens, as horas com atraso e a paragem seguinte, atualizada a cada 30 segundos.
 - **Pesquisa do Início**: Favoritos (comboios e estações) logo abaixo de Recentes.
 - **Viagens**: probabilidade de chegar a horas ao destino e de apanhar cada transbordo, a partir dos últimos 90 dias.
 - **A minha viagem → Partilhar em direto**: cria um link que mostra o comboio, a próxima paragem, o atraso e a chegada prevista. Quem tiver a app abre-o na app; os outros veem uma página web. A partilha termina quando a paras ou uma hora depois da chegada. Não envia a localização do telemóvel, só a do comboio.
 
 #### O que tens de fazer para a 1.14
 
-1. **Supabase → SQL Editor**: corre, por esta ordem, `supabase/09_pontualidade.sql`, `supabase/10_fotos.sql` e `supabase/11_partilha.sql`. O primeiro preenche os resumos dos últimos 90 dias (pode demorar um ou dois minutos) e agenda o resumo noturno (`carril-pontualidade`, 04:45 UTC). O terceiro agenda a limpeza das partilhas (`carril-partilhas`).
+0. Se copiaste o zip por cima do projeto, apaga `app/src/main/java/pt/carril/app/ui/station/StationsScreen.kt` (já não existe na 1.14 e impede o build).
+
+1. **Supabase → SQL Editor**: corre, por esta ordem, `supabase/09_pontualidade.sql`, `supabase/10_fotos.sql`, `supabase/11_partilha.sql` e `supabase/12_chegadas_partilha.sql` (este último refaz os resumos dos 90 dias e agenda `carril-chegadas`, 04:20 UTC). O primeiro preenche os resumos dos últimos 90 dias (pode demorar um ou dois minutos) e agenda o resumo noturno (`carril-pontualidade`, 04:45 UTC). O terceiro agenda a limpeza das partilhas (`carril-partilhas`).
 2. **GitHub → Actions → "Fotos das estações" → Run workflow** uma vez. Depois corre sozinha aos domingos. Se uma estação ficar com a foto errada, indica o ficheiro certo em `tools/station_photos_overrides.csv` (`codigo,ficheiro`).
 3. **Página das partilhas**: em `docs/v/config.js` coloca o mesmo `SUPABASE_URL` e a mesma chave **anon** de `local.properties` (nunca a service_role). A página fica em `https://jojoferr666.github.io/CarrilPT-Android/v/` com o GitHub Pages ligado à pasta `docs`.
 4. **Abrir o link diretamente na app (opcional)**: o Android só abre o link na app sem perguntar se existir `https://jojoferr666.github.io/.well-known/assetlinks.json`. Esse ficheiro tem de estar no repositório `jojoferr666.github.io` (o site raiz, não o deste projeto) e precisa da impressão digital SHA-256 do certificado com que assinas a app (Android Studio → Gradle → `signingReport`, ou Play Console → Integridade da app). Sem ele o link abre a página web, que funciona na mesma.

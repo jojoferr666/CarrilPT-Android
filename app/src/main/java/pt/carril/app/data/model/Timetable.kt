@@ -198,7 +198,18 @@ data class WeekdayPunctuality(val dow: Int, val days: Int, val departures: Int, 
 data class StationRank(val code: String, val name: String, val departures: Int, val onTimePct: Double?, val avgDelay: Int?, val maxDelay: Int?)
 
 @Immutable
-data class DayDelay(val date: String, val avgDelay: Int?, val stops: Int)
+data class DayDelay(
+    val date: String,
+    val avgDelay: Int?,          // média nas paragens
+    val stops: Int,
+    val maxDelay: Int? = null,   // pior paragem
+    val finalDelay: Int? = null, // chegada ao destino (último atraso conhecido)
+    val cancelled: Boolean = false,
+)
+
+/** Pontualidade da rede num dia (aba "Pontualidade"). */
+@Immutable
+data class DayPunctuality(val date: String, val departures: Int, val onTimePct: Double?, val avgDelay: Int?)
 
 @Immutable
 data class TrainPunctuality(val trips: Int, val counts: DelayCounts, val medianDelay: Int?, val cancelledDays: Int, val days: List<DayDelay>)

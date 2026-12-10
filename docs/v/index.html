@@ -26,6 +26,12 @@
   li { padding:.55rem 0; border-top:1px solid var(--line); }
   li:first-child { border-top:0; }
   li.now strong::after { content:" · agora"; color:var(--brand); font-weight:600; }
+  li.stop { display:flex; gap:.75rem; align-items:baseline; }
+  li.stop .t { min-width:3.2rem; font-variant-numeric:tabular-nums; }
+  li.stop .n { flex:1; }
+  li.stop.passed .n, li.stop.passed .t { color:var(--muted); }
+  li.stop.next .n::after { content:" · a seguir"; color:var(--brand); font-weight:600; }
+  s { color:var(--muted); }
   .ended { color:var(--muted); font-weight:600; }
   footer { margin-top:2rem; color:var(--muted); font-size:.8rem; }
 </style>
@@ -33,14 +39,17 @@
 </head>
 <body>
 <main>
-  <div class="brand">CarrilPT · viagem em direto</div>
+  <div class="brand" id="brand">CarrilPT · viagem em direto</div>
   <div id="app"><p class="label">A abrir…</p></div>
-  <footer>Mostra o comboio, não a localização de quem partilhou. A página atualiza-se sozinha a cada 30 segundos.</footer>
+  <footer id="foot">Mostra o comboio, não a localização de quem partilhou. A página atualiza-se sozinha a cada 30 segundos.</footer>
 </main>
 <script>
 (function () {
   const app = document.getElementById("app");
-  const id = new URLSearchParams(location.search).get("id") || "";
+  const qs = new URLSearchParams(location.search);
+  const id = qs.get("id") || "";
+  const train = qs.get("t") || "";      // comboio partilhado: ?t=521&d=2026-12-10
+  const day = qs.get("d") || "";
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
   const clock = e => e ? new Date(e * 1000).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Lisbon" }) : "";
   // Regra única da app: a horas até 5 min, moderado 6–15, elevado 16–30, severo mais de 30.
@@ -48,20 +57,35 @@
   const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? "agora mesmo" : m === 1 ? "há 1 minuto" : "há " + m + " minutos"; };
   const message = (title, text) => { app.innerHTML = '<h1>' + esc(title) + '</h1><p class="muted">' + esc(text) + '</p>'; };
 
-  if (!/^[A-Za-z0-9]{8,32}$/.test(id)) { message("Link inválido", "Pede a quem partilhou que volte a enviar o link."); return; }
+  const trainMode = /^[0-9]{1,6}$/.test(train);
+  if (!trainMode && !/^[A-Za-z0-9]{8,32}$/.test(id)) { message("Link inválido", "Pede a quem partilhou que volte a enviar o link."); return; }
   if (!window.CARRIL || !/^https:\/\//.test(window.CARRIL.url)) { message("Página por configurar", "Falta preencher docs/v/config.js."); return; }
+  if (trainMode) {
+    document.getElementById("brand").textContent = "CarrilPT · comboio em direto";
+    document.getElementById("foot").textContent = "Horas com o atraso conhecido. A página atualiza-se sozinha a cada 30 segundos.";
+    document.title = "Comboio " + train + " em direto · CarrilPT";
+  }
+  const CAT = { AP: "Alfa Pendular", IC: "Intercidades", IR: "InterRegional", R: "Regional", U: "Urbano", FT: "Fertagus" };
 
   let timer = null;
   async function load() {
     try {
-      const r = await fetch(window.CARRIL.url.replace(/\/+$/, "") + "/rest/v1/rpc/share_get", {
+      const r = await fetch(window.CARRIL.url.replace(/\/+$/, "") + "/rest/v1/rpc/" + (trainMode ? "train_live" : "share_get"), {
         method: "POST",
         // Chaves antigas (anon, eyJ…) vão também no Authorization; as novas (sb_publishable_…) não podem, como na app.
         headers: Object.assign({ "Content-Type": "application/json", apikey: window.CARRIL.anonKey },
           window.CARRIL.anonKey.startsWith("eyJ") ? { Authorization: "Bearer " + window.CARRIL.anonKey } : {}),
-        body: JSON.stringify({ p_id: id }),
+        body: JSON.stringify(trainMode ? { p_train: +train, p_date: /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null } : { p_id: id }),
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
+      if (trainMode) {
+        const t = await r.json();
+        if (!t) { message("Comboio não encontrado", "Este comboio não circula nesse dia, ou o link não é de ontem, hoje ou amanhã."); return stop(); }
+        renderTrain(t);
+        const all = (t.stops || []).length && t.stops.every(x => x.passed);
+        if (t.cancelled || all) stop();
+        return;
+      }
       const rows = await r.json();
       if (!rows.length) { message("Partilha não encontrada", "O link pode estar errado ou a partilha já foi apagada."); return stop(); }
       render(rows[0]);
@@ -99,6 +123,34 @@
       });
       html += '</ol></div>';
     }
+    app.innerHTML = html;
+  }
+
+  function renderTrain(t) {
+    app.dataset.loaded = "1";
+    const stops = t.stops || [];
+    const lastPassed = stops.reduce((k, x, i) => x.passed ? i : k, -1);
+    const arrived = stops.length > 0 && lastPassed === stops.length - 1;
+    const d = t.delay;
+    const status = t.cancelled ? "Comboio suprimido"
+      : lastPassed < 0 ? "Ainda não partiu"
+      : (arrived ? "Chegou ao destino" : "Em viagem") + (d == null ? "" : d < 60 ? " · a horas" : " · atraso de " + Math.floor(d / 60) + " min");
+    const col = t.cancelled ? "var(--sev)" : lastPassed < 0 || d == null ? "var(--muted)" : delayColor(d);
+    let html = '<p class="label">' + esc(CAT[t.cat] || t.cat || "Comboio") + " · " + esc(new Date(t.date + "T12:00:00").toLocaleDateString("pt-PT", { weekday: "long", day: "numeric", month: "long" })) + '</p>';
+    html += '<h1>' + esc(t.cat || "") + " " + esc(t.train) + '</h1>';
+    if (t.from || t.to) html += '<div class="eta">' + esc(t.from || "—") + " → " + esc(t.to || "—") + '</div>';
+    html += '<div class="delay" style="color:' + col + '">' + esc(status) + '</div>';
+    if (t.updated) html += '<p class="muted">Atualizado ' + ago(Math.floor(new Date(t.updated).getTime() / 1000)) + '</p>';
+    html += '<div class="card"><ol>';
+    stops.forEach((x, i) => {
+      const plan = x.dep || x.arr;
+      const dl = x.passed ? x.delay : (lastPassed >= 0 && !t.cancelled ? d : null);  // à frente: com o atraso atual
+      const late = dl != null && dl >= 60 && plan;
+      const shown = late ? '<s>' + clock(plan) + '</s> <span style="color:' + delayColor(dl) + '">' + clock(plan + Math.floor(dl / 60) * 60) + '</span>' : clock(plan);
+      html += '<li class="stop' + (x.passed ? " passed" : "") + (i === lastPassed + 1 && lastPassed >= 0 && !t.cancelled ? " next" : "") + '">' +
+        '<span class="t">' + shown + '</span><span class="n">' + esc(x.name) + '</span></li>';
+    });
+    html += '</ol></div>';
     app.innerHTML = html;
   }
 

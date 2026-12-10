@@ -340,6 +340,11 @@ class SupabaseApi(baseUrl: String, private val key: String) {
             pt.carril.app.data.model.HourPunctuality(o.int("hour") ?: return@mapNotNull null, o.int("departures") ?: 0, o.double("on_time_pct"), o.int("avg_delay"))
         }
 
+    suspend fun punctualityDaily(days: Int): List<pt.carril.app.data.model.DayPunctuality> =
+        rpc("punctuality_daily", buildJsonObject { put("p_days", days) }).mapNotNull { o ->
+            pt.carril.app.data.model.DayPunctuality(o.str("service_date") ?: return@mapNotNull null, o.int("departures") ?: 0, o.double("on_time_pct"), o.int("avg_delay"))
+        }
+
     suspend fun punctualityByWeekday(days: Int): List<pt.carril.app.data.model.WeekdayPunctuality> =
         rpc("punctuality_by_weekday", buildJsonObject { put("p_days", days) }).mapNotNull { o ->
             pt.carril.app.data.model.WeekdayPunctuality(o.int("dow") ?: return@mapNotNull null, o.int("days") ?: 0, o.int("departures") ?: 0, o.double("on_time_pct"), o.int("avg_delay"))
@@ -368,7 +373,10 @@ class SupabaseApi(baseUrl: String, private val key: String) {
         val cancelled = o.int("cancelled_days") ?: 0
         if (trips == 0 && cancelled == 0) return null
         val dayRows = rpc("train_punctuality_days", buildJsonObject { put("p_train", train); put("p_days", days) }).mapNotNull { d ->
-            pt.carril.app.data.model.DayDelay(d.str("service_date") ?: return@mapNotNull null, d.int("avg_delay"), d.int("stops") ?: 0)
+            pt.carril.app.data.model.DayDelay(
+                d.str("service_date") ?: return@mapNotNull null, d.int("avg_delay"), d.int("stops") ?: 0,
+                d.int("max_delay"), d.int("final_delay"), d["cancelled"]?.toString() == "true",
+            )
         }
         return pt.carril.app.data.model.TrainPunctuality(
             trips = trips,

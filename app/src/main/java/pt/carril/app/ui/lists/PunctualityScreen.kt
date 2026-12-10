@@ -75,6 +75,7 @@ data class PunctualityData(
     val hours: List<HourPunctuality>,
     val weekdays: List<WeekdayPunctuality>,
     val stations: List<StationRank>,
+    val daily: List<pt.carril.app.data.model.DayPunctuality> = emptyList(),
 )
 
 class PunctualityViewModel(private val c: AppContainer) : ViewModel() {
@@ -105,7 +106,8 @@ class PunctualityViewModel(private val c: AppContainer) : ViewModel() {
                 val weekdays = async { c.timetable.punctualityByWeekday(d) }
                 // Estações: sempre os últimos 7 dias (como no Radar de Trenes).
                 val stations = async { c.timetable.stationRanking(7) }
-                PunctualityData(services.await(), trend.await(), hours.await(), weekdays.await(), stations.await())
+                val daily = async { c.timetable.punctualityDaily(d) }
+                PunctualityData(services.await(), trend.await(), hours.await(), weekdays.await(), stations.await(), daily.await())
             }
         }
     }
@@ -212,6 +214,11 @@ fun PunctualityScreen(nav: AppNav) {
                     } else {
                         // d) Tendência.
                         if (p.trend.isNotEmpty()) item { TrendRow(p.trend, pad) }
+                        // Um ponto por dia (% de paragens a horas).
+                        if (p.daily.size >= 2) item {
+                            SectionHeader("Dia a dia", pad, caption = "% de paragens a horas em cada dia")
+                            pt.carril.app.ui.components.DailyPunctualityChart(p.daily, pad)
+                        }
                         // c) Por tipo de serviço (mínimo de 100 paragens).
                         item { SectionHeader("Por serviço", pad, caption = "% a horas · atraso médio · % com atraso elevado ou severo") }
                         items(p.services.filter { it.departures >= 100 && it.category.group == TrainGroup.PASSENGERS }, key = { "s-${it.category.name}" }) { s ->
@@ -232,6 +239,8 @@ fun PunctualityScreen(nav: AppNav) {
                             WeekdayBars(
                                 p.weekdays.map { WeekdayReliability(it.dow, it.departures, 0, it.onTimePct, it.avgDelay) },
                                 pad,
+                                unit = "paragens",
+                                note = "Percentagem de paragens até 5 min de atraso · feriados contam como domingo",
                             )
                         }
                         // g) Estações com mais atrasos (7 dias).

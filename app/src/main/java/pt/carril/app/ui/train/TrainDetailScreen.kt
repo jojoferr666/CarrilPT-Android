@@ -1030,19 +1030,11 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 }
             }
 
-            // Pontualidade nas paragens (resumos noturnos no Supabase).
-            punctuality?.takeIf { category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS }?.let { p ->
+            // Pontualidade: chegada ao destino (fiabilidade) e todas as paragens, num só cartão.
+            if (category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS && (reliability != null || punctuality != null)) {
                 item {
-                    SectionHeader("Pontualidade", caption = "${p.trips} viagens · 30 dias")
-                    PunctualityCard(p)
-                }
-            }
-
-            // Fiabilidade (métricas recolhidas no Supabase)
-            reliability?.takeIf { category.group == pt.carril.app.data.model.TrainGroup.PASSENGERS }?.let { (rel, perStation) ->
-                item {
-                    SectionHeader("Fiabilidade", caption = "Últimos 30 dias · dados recolhidos pelo CarrilPT")
-                    ReliabilityCard(rel, perStation, weekdays)
+                    SectionHeader("Pontualidade", caption = "Últimos 30 dias · dados recolhidos pelo CarrilPT")
+                    TrainPunctualityCard(reliability?.first, reliability?.second.orEmpty(), weekdays, punctuality)
                 }
             }
 
@@ -1212,7 +1204,9 @@ private fun shareText(
     }
     sched?.situation?.takeIf { live == null }?.let { append("\nEstado: $it") }
     composition?.let { append("\nMaterial: $it") }
-    append("\n\nPartilhado com o CarrilPT")
+    // Página que se atualiza sozinha (abre na app, se instalada).
+    append("\n\nSegue em direto: ${pt.carril.app.Config.SHARE_URL}?t=$number&d=$date")
+    append("\nPartilhado com o CarrilPT")
 }
 
 private fun situationColor(text: String?): Color? {
@@ -1734,13 +1728,22 @@ private fun RouteLegend(modifier: Modifier = Modifier) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Pontualidade do comboio: primeiro a chegada ao destino (a "fiabilidade": cada dia conta uma vez),
+ * depois o dia a dia, os dias da semana e o pormenor de todas as paragens. Regra única: até 5 min = a horas.
+ */
 @Composable
-private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDelay>, weekdays: List<pt.carril.app.data.model.WeekdayReliability>) {
+private fun TrainPunctualityCard(
+    rel: TrainReliability?,
+    perStation: List<StationDelay>,
+    weekdays: List<pt.carril.app.data.model.WeekdayReliability>,
+    p: pt.carril.app.data.model.TrainPunctuality?,
+) {
+    val observed = rel?.daysObserved ?: 0
     FlatCard(Modifier.fillMaxWidth()) {
-        if (rel == null || rel.daysObserved == 0) {
+        if (observed == 0) {
             Text(
-                if (rel != null && rel.daysCancelled > 0) "Suprimido em ${rel.daysCancelled} dia(s); ainda sem viagens completas registadas."
+                if (rel != null && rel.daysCancelled > 0) "Suprimido em ${rel.daysCancelled} dia(s); ainda sem viagens registadas."
                 else "Ainda sem dados suficientes. A recolha é automática: volta daqui a uns dias.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1751,23 +1754,73 @@ private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDela
             }
             return@FlatCard
         }
+        // 1. Chegada ao destino.
+        val pct = rel?.onTimePct
+        val color = pt.carril.app.ui.components.pctColor(pct, MaterialTheme.colorScheme.onSurface)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(pct?.let { "%.0f %%".format(it) } ?: "—", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, color = color)
+            Spacer(Modifier.width(12.dp))
+            Text("dos dias chegou ao destino a horas (até 5 min)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val verdict = when {
+            pct == null -> null
+            pct >= 90 -> "Muito pontual"
+            pct >= 75 -> "Pontual"
+            pct >= 50 -> "Irregular"
+            else -> "Pouco pontual"
+        }
+        verdict?.let { Spacer(Modifier.height(6.dp)); Pill(it, color = color) }
+        Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile("${rel.onTimePct?.let { "%.0f".format(it) } ?: "—"}%", "Até 5 min", Modifier.weight(1f))
-            MetricTile(rel.avgFinalDelay?.let { "${(it.coerceAtLeast(0) + 30) / 60} min" } ?: "—", "Atraso médio", Modifier.weight(1f))
-            MetricTile(rel.p90FinalDelay?.let { "${(it.coerceAtLeast(0) + 30) / 60} min" } ?: "—", "9 em 10 dias até", Modifier.weight(1f))
+            MetricTile(pt.carril.app.ui.components.delayMinutesLabel(rel?.avgFinalDelay), "Atraso médio à chegada", Modifier.weight(1f))
+            MetricTile(pt.carril.app.ui.components.delayMinutesLabel(rel?.p90FinalDelay), "9 em 10 dias até", Modifier.weight(1f))
+            MetricTile(p?.counts?.onTimePct?.let { "%.0f %%".format(it) } ?: "—", "Paragens a horas", Modifier.weight(1f))
         }
         Spacer(Modifier.height(10.dp))
         Text(
             buildString {
-                append("${rel.daysObserved} dia(s) observado(s)")
-                if (rel.daysCancelled > 0) append(" · suprimido em ${rel.daysCancelled}")
-                rel.maxFinalDelay?.takeIf { pt.carril.app.ui.theme.isDelayed(it) }?.let { append(" · pior: +${it / 60} min") }
+                append("$observed dia(s) observado(s)")
+                if ((rel?.daysCancelled ?: 0) > 0) append(" · suprimido em ${rel?.daysCancelled}")
+                rel?.maxFinalDelay?.takeIf { pt.carril.app.ui.theme.isDelayed(it) }?.let { append(" · pior chegada: +${it / 60} min") }
+                if (observed < 5) append(" · poucos dados")
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // 2. Dia a dia (a barra é a chegada ao destino; o toque mostra também as paragens).
+        val days = p?.days.orEmpty()
+        if (days.size >= 2) {
+            Spacer(Modifier.height(14.dp))
+            Text("Chegada ao destino, dia a dia", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(8.dp))
+            pt.carril.app.ui.components.DayDelayBars(
+                days,
+                value = { it.finalDelay },
+                detail = { d ->
+                    pt.carril.app.ui.components.dayLabel(d.date) + " · " + if (d.cancelled) "suprimido" else
+                        "chegou ${pt.carril.app.ui.components.delayText(d.finalDelay)}" +
+                            (if (d.stops > 0) " · média ${pt.carril.app.ui.components.delayText(d.avgDelay)} em ${d.stops} paragens" else "") +
+                            (d.maxDelay?.takeIf { pt.carril.app.ui.theme.isDelayed(it) }?.let { " · pior ${pt.carril.app.ui.components.delayText(it)}" } ?: "")
+                },
+            )
+        }
+        // 3. Dia da semana (90 dias).
         Spacer(Modifier.height(14.dp))
         pt.carril.app.ui.components.WeekdayBars(weekdays)
+        // 4. Todas as paragens.
+        if (p != null && p.counts.total > 0) {
+            Spacer(Modifier.height(14.dp))
+            Text("Em todas as paragens", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "${p.counts.total} paragens · mediana ${pt.carril.app.ui.components.delayText(p.medianDelay)} · " +
+                    "média ${pt.carril.app.ui.components.delayText(p.counts.avgDelay)} · pior ${pt.carril.app.ui.components.delayText(p.counts.maxDelay)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            pt.carril.app.ui.components.DelayDistribution(p.counts)
+        }
+        // 5. Onde mais atrasa.
         val worst = perStation.filter { it.samples >= 3 && (it.avgDelay ?: 0) > 60 }.sortedByDescending { it.avgDelay }.take(3)
         if (worst.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
@@ -1783,57 +1836,13 @@ private fun ReliabilityCard(rel: TrainReliability?, perStation: List<StationDela
                 }
             }
         }
-    }
-}
-
-/** Cartão de pontualidade do comboio: %, média, mediana, pior, atraso por dia e distribuição. */
-@Composable
-private fun PunctualityCard(p: pt.carril.app.data.model.TrainPunctuality) {
-    FlatCard(Modifier.fillMaxWidth()) {
-        if (p.trips < 5) {
-            Text(
-                "Poucos dados: só ${p.trips} viagem(ns) registada(s) nos últimos 30 dias." +
-                    if (p.cancelledDays > 0) " Suprimido em ${p.cancelledDays} dia(s)." else "",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            return@FlatCard
-        }
-        val pct = p.counts.onTimePct
-        val color = pt.carril.app.ui.components.pctColor(pct, MaterialTheme.colorScheme.onSurface)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(pct?.let { "%.0f %%".format(it) } ?: "—", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, color = color)
-            Spacer(Modifier.width(12.dp))
-            Text("das paragens a horas (até 5 min)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val verdict = when {
-            pct == null -> null
-            pct >= 90 -> "Muito pontual"
-            pct >= 75 -> "Pontual"
-            pct >= 50 -> "Irregular"
-            else -> "Pouco pontual"
-        }
-        verdict?.let { Spacer(Modifier.height(6.dp)); Pill(it, color = color) }
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile(pt.carril.app.ui.components.delayMinutesLabel(p.counts.avgDelay), "Atraso médio", Modifier.weight(1f))
-            MetricTile(pt.carril.app.ui.components.delayMinutesLabel(p.medianDelay), "Mediana", Modifier.weight(1f))
-            MetricTile(p.counts.maxDelay?.let { "+${it / 60} min" } ?: "—", "Pior atraso", Modifier.weight(1f))
-        }
-        if (p.cancelledDays > 0) {
-            Spacer(Modifier.height(8.dp))
-            Text("Suprimido em ${p.cancelledDays} dia(s)", style = MaterialTheme.typography.bodySmall, color = pt.carril.app.ui.theme.BigDelay)
-        }
-        if (p.days.size >= 2) {
-            Spacer(Modifier.height(14.dp))
-            Text("Atraso médio por dia", style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(8.dp))
-            pt.carril.app.ui.components.DayDelayBars(p.days)
-        }
-        Spacer(Modifier.height(14.dp))
-        Text("Distribuição dos atrasos", style = MaterialTheme.typography.labelLarge)
-        Spacer(Modifier.height(8.dp))
-        pt.carril.app.ui.components.DelayDistribution(p.counts)
+        Text(
+            "A horas = até 5 min. A chegada ao destino conta uma vez por dia; quando o tempo real para antes da " +
+                "última estação, conta o último atraso conhecido. As paragens contam cada estação onde o comboio foi visto.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
