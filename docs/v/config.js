@@ -2,6 +2,6 @@
 // Preenche com os MESMOS valores de local.properties (SUPABASE_URL e SUPABASE_ANON_KEY).
 // A chave "anon" é pública por natureza (já vai dentro da app); NUNCA coloques aqui a service_role.
 window.CARRIL = {
-  url: "COLOCA_AQUI_O_SUPABASE_URL",
-  anonKey: "COLOCA_AQUI_A_CHAVE_ANON",
+  url: "https://hcpvnbnsipmjhghrloep.supabase.co",
+  anonKey: "sb_publishable_IIAFiOI1qtpJXOjFpeVycQ_DLb2JSKd",
 };
