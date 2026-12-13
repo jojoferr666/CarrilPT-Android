@@ -604,11 +604,9 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val context = LocalContext.current
     var showDate by rememberSaveable { mutableStateOf(false) }
     // Estações onde o comboio passa sem parar (calculadas pela rede ferroviária).
-    // Por omissão a lista fica resumida: sem estações sem paragem, sem cruzamentos e, nos
-    // comboios com muitas paragens, só a partida, as 2 antes e depois da posição e o destino.
+    // Por omissão sem estações sem paragem e sem cruzamentos (interruptores para os mostrar).
     var showPassing by rememberSaveable { mutableStateOf(false) }
     var showCrossings by rememberSaveable { mutableStateOf(false) }
-    var showAllStops by rememberSaveable { mutableStateOf(false) }
 
     // "isToday" = esta data é a do comboio que circula agora (pode ser ontem, se passar a meia-noite).
     val isToday = date == runningDate
@@ -943,23 +941,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 } else null
                 val stoppedAt = if (showProgress && liveVehicle != null) progress.currentIndex else null
                 val atOrigin = showProgress && liveVehicle?.status == VehicleStatus.AT_ORIGIN
-                // Resumo (só com mais de 8 paragens): grupos escondidos com "Ver mais X paragens".
-                val summary = if (showAllStops) null else pt.carril.app.data.model.summarizeStops(
-                    sched.stops.size,
-                    if (showProgress) progress.currentIndex ?: progress.nextIndex ?: progress.lastIndex else null,
-                )
-                val hiddenGroups = summary?.filterIsInstance<pt.carril.app.data.model.StopRow.Hidden>().orEmpty()
-                val hiddenAt = hiddenGroups.associateBy { it.from }
-                val hidden = hiddenGroups.flatMapTo(HashSet()) { it.from..it.to }
                 sched.stops.forEachIndexed { i, stop ->
-                    hiddenAt[i]?.let { h ->
-                        item(key = "more-$i") {
-                            androidx.compose.material3.TextButton(onClick = { showAllStops = true }, modifier = Modifier.padding(start = 56.dp)) {
-                                Text("Ver mais ${h.count} paragens")
-                            }
-                        }
-                    }
-                    if (i in hidden) return@forEachIndexed
                     val state = when {
                         atOrigin && i == 0 -> StopState.AT_ORIGIN
                         atOrigin -> StopState.FUTURE
@@ -1002,7 +984,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             dwell = dwell,
                         )
                     }
-                    if (i == sched.stops.lastIndex || i + 1 in hidden) return@forEachIndexed
+                    if (i == sched.stops.lastIndex) return@forEachIndexed
                     // Troço i → i+1: estações onde passa sem parar e, se for o caso, o comboio em andamento.
                     val passing = if (showPassing) path?.passing?.get(i).orEmpty() else emptyList()
                     val segmentDone = sched.stops[i + 1].passed ||

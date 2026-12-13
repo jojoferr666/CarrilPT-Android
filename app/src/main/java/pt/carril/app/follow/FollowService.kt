@@ -34,6 +34,7 @@ import pt.carril.app.MainActivity
 import pt.carril.app.R
 import pt.carril.app.data.local.SavedJourney
 import pt.carril.app.data.model.LiveVehicle
+import pt.carril.app.data.model.StationIds
 import pt.carril.app.data.model.ServiceCategory
 import pt.carril.app.data.rail.Journey
 import pt.carril.app.data.rail.Leg
@@ -234,6 +235,20 @@ class FollowService : Service() {
         var notifiedDelayMin = Int.MIN_VALUE
         var lastSeenAt = System.currentTimeMillis()
         var everSeen = false
+        // Último estado visto: o tempo real costuma desaparecer pouco antes do destino.
+        var lastVehicle: LiveVehicle? = null
+        var nearEnd = false
+
+        /** Chegou ao destino: avisa que a viagem terminou e deixa de seguir. */
+        fun arrived(v: LiveVehicle?) {
+            val dest = v?.destination?.name ?: schedule?.destination ?: "destino"
+            notifyEvent(
+                number,
+                "${shortName(number, v, schedule)} chegou a $dest",
+                "Viagem terminada · ${delayLine(v?.delaySeconds)}",
+                kind = EventKind.STATION, main = true,
+            )
+        }
 
         while (scope.isActive) {
             val s = settings.current
@@ -248,6 +263,11 @@ class FollowService : Service() {
                 val now = System.currentTimeMillis()
 
                 if (v == null) {
+                    // Desapareceu já a chegar ao destino (última paragem a seguir): conta como chegada.
+                    if (everSeen && nearEnd && now - lastSeenAt > 2 * 60_000) {
+                        arrived(lastVehicle)
+                        stopTarget(key); return
+                    }
                     if (everSeen && now - lastSeenAt > 10 * 60_000) {
                         notifyEvent(number, "Comboio $number sem tempo real", "Deixou de haver dados há 10 min. O seguimento terminou.", kind = EventKind.ALERT)
                         stopTarget(key); return
@@ -256,12 +276,17 @@ class FollowService : Service() {
                 } else {
                     everSeen = true
                     lastSeenAt = now
+                    lastVehicle = v
+                    val lastIdx = schedule?.stops?.lastIndex
+                    val atDestination = lastIdx != null && lastIdx > 0 &&
+                        StationIds.same(v.lastStation, schedule?.stops?.get(lastIdx)?.stationCode) && v.status == VehicleStatus.AT_STATION
+                    nearEnd = lastIdx != null && progressOf(schedule, v).nextIndex.let { it == null || it == lastIdx }
                     val name: (String?) -> String? = { code -> container.live.stationName(code) }
                     val delayMin = (v.delaySeconds ?: 0) / 60
 
                     // Chegada / passagem numa nova estação
                     if (v.lastStation != null && v.lastStation != lastStation) {
-                        if (lastStation != null && s.notifyEachStation) {
+                        if (lastStation != null && s.notifyEachStation && !atDestination) {
                             val st = name(v.lastStation) ?: v.lastStation
                             val verb = if (v.status == VehicleStatus.AT_STATION) "chegou a" else "passou em"
                             val nextStop = progressOf(schedule, v).nextIndex?.let { schedule?.stops?.getOrNull(it) }
@@ -307,12 +332,12 @@ class FollowService : Service() {
                         notifiedDelayMin = delayMin
                     }
 
-                    when (v.status) {
-                        VehicleStatus.COMPLETED -> {
-                            notifyEvent(number, "${shortName(number, v, schedule)} chegou a ${v.destination?.name ?: "destino"}", delayLine(v.delaySeconds).replaceFirstChar { it.uppercase() }, kind = EventKind.STATION, main = true)
+                    when {
+                        v.status == VehicleStatus.COMPLETED || atDestination -> {
+                            arrived(v)
                             stopTarget(key); return
                         }
-                        VehicleStatus.CANCELLED -> {
+                        v.status == VehicleStatus.CANCELLED -> {
                             notifyEvent(number, "${shortName(number, v, schedule)} suprimido", "O comboio não vai realizar o resto do percurso.", kind = EventKind.ALERT)
                             stopTarget(key); return
                         }

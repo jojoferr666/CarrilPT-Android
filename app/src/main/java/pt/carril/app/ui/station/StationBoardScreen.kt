@@ -131,10 +131,6 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     val hours: StateFlow<Long> = _hours.asStateFlow()
 
     private val _result = MutableStateFlow<Load<BoardResult>>(Load.Loading)
-    // Antes do init: o load() do init já a lê.
-    private val _earlier = MutableStateFlow(0)
-    /** Horas de comboios anteriores acrescentadas por cima ("agora"). */
-    val earlier: StateFlow<Int> = _earlier.asStateFlow()
     val result: StateFlow<Load<BoardResult>> = _result.asStateFlow()
 
     val name: StateFlow<String> = c.live.stationsByCode.map { it[code]?.name ?: code }
@@ -216,14 +212,11 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
         return days.flatMap { servicesFor(it) }.distinctBy { Triple(it.train, it.serviceDate, it.depSeconds ?: it.arrSeconds) }
     }
 
-    fun setDate(d: LocalDate) { _date.value = d; _hours.value = windowHours; _earlier.value = 0; load() }
-    fun setTime(t: LocalTime?) { _time.value = t; _hours.value = windowHours; _earlier.value = 0; load() }
+    fun setDate(d: LocalDate) { _date.value = d; _hours.value = windowHours; load() }
+    fun setTime(t: LocalTime?) { _time.value = t; _hours.value = windowHours; load() }
     fun more() { _hours.value = (_hours.value + windowHours).coerceAtMost(24); load() }
 
-    /** "Ver comboios anteriores": mais uma hora para trás, sem mudar o filtro. */
-    fun earlier() { _earlier.value = (_earlier.value + 1).coerceAtMost(12); load() }
-
-    private fun cacheKey() = "$code|${_date.value}|${_time.value}|${_hours.value}|${_earlier.value}"
+    private fun cacheKey() = "$code|${_date.value}|${_time.value}|${_hours.value}"
 
     fun load() {
         job?.cancel()
@@ -244,11 +237,9 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
             // "Agora": pede também as últimas 3 h, para apanhar comboios atrasados que pelo horário
             // já deviam ter passado mas ainda não passaram (filtrados depois pela hora prevista).
             val isNow = t == null && d == now.toLocalDate()
-            val earlier = _earlier.value
-            val back = maxOf(3L, earlier + 1L)
-            val fetchStart = if (isNow) now.minusHours(back).withSecond(0).withNano(0) else start
-            val fetchHours = if (isNow) hours + back else hours
-            fun finish(b: StationBoard): StationBoard = if (isNow) withEta(b, now, start, earlier) else b
+            val fetchStart = if (isNow) now.minusHours(3).withSecond(0).withNano(0) else start
+            val fetchHours = if (isNow) hours + 3 else hours
+            fun finish(b: StationBoard): StationBoard = if (isNow) withEta(b, now, start) else b
             // Passageiros pelo horário GTFS (Supabase); mercadorias e serviço pela IP.
             if (c.timetable.enabled) {
                 val gtfsRows = async { runCatching { gtfsRows(fetchStart, fetchHours) }.getOrNull() }
@@ -349,7 +340,7 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
      * continua no quadro enquanto, com o atraso atual, ainda não passou aqui.
      * Junta também a hora prevista aos comboios atrasados que ainda não têm observação.
      */
-    private fun withEta(b: StationBoard, now: LocalDateTime, from: LocalDateTime, earlierHours: Int = 0): StationBoard {
+    private fun withEta(b: StationBoard, now: LocalDateTime, from: LocalDateTime): StationBoard {
         val live = c.live.state.value.vehicles.filter { it.status.isRunning }.associateBy { it.trainNumber }
         val zone = TimeUtils.Lisbon
         val nowSec = now.atZone(zone).toEpochSecond()
@@ -370,11 +361,7 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
                 if (x < at - 6 * 3600) x += 86_400
                 x
             } ?: (at + delay)
-            if (e.passed || passedHere || e.suppressed || expectedSec < nowSec - 60) {
-                // "Ver comboios anteriores": os da(s) última(s) hora(s) ficam, esbatidos.
-                if (earlierHours > 0 && at >= fromSec - earlierHours * 3600L) return if (e.suppressed) e else e.copy(passed = true)
-                return null
-            }
+            if (e.passed || passedHere || e.suppressed || expectedSec < nowSec - 60) return null
             return eta(e, at, delay)
         }
         return b.copy(
@@ -393,7 +380,6 @@ fun StationBoardScreen(nav: AppNav, code: String) {
     val date by vm.date.collectAsStateWithLifecycle()
     val time by vm.time.collectAsStateWithLifecycle()
     val result by vm.result.collectAsStateWithLifecycle()
-    val earlier by vm.earlier.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val hours by vm.hours.collectAsStateWithLifecycle()
     val liveByNumber by vm.liveByNumber.collectAsStateWithLifecycle()
@@ -527,14 +513,6 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                         r.value.error?.let { msg ->
                             item { InfoBanner(msg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), icon = Icons.Outlined.Info) }
                         }
-                        // Só em "agora" (hoje, hora atual).
-                        if (time == null && date == TimeUtils.today()) item {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.Center) {
-                                androidx.compose.material3.TextButton(onClick = { vm.earlier() }) {
-                                    Text(if (earlier == 0) "Ver comboios anteriores" else "Ver mais 1 hora antes")
-                                }
-                            }
-                        }
                         val entries: List<BoardItem> = when (direction) {
                             BoardDirection.DEPARTURES -> board.departures.map { BoardItem(it, true) }
                             BoardDirection.ARRIVALS -> board.arrivals.map { BoardItem(it, false) }
@@ -610,9 +588,6 @@ private fun ipDateToIso(d: String): String? {
     if (p.size != 3) return null
     return if (p[0].length == 4) d else "${p[2]}-${p[1]}-${p[0]}"
 }
-
-private fun delayMinOf(e: BoardEntry, live: LiveVehicle?): Int? =
-    live?.takeIf { it.status != VehicleStatus.CANCELLED }?.delaySeconds?.let { Math.round(it / 60.0).toInt() } ?: e.delayMinutes
 
 @Composable
 private fun BoardRow(
@@ -715,8 +690,7 @@ private fun BoardRow(
             )
             val note = when {
                 e.suppressed -> "Suprimido"
-                // Com o atraso final (aproximado pelo atraso em tempo real), ex.: "Partiu +7 min".
-                e.passed -> (if (isDeparture) "Partiu" else "Chegou") + (delayMinOf(e, live)?.takeIf { it > 0 }?.let { " +$it min" } ?: "")
+                e.passed -> if (isDeparture) "Partiu" else "Chegou"
                 else -> null
             }
             if (note != null) {

@@ -154,7 +154,7 @@ private data class Slide(val image: Int?, val title: String, val text: String, v
 private val slides = listOf(
     Slide(R.drawable.onboarding_1, "O estado da ferrovia, agora", "Pesquisa um comboio ou uma estação e vê quantos comboios circulam, os atrasos e os suprimidos. Os alertas da IP e os avisos importantes aparecem no topo."),
     Slide(R.drawable.onboarding_2, "Mapa ao vivo", "Todos os comboios em tempo real. Toca num comboio para ver o percurso que falta e o horário; toca numa estação para as partidas e chegadas."),
-    Slide(R.drawable.onboarding_3, "Cada comboio", "Horário resumido à volta de onde vai, atraso, material circulante e posição no mapa. Toca no sino para o seguires com notificações."),
+    Slide(R.drawable.onboarding_3, "Cada comboio", "Horário com as horas previstas, atraso, material circulante e posição no mapa. Toca no sino para o seguires com notificações."),
     Slide(R.drawable.onboarding_4, "Estações", "Partidas e chegadas com a hora atualizada, os comboios que já passaram, fotos da estação e a vista de painel."),
     Slide(R.drawable.onboarding_5, "Pontualidade", "Quão pontual é cada comboio, percurso e estação, com dados recolhidos pela CarrilPT."),
     Slide(R.drawable.onboarding_6, "Material circulante", "Que unidade faz cada serviço e o histórico de cada unidade."),

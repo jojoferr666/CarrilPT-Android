@@ -129,6 +129,10 @@ fun TrainMap(
     infraMode: InfraMode = InfraMode.LINES,
     /** Centra o mapa neste ponto (ex.: estação técnica encontrada na pesquisa). */
     focus: LatLng? = null,
+    /** Muda para voltar a centrar no mesmo [focus] (ex.: a mesma estação escolhida outra vez). */
+    focusTick: Int = 0,
+    /** Mantém [focus] ao centro da parte visível enquanto a vinheta muda de altura. */
+    keepFocus: Boolean = false,
     /**
      * Mapa grande: percurso já feito esbatido e por fazer forte, rede mais discreta
      * (no mapa pequeno da página do comboio fica feito = cheio, por fazer = tracejado).
@@ -340,10 +344,15 @@ fun TrainMap(
         CameraPosition.Builder().target(target).zoom(zoom).padding(0.0, padTop.toDouble(), 0.0, padBottom.toDouble()).build()
     )
 
-    LaunchedEffect(map, focus) {
+    // Altura da vinheta enquanto se mantém o foco; deixa de mudar quando o utilizador mexe no mapa
+    // (assim, largar o foco não volta a centrar).
+    val focusPad = remember { IntArray(1) }
+    if (keepFocus) focusPad[0] = coveredTopPx * 100_003 + coveredBottomPx
+    LaunchedEffect(map, focus, focusTick, focusPad[0]) {
         val m = map ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(300) // deixa a vinheta da estação abrir, para centrar com a altura certa
+        // Junta as mudanças seguidas de altura da vinheta (a abrir, a carregar os comboios) numa só animação.
+        kotlinx.coroutines.delay(150)
         // Mantém o zoom se já estiver perto; senão aproxima para ver a estação.
         val z = m.cameraPosition.zoom.coerceAtLeast(12.0)
         m.animateCamera(centerOn(f, z), 700)

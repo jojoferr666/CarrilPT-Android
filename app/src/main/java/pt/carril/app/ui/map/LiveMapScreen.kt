@@ -68,11 +68,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -146,12 +148,41 @@ class MapViewModel(private val c: AppContainer) : ViewModel() {
         _arrivals.value = Load.Loading
         _lines.value = emptyMap()
         arrivalsJob = viewModelScope.launch {
-            launch {
-                _lines.value = runCatching {
-                    c.timetable.stationServices(code, TimeUtils.today()).mapNotNull { s -> s.line?.let { s.train to shortLine(it) } }.toMap()
-                }.getOrDefault(emptyMap())
+            val services = async { runCatching { c.timetable.stationServices(code, TimeUtils.today()) }.getOrDefault(emptyList()) }
+            launch { _lines.value = services.await().mapNotNull { s -> s.line?.let { s.train to shortLine(it) } }.toMap() }
+            _arrivals.value = loadCatching {
+                val cp = c.rail.liveArrivals(code).filter { !it.suppressed }
+                // O comboios.live não traz a Fertagus: vem do horário (GTFS) com o atraso em tempo real (IP).
+                cp + fertagusArrivals(services.await()).filter { f -> cp.none { it.trainNumber == f.trainNumber } }
             }
-            _arrivals.value = loadCatching { c.rail.liveArrivals(code).filter { !it.suppressed } }
+        }
+    }
+
+    /** Próximas 3 h da Fertagus nesta estação, no formato do comboios.live. */
+    private fun fertagusArrivals(rows: List<pt.carril.app.data.model.StationService>): List<LiveArrival> {
+        val now = TimeUtils.now().toLocalDateTime()
+        val live = c.live.state.value.vehicles.filter { it.agencyId.equals("FT", true) }.associateBy { it.trainNumber }
+        fun hhmm(sec: Int?) = sec?.let { "%02d:%02d".format((it / 3600) % 24, (it % 3600) / 60) }
+        return rows.filter { it.category == pt.carril.app.data.model.ServiceCategory.FERTAGUS }.mapNotNull { s ->
+            val at = s.at() ?: return@mapNotNull null
+            val v = live[s.train]
+            val delayMin = ((v?.delaySeconds ?: 0) / 60).coerceAtLeast(0)
+            if (at.plusMinutes(delayMin.toLong()).isBefore(now.minusMinutes(1)) || at.isAfter(now.plusHours(3))) return@mapNotNull null
+            fun late(sec: Int?) = sec?.takeIf { delayMin > 0 }?.let { hhmm(it + delayMin * 60) }
+            LiveArrival(
+                trainNumber = s.train,
+                service = pt.carril.app.data.model.Entity("FT", "Fertagus"),
+                origin = s.originName?.let { pt.carril.app.data.model.Entity(s.originCode.orEmpty(), it) },
+                destination = s.destinationName?.let { pt.carril.app.data.model.Entity(s.destinationCode.orEmpty(), it) },
+                arrivalTime = if (s.isOrigin) null else hhmm(s.arrSeconds ?: s.depSeconds),
+                departureTime = if (s.isDestination) null else hhmm(s.depSeconds ?: s.arrSeconds),
+                platform = s.platform,
+                delayMinutes = v?.let { delayMin },
+                occupancy = null,
+                suppressed = false,
+                eta = if (s.isOrigin) null else late(s.arrSeconds ?: s.depSeconds),
+                etd = if (s.isDestination) null else late(s.depSeconds ?: s.arrSeconds),
+            )
         }
     }
 
@@ -231,8 +262,9 @@ fun LiveMapScreen(
     val stationLines by vm.lines.collectAsStateWithLifecycle()
     val trainSched by vm.trainSched.collectAsStateWithLifecycle()
     val trainPath by vm.trainPath.collectAsStateWithLifecycle()
-    // Vinheta deslizada para cima (mais horário / mais comboios).
-    var sheetExpanded by rememberSaveable { mutableStateOf(false) }
+    // Estação escolhida: o mapa mantém-na ao centro enquanto a vinheta cresce (até o utilizador mexer no mapa).
+    var focusTick by remember { mutableStateOf(0) }
+    var keepFocus by remember { mutableStateOf(false) }
     // Partes do mapa tapadas pela pesquisa (em cima) e pela vinheta (em baixo).
     var coveredTop by remember { mutableStateOf(0) }
     var coveredBottom by remember { mutableStateOf(0) }
@@ -281,8 +313,7 @@ fun LiveMapScreen(
     val selectedStation = stations.firstOrNull { it.code == selectedStationCode }
 
     // Comboio selecionado: horário e percurso (feito esbatido, por fazer forte) com as paragens.
-    LaunchedEffect(selected?.key) { vm.loadTrain(selected); sheetExpanded = false }
-    LaunchedEffect(selectedStationCode) { sheetExpanded = false }
+    LaunchedEffect(selected?.key) { vm.loadTrain(selected) }
     val progress = remember(trainSched, selected) { pt.carril.app.data.model.progressOf(trainSched, selected) }
     val split = remember(trainPath, progress, selected?.latitude, selected?.longitude) {
         if (selected != null) pt.carril.app.ui.train.splitRoute(trainPath, progress, selected) else null
@@ -334,8 +365,8 @@ fun LiveMapScreen(
         selectedStationCode = s.code
         selectedKey = null
         follow = false
-        // Centrar na estação, como acontece ao escolher um comboio.
-        if (s.latitude != null && s.longitude != null) camFocus = LatLng(s.latitude, s.longitude)
+        // Centrar na estação, como acontece ao escolher um comboio (também se for a mesma de antes).
+        if (s.latitude != null && s.longitude != null) { camFocus = LatLng(s.latitude, s.longitude); focusTick++; keepFocus = true }
         vm.loadArrivals(s.code)
     }
 
@@ -356,6 +387,8 @@ fun LiveMapScreen(
             railTracks = railGraph?.lineTracks,
             infraMode = settings.infraMode,
             focus = camFocus,
+            focusTick = focusTick,
+            keepFocus = keepFocus && selectedStation != null,
             routeDone = split?.done.orEmpty(),
             routeAhead = split?.ahead.orEmpty(),
             routeEmphasis = true,
@@ -369,7 +402,7 @@ fun LiveMapScreen(
                 selectedStationCode = null
                 follow = false
             },
-            onUserMovedCamera = { follow = false },
+            onUserMovedCamera = { follow = false; keepFocus = false },
         )
 
         // Barra superior: pesquisa + filtros
@@ -489,8 +522,6 @@ fun LiveMapScreen(
                         stationName = vm::stationName,
                         schedule = trainSched,
                         progress = progress,
-                        expanded = sheetExpanded,
-                        onExpandedChange = { sheetExpanded = it },
                         occupancy = occupancy,
                         following = follow,
                         onToggleFollow = { follow = !follow },
@@ -511,8 +542,6 @@ fun LiveMapScreen(
                         station = s,
                         arrivals = arrivals,
                         lines = stationLines,
-                        expanded = sheetExpanded,
-                        onExpandedChange = { sheetExpanded = it },
                         runningTrains = remember(live.vehicles) { live.vehicles.filter { it.hasPosition && it.status.isRunning }.mapTo(HashSet()) { it.trainNumber } },
                         onOpenBoard = { nav.station(s.code) },
                         onTrain = { n -> nav.train(n) },
@@ -648,8 +677,6 @@ private fun VehicleCard(
     stationName: (String?) -> String?,
     schedule: pt.carril.app.data.model.TrainSchedule?,
     progress: pt.carril.app.data.model.TrainProgress,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
     occupancy: Int?,
     following: Boolean,
     onToggleFollow: () -> Unit,
@@ -669,9 +696,10 @@ private fun VehicleCard(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
+        val sheet = rememberSheetExtra(v.key, 320.dp)
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-            SheetHandle(expanded, onExpandedChange)
-            Row(Modifier.sheetDrag(expanded, onExpandedChange), verticalAlignment = Alignment.CenterVertically) {
+            SheetHandle(sheet)
+            Row(Modifier.sheetDrag(sheet), verticalAlignment = Alignment.CenterVertically) {
                 ServiceBadge(v.category, large = true)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -723,81 +751,113 @@ private fun VehicleCard(
                 Button(onClick = onDetails, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Detalhes", maxLines = 1) }
                 pt.carril.app.ui.follow.FollowIconButton(notify, v.trainNumber, v.runDate ?: TimeUtils.today().toString())
             }
-            AnimatedVisibility(expanded) {
-                Column(Modifier.padding(top = 14.dp)) {
-                    Text("Horário", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val stops = schedule?.stops.orEmpty()
-                    if (stops.isEmpty()) {
-                        Text(if (schedule == null) "A carregar…" else "Horário indisponível.", Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        MapStopList(stops, progress)
-                    }
+            // Horário: a altura acompanha o dedo.
+            val extra = with(androidx.compose.ui.platform.LocalDensity.current) { sheet.px.value.toDp() }
+            if (sheet.open) Column(Modifier.fillMaxWidth().height(extra).clipToBounds().padding(top = 14.dp)) {
+                Text("Horário", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val stops = schedule?.stops.orEmpty()
+                if (stops.isEmpty()) {
+                    Text(if (schedule == null) "A carregar…" else "Horário indisponível.", Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    MapStopList(stops, progress, v.delaySeconds, Modifier.fillMaxWidth().weight(1f))
                 }
             }
         }
     }
 }
 
-/** Paragens resumidas (partida, as 2 antes e depois da posição, destino) para a vinheta do mapa. */
+/** Todas as paragens, com a hora prevista (atraso em tempo real) nas que faltam; abre na posição atual. */
 @Composable
-private fun MapStopList(stops: List<pt.carril.app.data.model.TrainStop>, progress: pt.carril.app.data.model.TrainProgress) {
-    var showAll by rememberSaveable(stops.size) { mutableStateOf(false) }
-    val anchor = progress.currentIndex ?: progress.nextIndex ?: progress.lastIndex
-    val rows = if (showAll) stops.indices.map { pt.carril.app.data.model.StopRow.Stop(it) } else pt.carril.app.data.model.summarizeStops(stops.size, anchor)
+private fun MapStopList(
+    stops: List<pt.carril.app.data.model.TrainStop>,
+    progress: pt.carril.app.data.model.TrainProgress,
+    delaySeconds: Int?,
+    modifier: Modifier = Modifier,
+) {
+    val anchor = progress.currentIndex ?: progress.nextIndex ?: progress.lastIndex ?: 0
+    val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (anchor - 1).coerceAtLeast(0))
     val passedUpTo = progress.currentIndex?.minus(1) ?: progress.lastIndex ?: -1
-    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-        rows.forEach { r ->
-            when (r) {
-                is pt.carril.app.data.model.StopRow.Hidden -> TextButton(onClick = { showAll = true }) {
-                    Text(if (r.count == 1) "Ver mais 1 paragem" else "Ver mais ${r.count} paragens")
-                }
-                is pt.carril.app.data.model.StopRow.Stop -> {
-                    val st = stops[r.index]
-                    val passed = r.index <= passedUpTo
-                    val here = r.index == progress.currentIndex || (progress.currentIndex == null && r.index == progress.nextIndex)
-                    val fade = if (passed) 0.5f else 1f
-                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            st.scheduled?.take(5) ?: "--:--",
-                            Modifier.width(52.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
-                        )
-                        Box(
-                            Modifier.size(8.dp).background(
-                                if (here) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = fade),
-                                CircleShape,
-                            )
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            st.name,
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (st.suppressed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (st.suppressed) Text("suprimida", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                        else st.expected?.takeIf { it != st.scheduled?.take(5) }?.let {
-                            Text(it, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = pt.carril.app.ui.theme.DelayModerate)
-                        }
-                    }
+    val delayMin = ((delaySeconds ?: 0) / 60).coerceAtLeast(0)
+    LazyColumn(modifier, state = list) {
+        items(stops.size) { i ->
+            val st = stops[i]
+            val passed = i <= passedUpTo
+            val here = i == progress.currentIndex || (progress.currentIndex == null && i == progress.nextIndex)
+            val fade = if (passed) 0.5f else 1f
+            val sched = st.scheduled?.take(5)
+            // Hora prevista: a da IP, ou a do horário mais o atraso atual (paragens que faltam).
+            val expected = (st.expected ?: if (!passed && delayMin > 0) sched?.let { TimeUtils.plusMinutes(it, delayMin) } else null)
+                ?.takeIf { it != sched }
+            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    sched ?: "--:--",
+                    Modifier.width(52.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
+                )
+                Box(
+                    Modifier.size(8.dp).background(
+                        if (here) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = fade),
+                        CircleShape,
+                    )
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    st.name,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (st.suppressed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (st.suppressed) Text("suprimida", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                else expected?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pt.carril.app.ui.theme.delayTint((delaySeconds ?: 0).coerceAtLeast(60)) ?: pt.carril.app.ui.theme.DelayModerate,
+                    )
                 }
             }
         }
     }
 }
 
-/** Pega para deslizar a vinheta (2 alturas); tocar também alterna. */
+/** Parte de baixo da vinheta (0 = encolhida, [maxPx] = aberta), que acompanha o dedo. */
+@androidx.compose.runtime.Stable
+private class SheetExtra(val maxPx: Float) {
+    val px = androidx.compose.animation.core.Animatable(0f)
+    val open: Boolean get() = px.value > 1f
+    suspend fun settle(velocity: Float) {
+        val target = when {
+            velocity < -600f -> maxPx
+            velocity > 600f -> 0f
+            px.value > maxPx / 2 -> maxPx
+            else -> 0f
+        }
+        px.animateTo(target, androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow), initialVelocity = -velocity)
+    }
+}
+
 @Composable
-private fun SheetHandle(expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
+private fun rememberSheetExtra(key: Any?, max: androidx.compose.ui.unit.Dp): SheetExtra {
+    val maxPx = with(androidx.compose.ui.platform.LocalDensity.current) { max.toPx() }
+    return remember(key, maxPx) { SheetExtra(maxPx) }
+}
+
+/** Pega para deslizar a vinheta; tocar abre ou fecha. */
+@Composable
+private fun SheetHandle(sheet: SheetExtra) {
+    val scope = rememberCoroutineScope()
     Box(
         Modifier
             .fillMaxWidth()
-            .sheetDrag(expanded, onExpandedChange)
-            .clickable(onClickLabel = if (expanded) "Encolher" else "Ver mais") { onExpandedChange(!expanded) }
+            .sheetDrag(sheet)
+            .clickable(onClickLabel = if (sheet.open) "Encolher" else "Ver mais") {
+                scope.launch { sheet.px.animateTo(if (sheet.open) 0f else sheet.maxPx) }
+            }
             .padding(top = 8.dp, bottom = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -805,18 +865,16 @@ private fun SheetHandle(expanded: Boolean, onExpandedChange: (Boolean) -> Unit) 
     }
 }
 
-/** Arrastar para cima abre, para baixo fecha. */
+/** A vinheta segue o dedo; ao largar fica aberta ou fechada (conforme a velocidade e a posição). */
 @Composable
-private fun Modifier.sheetDrag(expanded: Boolean, onExpandedChange: (Boolean) -> Unit): Modifier {
-    var acc by remember { mutableStateOf(0f) }
+private fun Modifier.sheetDrag(sheet: SheetExtra): Modifier {
+    val scope = rememberCoroutineScope()
     return this.draggable(
         orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
-        state = androidx.compose.foundation.gestures.rememberDraggableState { acc += it },
-        onDragStopped = {
-            if (acc < -40f && !expanded) onExpandedChange(true)
-            if (acc > 40f && expanded) onExpandedChange(false)
-            acc = 0f
+        state = androidx.compose.foundation.gestures.rememberDraggableState { delta ->
+            scope.launch { sheet.px.snapTo((sheet.px.value - delta).coerceIn(0f, sheet.maxPx)) }
         },
+        onDragStopped = { velocity -> sheet.settle(velocity) },
     )
 }
 
@@ -833,8 +891,6 @@ private fun StationCard(
     station: LiveStation,
     arrivals: Load<List<LiveArrival>>,
     lines: Map<Int, String>,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
     runningTrains: Set<Int>,
     onOpenBoard: () -> Unit,
     onTrain: (Int) -> Unit,
@@ -849,9 +905,10 @@ private fun StationCard(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
+        val sheet = rememberSheetExtra(station.code, 240.dp)
         Column(Modifier.padding(bottom = 4.dp)) {
-            SheetHandle(expanded, onExpandedChange)
-            Row(Modifier.sheetDrag(expanded, onExpandedChange).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            SheetHandle(sheet)
+            Row(Modifier.sheetDrag(sheet).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Tocar no nome abre as partidas e chegadas da estação.
                 Row(
                     Modifier.weight(1f).clickable(onClickLabel = "Abrir partidas e chegadas", onClick = onOpenBoard).padding(vertical = 8.dp),
@@ -886,9 +943,10 @@ private fun StationCard(
                     if (list.isEmpty()) {
                         Text(if (tab == 0) "Sem partidas nas próximas horas." else "Sem chegadas nas próximas horas.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    // Encolhida: os 4 próximos; deslizada para cima: todos, com scroll.
-                    LazyColumn(Modifier.heightIn(max = if (expanded) 440.dp else 260.dp)) {
-                        items(if (expanded) list else list.take(4)) { a ->
+                    // Encolhida: cerca de 4 comboios; ao deslizar para cima a lista cresce com o dedo.
+                    val extra = with(androidx.compose.ui.platform.LocalDensity.current) { sheet.px.value.toDp() }
+                    LazyColumn(Modifier.heightIn(max = 240.dp + extra)) {
+                        items(list) { a ->
                             ArrivalRow(
                                 a,
                                 onClick = { onTrain(a.trainNumber) },
@@ -896,9 +954,6 @@ private fun StationCard(
                                 line = lines[a.trainNumber],
                                 onShowOnMap = if (a.trainNumber in runningTrains) ({ onShowTrain(a.trainNumber) }) else null,
                             )
-                        }
-                        if (!expanded && list.size > 4) item {
-                            TextButton(onClick = { onExpandedChange(true) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Ver mais ${list.size - 4} comboios") }
                         }
                     }
                 }
