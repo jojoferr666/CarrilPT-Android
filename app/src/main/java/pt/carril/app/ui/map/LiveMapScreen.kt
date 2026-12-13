@@ -51,6 +51,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -837,12 +840,12 @@ private fun StationCard(
                 Text(station.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Fechar") }
             }
-            androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 listOf("Partidas", "Chegadas").forEachIndexed { i, label ->
-                    androidx.compose.material3.SegmentedButton(
+                    SegmentedButton(
                         selected = tab == i,
                         onClick = { tab = i },
-                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, 2),
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
                         label = { Text(label, maxLines = 1) },
                     )
                 }

@@ -64,7 +64,7 @@ private object BannerPrefs {
             val route = when { b.train != null -> Routes.train(b.train); b.kind == "ocorrencia" -> Routes.OCCURRENCES; b.kind == "ip" -> Routes.ALERTS; else -> null }
             NotificationLog.add(ctx, kind, b.title, b.body.orEmpty(), main = true, route = route)
         }
-        p.edit().putStringSet("no_sino", (logged + fresh.map { it.id }).takeLast(300).toSet()).apply()
+        p.edit().putStringSet("no_sino", (logged + fresh.map { it.id }).toList().takeLast(300).toSet()).apply()
     }
 }
 
