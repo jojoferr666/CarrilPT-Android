@@ -273,21 +273,39 @@ class SupabaseApi(baseUrl: String, private val key: String) {
             )
         }
 
-    /** Foto da estação (10_fotos.sql), com autor e licença para a legenda obrigatória. */
-    suspend fun stationPhoto(code: String): StationPhoto? {
+    /** O que pode aparecer no topo do Início (15_avisos.sql): avisos da app, ocorrências no topo, último aviso da IP. */
+    suspend fun appBanners(): List<AppBanner> =
+        rpc("app_banners", buildJsonObject { }).mapNotNull { o ->
+            AppBanner(
+                id = o.str("id") ?: return@mapNotNull null,
+                kind = o.str("kind") ?: "info",
+                title = o.str("title") ?: return@mapNotNull null,
+                body = o.str("body"),
+                url = o.str("url")?.takeIf { it.startsWith("https://") },
+                train = o.int("train"),
+                station = o.str("station"),
+            )
+        }
+
+    /** Fotos da estação (10_fotos.sql + 16_fotos.sql), pela ordem; cada uma com autor e licença para a legenda obrigatória. */
+    suspend fun stationPhotos(code: String): List<StationPhoto> {
         check(enabled) { "Supabase não configurado" }
         val url = "$base/rest/v1/station_photos".toHttpUrl().newBuilder()
             .addQueryParameter("station_code", "eq.$code")
             .addQueryParameter("select", "thumb_url,author,license,license_url,page_url")
+            .addQueryParameter("order", "position")
+            .addQueryParameter("limit", "5")
             .build()
-        val o = parseJson(Http.get(url, headers)).arr()?.firstOrNull()?.obj() ?: return null
-        return StationPhoto(
-            thumbUrl = o.str("thumb_url") ?: return null,
-            author = o.str("author"),
-            license = o.str("license"),
-            licenseUrl = o.str("license_url"),
-            pageUrl = o.str("page_url") ?: return null,
-        )
+        return parseJson(Http.get(url, headers)).arr().orEmpty().mapNotNull { el ->
+            val o = el.obj() ?: return@mapNotNull null
+            StationPhoto(
+                thumbUrl = o.str("thumb_url") ?: return@mapNotNull null,
+                author = o.str("author"),
+                license = o.str("license"),
+                licenseUrl = o.str("license_url"),
+                pageUrl = o.str("page_url") ?: return@mapNotNull null,
+            )
+        }
     }
 
     // ---------- Partilha em direto (11_partilha.sql) ----------
@@ -451,3 +469,17 @@ class SupabaseApi(baseUrl: String, private val key: String) {
 
 /** Foto de uma estação na Wikimedia Commons (licença livre: autor e licença têm de aparecer). */
 data class StationPhoto(val thumbUrl: String, val author: String?, val license: String?, val licenseUrl: String?, val pageUrl: String)
+
+/** Faixa do topo do Início. [kind]: greve, horarios, info, ocorrencia, ip. */
+data class AppBanner(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val body: String?,
+    val url: String?,
+    val train: Int? = null,
+    val station: String? = null,
+) {
+    /** Ordem quando há várias: greve > aviso da app > ocorrência no topo > aviso da IP. */
+    val priority: Int get() = when (kind) { "greve" -> 0; "horarios", "info" -> 1; "ocorrencia" -> 2; else -> 3 }
+}

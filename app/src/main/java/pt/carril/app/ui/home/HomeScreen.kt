@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -121,12 +122,21 @@ fun HomeScreen(nav: AppNav) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                val unseen by pt.carril.app.follow.NotificationLog.unseen.collectAsStateWithLifecycle()
+                IconButton(onClick = { nav.go(Routes.NOTIFICATIONS) }) {
+                    androidx.compose.material3.BadgedBox(badge = { if (unseen > 0) androidx.compose.material3.Badge() }) {
+                        Icon(Icons.Outlined.Notifications, contentDescription = if (unseen > 0) "Notificações, $unseen por ver" else "Notificações")
+                    }
+                }
                 IconButton(onClick = { nav.go(Routes.SETTINGS) }) {
                     Icon(Icons.Outlined.Settings, contentDescription = "Definições")
                 }
             }
             Spacer(Modifier.height(20.dp))
         }
+
+        // Faixas: atualização, avisos (horários, greves), ocorrências no topo, aviso da IP
+        item { TopBanners(nav) }
 
         // A minha viagem (só enquanto há uma viagem ativa)
         item { pt.carril.app.ui.mytrip.MyTripHomeCard(nav, Modifier.padding(bottom = 16.dp)) }

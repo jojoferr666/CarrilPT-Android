@@ -13,3 +13,4 @@
 *.keystore
 *.jks
 __pycache__/
+app/google-services.json

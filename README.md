@@ -28,6 +28,95 @@ Design moderno e minimalista: Material 3, cores sólidas (sem gradientes), tema 
 | Modo escuro | **Definições → Tema** (Automático / Claro / Escuro) | — |
 | Sobre, Privacidade, Contacto, Donativo | **Mais** | — |
 
+### Novidades da versão 1.15
+
+- **Planeador**: corrigido o transbordo para um comboio que já tinha partido da estação de origem (ex.: São Bento → Aveiro com transbordo em Campanhã).
+- **Faixas no topo do Início**: avisos da app (ex.: novos horários, escritos no Supabase em `app_notices`), ocorrências que um colaborador pôs no topo, o aviso mais recente da IP e a versão nova da app. Cada uma fecha-se com o X e não volta. Ordem: greve > aviso > ocorrência > IP.
+- **Sininho** ao lado das Definições: histórico de notificações dos últimos 30 dias (só no telemóvel). Os comboios seguidos ficam numa linha por comboio e dia, com o pormenor (paragens, subidas do atraso) por baixo. Ponto quando há notificações por ver; botão "Limpar".
+- **Lembretes das viagens guardadas** configuráveis: na véspera (hora à escolha) e no próprio dia (1, 2, 3 ou 6 h antes, ou não).
+- **Avisos da IP por notificação (push, Firebase)**: o Supabase lê o feed da IP a cada 5 min e, quando há um aviso novo, envia-o por tópico (sem guardar nenhum identificador do telemóvel). Definições: Não notificar · Só ferroviários · Todos; e "Guardar no sininho".
+- **Colaboradores**: ao escrever uma ocorrência, "Mostrar no topo da app" até ao fim do dia, 12, 24 ou 36 h. O autor pode tirá-la do topo antes (ícone do pin na lista de ocorrências).
+- **Mapa**: a vinheta do comboio desliza para cima e mostra o horário resumido; o percurso fica destacado (feito esbatido, por fazer forte) com as paragens, e o resto da rede fica discreto. A vinheta da estação tem Partidas | Chegadas, a linha de cada comboio à direita, mais comboios ao deslizar e um ícone para ir ao comboio no mapa. Centrar um comboio ou estação usa o centro da parte visível do mapa.
+- **Página do comboio**: por omissão sem estações sem paragem nem cruzamentos (interruptores para os mostrar); com mais de 8 paragens mostra a partida, as 2 antes e depois da posição e o destino, com "Ver mais X paragens".
+- **Página da estação**: em "agora", "Ver comboios anteriores" acrescenta por cima os da última hora (esbatidos, com "Partiu +7 min").
+- **Fotos das estações**: até 5 por estação (deslizar, com autor e licença de cada uma); mais estações com foto (categoria da Commons e fotos geolocalizadas a rever); sem foto, um minimapa.
+- **Atualizações sem a Play Store**: a app vê uma vez por dia se há versão nova (Definições → Atualizações, e faixa no Início), descarrega o APK do GitHub, confirma o SHA-256 e abre o instalador do Android. Página de download: `https://jojoferr666.github.io/CarrilPT-Android/app/`.
+
+#### O que tens de fazer para a 1.15
+
+0. **Antes de copiar o zip, apaga a pasta `app/src`** (ficheiros antigos que ficam para trás partem o build).
+
+1. **Supabase → SQL Editor**, por esta ordem: `supabase/15_avisos.sql` (avisos da app, ocorrências no topo, avisos da IP e agendamento `carril-avisos-ip`) e `supabase/16_fotos.sql` (várias fotos por estação). Nota: no briefing estavam como 15/19/20 separados; ficaram juntos no `15_avisos.sql`.
+   Verificar uns 10 min depois: `select count(*), max(first_seen) from ip_alerts;` e `select * from app_banners();`.
+2. **Aviso dos novos horários** (13 a 27 de dezembro), no SQL Editor:
+   ```sql
+   insert into app_notices (id, kind, title, body, url, start_date, end_date) values
+     ('horarios-2026-12', 'horarios', 'Novos horários da CP',
+      'Novos horários desde 13 de dezembro. A CarrilPT já os usa.',
+      'https://www.cp.pt', '2026-12-13', '2026-12-27');
+   ```
+3. **GitHub → Actions → "Fotos das estações" → Run workflow** (depois do `16_fotos.sql`). Fotos a rever:
+   `select station_code, file, page_url from station_photos where not approved;` e aprovar com
+   `update station_photos set approved = true where file = '...';`. No `tools/station_photos_overrides.csv`
+   podes pôr várias linhas por estação; `-ficheiro.jpg` exclui uma foto e `-` deixa a estação sem foto.
+4. **Firebase (notificações dos avisos da IP)** — ver "Firebase passo a passo" abaixo.
+5. **Chave de assinatura e publicação** — ver "Atualizações sem a Play Store" abaixo.
+
+#### Firebase passo a passo
+
+1. [console.firebase.google.com](https://console.firebase.google.com) → **Adicionar projeto** → nome `CarrilPT` → Google Analytics pode ficar desligado.
+2. No projeto → ícone **Android** ("Adicionar app") → nome do pacote **`pt.carril.app`**, alcunha `CarrilPT` (o SHA-1 não é preciso) → **Registar app** → **Descarregar google-services.json**. Os passos seguintes do assistente (SDK) já estão feitos no projeto: salta-os.
+3. Põe o ficheiro em **`app/google-services.json`** (está no `.gitignore`: não vai para o GitHub). No Android Studio: *Sync* e *Run*. Em Definições → Avisos da IP deixa de aparecer "ainda não estão ativas".
+4. **GitHub → Settings → Secrets → Actions → New repository secret** `GOOGLE_SERVICES_JSON` = o conteúdo inteiro do ficheiro (para a Action "Publicar versão").
+5. Firebase → ⚙ **Definições do projeto → Contas de serviço → Gerar nova chave privada** → fica um ficheiro `.json`. É uma chave secreta: guarda-a fora do projeto e nunca a ponhas no GitHub nem na app.
+6. **Supabase CLI** (no PC, na pasta do projeto):
+   ```bash
+   npx supabase login
+   npx supabase link --project-ref <ref>          # o <ref> é o abcdefgh de https://abcdefgh.supabase.co
+   openssl rand -hex 32                          # gera o segredo do push (copia o resultado)
+   npx supabase secrets set CARRIL_PUSH_SECRET=<segredo> FIREBASE_SERVICE_ACCOUNT="$(cat /caminho/chave-firebase.json)"
+   npx supabase functions deploy push-avisos --no-verify-jwt
+   ```
+   (No Windows/PowerShell: `$env:FB = Get-Content -Raw C:\caminho\chave-firebase.json` e `npx supabase secrets set FIREBASE_SERVICE_ACCOUNT="$env:FB"`.)
+   Alternativa sem CLI: Supabase → **Edge Functions → Deploy a new function → Via Editor**, nome `push-avisos`, cola `supabase/functions/push-avisos/index.ts`, desliga **Verify JWT**; e em **Edge Functions → Secrets** cria `CARRIL_PUSH_SECRET` e `FIREBASE_SERVICE_ACCOUNT`.
+7. **Vault** (SQL Editor), com o mesmo segredo do passo 6:
+   ```sql
+   select vault.create_secret('https://<ref>.supabase.co', 'carril_project_url');
+   select vault.create_secret('<segredo>', 'carril_push_secret');
+   ```
+8. **Testar**: com a app instalada (compilada com o `google-services.json`) e "Só ferroviários" ou "Todos":
+   ```sql
+   insert into ip_alerts (link, title, summary, rail)
+   values ('https://www.infraestruturasdeportugal.pt/teste-carrilpt', 'Teste CarrilPT', 'Notificação de teste', true);
+   select status_code, content from net._http_response order by created desc limit 3;  -- 200 = enviado
+   delete from ip_alerts where link = 'https://www.infraestruturasdeportugal.pt/teste-carrilpt';
+   ```
+   A notificação chega em segundos. Erro 401 = segredo diferente entre o Vault e a função; 500 "falta FIREBASE_SERVICE_ACCOUNT" = segredo da função em falta.
+
+**Privacidade.** O push é por tópico (`avisos-ip-ferrovia`, `avisos-ip-todos`): a CarrilPT não guarda nenhum identificador do telemóvel. O Firebase (Google) entrega as mensagens; convém acrescentar isto à política de privacidade (`docs/privacidade.html`).
+
+#### Atualizações sem a Play Store
+
+O Android só instala uma versão por cima de outra se estiverem assinadas com **a mesma chave**. Até à 1.14 a app era assinada com a chave de debug do teu PC; a partir da 1.15 usa uma chave fixa.
+
+1. **Criar a chave** (uma vez, fora da pasta do projeto):
+   ```bash
+   keytool -genkeypair -v -keystore carrilpt-release.jks -alias carrilpt -keyalg RSA -keysize 4096 -validity 10000
+   ```
+   Guarda o ficheiro e as passwords num sítio seguro (e uma cópia de segurança). **Se a perderes, nunca mais consegues publicar atualizações por cima.**
+2. **No PC**, em `local.properties`:
+   ```
+   RELEASE_STORE_FILE=/caminho/para/carrilpt-release.jks
+   RELEASE_STORE_PASSWORD=...
+   RELEASE_KEY_ALIAS=carrilpt
+   RELEASE_KEY_PASSWORD=...
+   ```
+3. **No GitHub** (Secrets → Actions): `KEYSTORE_BASE64` (o ficheiro em base64: `base64 -w0 carrilpt-release.jks`; no Windows `[Convert]::ToBase64String([IO.File]::ReadAllBytes("carrilpt-release.jks"))`), `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`carrilpt`) e `KEY_PASSWORD`.
+4. **Publicar**: Actions → **"Publicar versão"** → *Run workflow* → escreve as novidades (uma por linha). Cria a Release `v1.15` com o APK e atualiza `docs/app/version.json`. A página `…/CarrilPT-Android/app/` passa a mostrar a versão e o botão de download; as apps instaladas veem a versão nova no dia seguinte (ou logo em Definições → Atualizações → Procurar).
+5. **Quem tem a 1.14** (assinada com outra chave) tem de **desinstalar uma vez** e instalar a 1.15 da página; daí para a frente atualiza por cima. Favoritos e viagens guardadas perdem-se nessa desinstalação.
+6. **Links diretos na app (assetlinks)**: a impressão digital passa a ser a da chave nova: `keytool -list -v -keystore carrilpt-release.jks -alias carrilpt` → linha SHA256.
+7. **Versões seguintes**: sobe `versionCode` e `versionName` em `app/build.gradle.kts` e corre de novo "Publicar versão".
+
 ### Novidades da versão 1.14
 
 - **Pontualidade** é uma aba principal (Início · Pontualidade · Mapa · Viagens · Mais) e substitui a aba Estações. Mostra a rede agora, histórico de 7/30/90 dias, pontualidade por serviço, por hora prevista e por dia da semana, e as estações com mais atrasos. A "Fiabilidade" sai do menu Mais e fica acessível a partir desta aba.

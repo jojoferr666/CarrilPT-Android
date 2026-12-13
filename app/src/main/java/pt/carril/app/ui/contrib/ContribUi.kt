@@ -295,14 +295,21 @@ private fun ModelPicker(selected: TrainModel?, auto: TrainModel?, onPick: (Train
 }
 
 /** Escrever uma ocorrência (opcionalmente associada a um comboio e a uma estação). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OccurrenceDialog(
     initialTrain: Int?,
-    onSave: suspend (text: String, train: Int?, station: String?) -> Unit,
+    onSave: suspend (text: String, train: Int?, station: String?, pinHours: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var text by rememberSaveable { mutableStateOf("") }
+    // Mostrar no topo da app (vinheta na página inicial) durante algumas horas; por omissão até ao fim do dia.
+    var pinHours by rememberSaveable { mutableStateOf(0) }
+    val endOfDay = androidx.compose.runtime.remember {
+        val now = java.time.ZonedDateTime.now(TimeUtils.Lisbon)
+        java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(TimeUtils.Lisbon)).toMinutes().let { ((it + 59) / 60).toInt().coerceAtLeast(1) }
+    }
     var train by rememberSaveable { mutableStateOf(initialTrain?.toString().orEmpty()) }
     var station by rememberSaveable { mutableStateOf("") }
     var busy by rememberSaveable { mutableStateOf(false) }
@@ -344,13 +351,32 @@ fun OccurrenceDialog(
                     singleLine = true,
                     shape = MaterialTheme.shapes.small,
                 )
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.layout.Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Mostrar no topo da app", style = MaterialTheme.typography.bodyLarge)
+                        Text("Aparece na página inicial de todos até fecharem", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Switch(checked = pinHours > 0, onCheckedChange = { pinHours = if (it) endOfDay else 0 })
+                }
+                if (pinHours > 0) {
+                    Text("Até", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        listOf(endOfDay to "Fim do dia", 12 to "12 h", 24 to "24 h", 36 to "36 h").distinctBy { it.first }.forEach { (h, label) ->
+                            androidx.compose.material3.FilterChip(selected = pinHours == h, onClick = { pinHours = h }, label = { Text(label) })
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(enabled = !busy && text.isNotBlank(), onClick = {
                 busy = true
                 scope.launch {
-                    val r = runCatching { onSave(text, train.toIntOrNull(), station.ifBlank { null }) }
+                    val r = runCatching { onSave(text, train.toIntOrNull(), station.ifBlank { null }, pinHours) }
                     busy = false
                     r.onSuccess { onDismiss() }.onFailure { error = it.message ?: "Não foi possível guardar." }
                 }
@@ -374,6 +400,7 @@ fun CarrilOccurrenceRow(o: CarrilOccurrence, onClick: (() -> Unit)?, trailing: (
     ListRow(
         title = o.text,
         subtitle = listOfNotNull(
+            "No topo da app".takeIf { o.pinned },
             o.train?.let { "Comboio $it" }, o.station, o.author, whenText,
             if (o.fromTrainStatus) "trainstatus.pt" else "CarrilPT",
         ).joinToString(" · ").ifBlank { null },

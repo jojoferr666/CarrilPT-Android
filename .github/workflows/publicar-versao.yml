@@ -1,0 +1,111 @@
+name: Publicar versão
+
+# Compila o APK de release assinado com a chave da CarrilPT, cria uma Release no GitHub com ele
+# e atualiza docs/app/version.json (que a app e a página /app/ leem para saber se há versão nova).
+#
+# Secrets necessários (Settings → Secrets and variables → Actions):
+#   KEYSTORE_BASE64        a keystore de release em base64 (ver README, "Atualizações sem a Play Store")
+#   KEYSTORE_PASSWORD      password da keystore
+#   KEY_ALIAS              nome da chave dentro da keystore
+#   KEY_PASSWORD           password da chave
+#   SUPABASE_URL, SUPABASE_ANON_KEY   (já existem)
+#   GOOGLE_SERVICES_JSON   (opcional) conteúdo do google-services.json do Firebase, para o push
+
+on:
+  workflow_dispatch:
+    inputs:
+      notas:
+        description: "Novidades desta versão (uma por linha)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publicar-versao
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Chave de assinatura e Firebase
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Falta o secret KEYSTORE_BASE64. Sem a chave fixa as atualizações não instalam por cima."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "::warning::Sem GOOGLE_SERVICES_JSON: a versão sai sem notificações push."
+          fi
+
+      - name: Compilar APK de release
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          RELEASE_STORE_FILE: release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+
+      - name: Versão, ficheiro e version.json
+        id: v
+        env:
+          NOTAS: ${{ inputs.notas }}
+        run: |
+          code=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
+          name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          apk="carrilpt-${name}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          size=$(stat -c%s "$apk")
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${name}/${apk}"
+          mkdir -p docs/app
+          python3 - "$code" "$name" "$url" "$sha" "$size" <<'PY'
+          import json, os, sys, datetime
+          code, name, url, sha, size = sys.argv[1:]
+          notes = [l.strip(" -•\t") for l in os.environ["NOTAS"].splitlines() if l.strip()]
+          json.dump({
+              "versionCode": int(code), "versionName": name, "date": datetime.date.today().isoformat(),
+              "notes": notes, "apk": url, "sha256": sha, "size": int(size), "minSdk": 26,
+          }, open("docs/app/version.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PY
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$NOTAS" > notas.txt
+
+      - name: Criar a Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.v.outputs.name }}" "${{ steps.v.outputs.apk }}" \
+            --title "CarrilPT ${{ steps.v.outputs.name }}" --notes-file notas.txt
+
+      - name: Publicar version.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/app/version.json
+          git commit -m "CarrilPT ${{ steps.v.outputs.name }} publicada"
+          git push

@@ -20,6 +20,9 @@ enum class RealtimeSource(val label: String, val description: String) {
 /** O que a linha da rede ferroviária mostra no mapa. */
 enum class InfraMode(val label: String) { LINES("Linhas"), SPEED("Velocidade máxima"), TRACKS("N.º de vias") }
 
+/** Avisos novos da Infraestruturas de Portugal por notificação push. */
+enum class IpAlertsMode(val label: String) { OFF("Não notificar"), RAIL("Só ferroviários"), ALL("Todos") }
+
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accent: AccentColor = AccentColor.TEAL,
@@ -59,6 +62,13 @@ data class Settings(
     /** Sons da CarrilPT (anúncio da CP e apito) ou os sons do telemóvel. */
     val appSounds: Boolean = true,
     val myTripAlarmMin: Int = 5,
+    /** Avisos da IP: notificações push e se ficam no sininho. */
+    val ipAlertsMode: IpAlertsMode = IpAlertsMode.RAIL,
+    val ipAlertsInBell: Boolean = true,
+    /** Viagens guardadas: lembrete na véspera (a esta hora) e N horas antes (0 = desligado). */
+    val reminderDayBefore: Boolean = true,
+    val reminderDayBeforeHour: Int = 20,
+    val reminderHoursBefore: Int = 3,
 ) {
     val isContributor: Boolean get() = contributorName != null
 }
@@ -109,6 +119,11 @@ class SettingsStore(context: Context) {
         myTripAlarmOn = prefs.getBoolean(K_MYTRIP_ALARM, false),
         appSounds = prefs.getBoolean(K_APP_SOUNDS, true),
         myTripAlarmMin = prefs.getInt(K_MYTRIP_ALARM_MIN, 5).coerceIn(1, 30),
+        ipAlertsMode = prefs.getString(K_IP_ALERTS, null)?.let { runCatching { IpAlertsMode.valueOf(it) }.getOrNull() } ?: IpAlertsMode.RAIL,
+        ipAlertsInBell = prefs.getBoolean(K_IP_BELL, true),
+        reminderDayBefore = prefs.getBoolean(K_REM_EVE, true),
+        reminderDayBeforeHour = prefs.getInt(K_REM_EVE_HOUR, 20).coerceIn(17, 23),
+        reminderHoursBefore = prefs.getInt(K_REM_HOURS, 3).coerceIn(0, 12),
     )
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) {
@@ -140,6 +155,11 @@ class SettingsStore(context: Context) {
     fun setMyTripAlarm(on: Boolean) = edit { putBoolean(K_MYTRIP_ALARM, on) }
     fun setAppSounds(on: Boolean) = edit { putBoolean(K_APP_SOUNDS, on) }
     fun setMyTripAlarmMin(min: Int) = edit { putInt(K_MYTRIP_ALARM_MIN, min.coerceIn(1, 30)) }
+    fun setIpAlertsMode(mode: IpAlertsMode) = edit { putString(K_IP_ALERTS, mode.name) }
+    fun setIpAlertsInBell(on: Boolean) = edit { putBoolean(K_IP_BELL, on) }
+    fun setReminderDayBefore(on: Boolean) = edit { putBoolean(K_REM_EVE, on) }
+    fun setReminderDayBeforeHour(hour: Int) = edit { putInt(K_REM_EVE_HOUR, hour.coerceIn(17, 23)) }
+    fun setReminderHoursBefore(hours: Int) = edit { putInt(K_REM_HOURS, hours.coerceIn(0, 12)) }
 
     /** Sessão do contribuidor CarrilPT (tokens do Supabase Auth, só neste dispositivo, cifrados). */
     fun session(): pt.carril.app.data.remote.ContribSession? {
@@ -189,6 +209,11 @@ class SettingsStore(context: Context) {
         /** Também em res/xml/backup_rules.xml e data_extraction_rules.xml. */
         const val SESSION_FILE = "contrib_session"
         const val K_THEME = "theme"
+        const val K_IP_ALERTS = "ip_alerts_mode"
+        const val K_IP_BELL = "ip_alerts_bell"
+        const val K_REM_EVE = "reminder_eve"
+        const val K_REM_EVE_HOUR = "reminder_eve_hour"
+        const val K_REM_HOURS = "reminder_hours"
         const val K_ACCENT = "accent"
         const val K_FERTAGUS = "fertagus"
         const val K_REFRESH = "refresh"

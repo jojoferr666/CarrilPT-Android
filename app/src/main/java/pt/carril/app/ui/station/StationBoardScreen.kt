@@ -10,6 +10,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import pt.carril.app.data.model.LiveStation
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -210,11 +212,17 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
         return days.flatMap { servicesFor(it) }.distinctBy { Triple(it.train, it.serviceDate, it.depSeconds ?: it.arrSeconds) }
     }
 
-    fun setDate(d: LocalDate) { _date.value = d; _hours.value = windowHours; load() }
-    fun setTime(t: LocalTime?) { _time.value = t; _hours.value = windowHours; load() }
+    fun setDate(d: LocalDate) { _date.value = d; _hours.value = windowHours; _earlier.value = 0; load() }
+    fun setTime(t: LocalTime?) { _time.value = t; _hours.value = windowHours; _earlier.value = 0; load() }
     fun more() { _hours.value = (_hours.value + windowHours).coerceAtMost(24); load() }
 
-    private fun cacheKey() = "$code|${_date.value}|${_time.value}|${_hours.value}"
+    private val _earlier = MutableStateFlow(0)
+    /** Horas de comboios anteriores acrescentadas por cima ("agora"). */
+    val earlier: StateFlow<Int> = _earlier.asStateFlow()
+    /** "Ver comboios anteriores": mais uma hora para trás, sem mudar o filtro. */
+    fun earlier() { _earlier.value = (_earlier.value + 1).coerceAtMost(12); load() }
+
+    private fun cacheKey() = "$code|${_date.value}|${_time.value}|${_hours.value}|${_earlier.value}"
 
     fun load() {
         job?.cancel()
@@ -235,9 +243,11 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
             // "Agora": pede também as últimas 3 h, para apanhar comboios atrasados que pelo horário
             // já deviam ter passado mas ainda não passaram (filtrados depois pela hora prevista).
             val isNow = t == null && d == now.toLocalDate()
-            val fetchStart = if (isNow) now.minusHours(3).withSecond(0).withNano(0) else start
-            val fetchHours = if (isNow) hours + 3 else hours
-            fun finish(b: StationBoard): StationBoard = if (isNow) withEta(b, now, start) else b
+            val earlier = _earlier.value
+            val back = maxOf(3L, earlier + 1L)
+            val fetchStart = if (isNow) now.minusHours(back).withSecond(0).withNano(0) else start
+            val fetchHours = if (isNow) hours + back else hours
+            fun finish(b: StationBoard): StationBoard = if (isNow) withEta(b, now, start, earlier) else b
             // Passageiros pelo horário GTFS (Supabase); mercadorias e serviço pela IP.
             if (c.timetable.enabled) {
                 val gtfsRows = async { runCatching { gtfsRows(fetchStart, fetchHours) }.getOrNull() }
@@ -282,9 +292,24 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     /** N.º de comboios de mercadorias e de serviço que passam aqui no dia (IP). */
     val freightDay: StateFlow<Pair<LocalDate, Load<Pair<Int, Int>>>?> = _freightDay.asStateFlow()
 
-    private val _photo = MutableStateFlow<Pair<pt.carril.app.data.remote.StationPhoto, androidx.compose.ui.graphics.ImageBitmap>?>(null)
-    /** Foto da estação (Wikimedia Commons) já descodificada; null = sem foto. */
-    val photo: StateFlow<Pair<pt.carril.app.data.remote.StationPhoto, androidx.compose.ui.graphics.ImageBitmap>?> = _photo.asStateFlow()
+    private val _photos = MutableStateFlow<List<pt.carril.app.data.remote.StationPhoto>?>(null)
+    /** Fotos da estação (Wikimedia Commons); null = a carregar, vazia = sem foto (mostra o minimapa). */
+    val photos: StateFlow<List<pt.carril.app.data.remote.StationPhoto>?> = _photos.asStateFlow()
+    private val bitmaps = HashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
+
+    /** Descarrega só a foto que está à vista (miniatura de 800 px), guardada enquanto o ecrã está aberto. */
+    suspend fun photoBitmap(p: pt.carril.app.data.remote.StationPhoto): androidx.compose.ui.graphics.ImageBitmap? {
+        synchronized(bitmaps) { bitmaps[p.thumbUrl] }?.let { return it }
+        val bmp = runCatching {
+            val bytes = pt.carril.app.data.remote.Http.bytes(p.thumbUrl.toHttpUrl())
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull() ?: return null
+        synchronized(bitmaps) { bitmaps[p.thumbUrl] = bmp }
+        return bmp
+    }
+
+    /** A estação no mapa (para o minimapa quando não há foto). */
+    val stationPoint: LiveStation? get() = c.live.stations.value.firstOrNull { StationIds.same(it.code, code) }
     private val _punctuality = MutableStateFlow<Load<pt.carril.app.data.model.DelayCounts?>?>(null)
     /** Pontualidade das partidas desta estação nos últimos 7 dias. */
     val punctuality: StateFlow<Load<pt.carril.app.data.model.DelayCounts?>?> = _punctuality.asStateFlow()
@@ -295,12 +320,7 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
         if (!photoRequested) {
             photoRequested = true
             viewModelScope.launch {
-                _photo.value = runCatching {
-                    val p = c.timetable.stationPhoto(code) ?: return@runCatching null
-                    val bytes = pt.carril.app.data.remote.Http.bytes(p.thumbUrl.toHttpUrl())
-                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
-                    p to bmp.asImageBitmap()
-                }.getOrNull()
+                _photos.value = runCatching { c.timetable.stationPhotos(code) }.getOrDefault(emptyList())
             }
         }
         if (_punctuality.value == null || _punctuality.value is Load.Error) viewModelScope.launch {
@@ -328,7 +348,7 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
      * continua no quadro enquanto, com o atraso atual, ainda não passou aqui.
      * Junta também a hora prevista aos comboios atrasados que ainda não têm observação.
      */
-    private fun withEta(b: StationBoard, now: LocalDateTime, from: LocalDateTime): StationBoard {
+    private fun withEta(b: StationBoard, now: LocalDateTime, from: LocalDateTime, earlierHours: Int = 0): StationBoard {
         val live = c.live.state.value.vehicles.filter { it.status.isRunning }.associateBy { it.trainNumber }
         val zone = TimeUtils.Lisbon
         val nowSec = now.atZone(zone).toEpochSecond()
@@ -349,7 +369,11 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
                 if (x < at - 6 * 3600) x += 86_400
                 x
             } ?: (at + delay)
-            if (e.passed || passedHere || e.suppressed || expectedSec < nowSec - 60) return null
+            if (e.passed || passedHere || e.suppressed || expectedSec < nowSec - 60) {
+                // "Ver comboios anteriores": os da(s) última(s) hora(s) ficam, esbatidos.
+                if (earlierHours > 0 && at >= fromSec - earlierHours * 3600L) return if (e.suppressed) e else e.copy(passed = true)
+                return null
+            }
             return eta(e, at, delay)
         }
         return b.copy(
@@ -368,11 +392,12 @@ fun StationBoardScreen(nav: AppNav, code: String) {
     val date by vm.date.collectAsStateWithLifecycle()
     val time by vm.time.collectAsStateWithLifecycle()
     val result by vm.result.collectAsStateWithLifecycle()
+    val earlier by vm.earlier.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val hours by vm.hours.collectAsStateWithLifecycle()
     val liveByNumber by vm.liveByNumber.collectAsStateWithLifecycle()
     val services by vm.services.collectAsStateWithLifecycle()
-    val photo by vm.photo.collectAsStateWithLifecycle()
+    val photos by vm.photos.collectAsStateWithLifecycle()
     val punctuality by vm.punctuality.collectAsStateWithLifecycle()
     val platformOf = remember(services) { services.orEmpty().associate { it.train to it.platform } }
 
@@ -437,7 +462,12 @@ fun StationBoardScreen(nav: AppNav, code: String) {
         val pageServices = page == 0
         val direction = if (pageServices) BoardDirection.DEPARTURES else BoardDirection.entries[page - 1]
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            if (pageServices) photo?.let { (p, bmp) -> item { StationPhotoCard(p, bmp) } }
+            if (pageServices) photos?.let { list ->
+                item {
+                    if (list.isNotEmpty()) StationPhotoCard(list, vm::photoBitmap)
+                    else vm.stationPoint?.let { StationMiniMap(it) }
+                }
+            }
             item {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Spacer(Modifier.height(12.dp))
@@ -495,6 +525,14 @@ fun StationBoardScreen(nav: AppNav, code: String) {
                     if (board != null) {
                         r.value.error?.let { msg ->
                             item { InfoBanner(msg, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), icon = Icons.Outlined.Info) }
+                        }
+                        // Só em "agora" (hoje, hora atual).
+                        if (time == null && date == TimeUtils.today()) item {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.Center) {
+                                androidx.compose.material3.TextButton(onClick = { vm.earlier() }) {
+                                    Text(if (earlier == 0) "Ver comboios anteriores" else "Ver mais 1 hora antes")
+                                }
+                            }
                         }
                         val entries: List<BoardItem> = when (direction) {
                             BoardDirection.DEPARTURES -> board.departures.map { BoardItem(it, true) }
@@ -571,6 +609,9 @@ private fun ipDateToIso(d: String): String? {
     if (p.size != 3) return null
     return if (p[0].length == 4) d else "${p[2]}-${p[1]}-${p[0]}"
 }
+
+private fun delayMinOf(e: BoardEntry, live: LiveVehicle?): Int? =
+    live?.takeIf { it.status != VehicleStatus.CANCELLED }?.delaySeconds?.let { Math.round(it / 60.0).toInt() } ?: e.delayMinutes
 
 @Composable
 private fun BoardRow(
@@ -673,7 +714,8 @@ private fun BoardRow(
             )
             val note = when {
                 e.suppressed -> "Suprimido"
-                e.passed -> if (isDeparture) "Partiu" else "Chegou"
+                // Com o atraso final (aproximado pelo atraso em tempo real), ex.: "Partiu +7 min".
+                e.passed -> (if (isDeparture) "Partiu" else "Chegou") + (delayMinOf(e, live)?.takeIf { it > 0 }?.let { " +$it min" } ?: "")
                 else -> null
             }
             if (note != null) {
@@ -697,23 +739,70 @@ private fun BoardRow(
 
 /** Serviços da estação no dia: categorias, linhas, destinos e primeiro/último comboio. */
 @OptIn(ExperimentalLayoutApi::class)
-/** Foto da estação, com a legenda que a licença obriga (autor · licença · Wikimedia Commons). */
+/**
+ * Fotos da estação (até 5): deslizar com pontos por baixo; a legenda que a licença obriga
+ * (autor · licença · Wikimedia Commons) muda com a foto. Só se descarrega a foto à vista.
+ */
 @Composable
-private fun StationPhotoCard(p: pt.carril.app.data.remote.StationPhoto, bmp: androidx.compose.ui.graphics.ImageBitmap) {
+private fun StationPhotoCard(
+    photos: List<pt.carril.app.data.remote.StationPhoto>,
+    load: suspend (pt.carril.app.data.remote.StationPhoto) -> androidx.compose.ui.graphics.ImageBitmap?,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val pager = androidx.compose.foundation.pager.rememberPagerState { photos.size }
     Column(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp)) {
-        androidx.compose.foundation.Image(
-            bmp,
-            contentDescription = "Fotografia da estação",
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pager,
             modifier = Modifier.fillMaxWidth().height(180.dp).clip(MaterialTheme.shapes.medium),
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-        )
+            beyondViewportPageCount = 0,
+        ) { page ->
+            val p = photos[page]
+            val bmp by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.thumbUrl) { value = load(p) }
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                bmp?.let {
+                    androidx.compose.foundation.Image(
+                        it,
+                        contentDescription = "Fotografia da estação (${page + 1} de ${photos.size})",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    )
+                }
+            }
+        }
+        if (photos.size > 1) Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.Center) {
+            repeat(photos.size) { i ->
+                Box(
+                    Modifier.padding(horizontal = 3.dp).size(6.dp).background(
+                        if (i == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        androidx.compose.foundation.shape.CircleShape,
+                    )
+                )
+            }
+        }
+        val p = photos[pager.currentPage.coerceIn(0, photos.lastIndex)]
         Text(
             listOfNotNull("Foto: ${p.author ?: "autor desconhecido"}", p.license, "Wikimedia Commons").joinToString(" · "),
             modifier = Modifier.padding(top = 4.dp).clickable { pt.carril.app.ui.more.openUrl(context, p.pageUrl) },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
+        )
+    }
+}
+
+/** Sem foto: minimapa da estação (o mesmo mapa base da app) em vez de espaço vazio. */
+@Composable
+private fun StationMiniMap(station: LiveStation) {
+    val lat = station.latitude ?: return
+    val lon = station.longitude ?: return
+    Box(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp).fillMaxWidth().height(180.dp).clip(MaterialTheme.shapes.medium)) {
+        pt.carril.app.ui.map.TrainMap(
+            vehicles = emptyList(),
+            stations = listOf(station),
+            modifier = Modifier.fillMaxSize(),
+            gesturesEnabled = false,
+            showRailLines = true,
+            focus = org.maplibre.android.geometry.LatLng(lat, lon),
         )
     }
 }

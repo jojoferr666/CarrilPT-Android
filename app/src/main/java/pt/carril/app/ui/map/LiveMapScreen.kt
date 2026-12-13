@@ -56,6 +56,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,11 +132,48 @@ class MapViewModel(private val c: AppContainer) : ViewModel() {
 
     fun stationName(code: String?): String? = c.live.stationName(code)
 
+    private val _lines = MutableStateFlow<Map<Int, String>>(emptyMap())
+    /** Linha de cada comboio da estação (GTFS), para mostrar à direita. */
+    val lines: StateFlow<Map<Int, String>> = _lines.asStateFlow()
+
     fun loadArrivals(code: String) {
         arrivalsJob?.cancel()
         _arrivals.value = Load.Loading
+        _lines.value = emptyMap()
         arrivalsJob = viewModelScope.launch {
-            _arrivals.value = loadCatching { c.rail.liveArrivals(code).filter { !it.suppressed }.take(4) }
+            launch {
+                _lines.value = runCatching {
+                    c.timetable.stationServices(code, TimeUtils.today()).mapNotNull { s -> s.line?.let { s.train to shortLine(it) } }.toMap()
+                }.getOrDefault(emptyMap())
+            }
+            _arrivals.value = loadCatching { c.rail.liveArrivals(code).filter { !it.suppressed } }
+        }
+    }
+
+    // ---------- Comboio selecionado: horário e percurso pela via ----------
+    private val _trainSched = MutableStateFlow<pt.carril.app.data.model.TrainSchedule?>(null)
+    val trainSched: StateFlow<pt.carril.app.data.model.TrainSchedule?> = _trainSched.asStateFlow()
+    private val _trainPath = MutableStateFlow<pt.carril.app.data.rail.TrainPath?>(null)
+    val trainPath: StateFlow<pt.carril.app.data.rail.TrainPath?> = _trainPath.asStateFlow()
+    private var trainJob: Job? = null
+    private var trainKey: String? = null
+
+    fun loadTrain(v: LiveVehicle?) {
+        if (v?.key == trainKey) return
+        trainKey = v?.key
+        trainJob?.cancel()
+        _trainSched.value = null
+        _trainPath.value = null
+        if (v == null) return
+        trainJob = viewModelScope.launch {
+            val d = TimeUtils.parseRunDate(v.runDate) ?: TimeUtils.today()
+            val sched = c.rail.cachedTrain(v.trainNumber, d) ?: runCatching { c.rail.train(v.trainNumber, d) }.getOrNull() ?: return@launch
+            _trainSched.value = sched
+            if (sched.stops.size < 2) return@launch
+            val gt = runCatching { c.timetable.trip(v.trainNumber, d) }.getOrNull()
+            _trainPath.value = runCatching {
+                pt.carril.app.ui.train.buildTrainPath(c, sched, c.railNetwork.graph.value, c.live.stations.value, gt)
+            }.getOrNull()
         }
     }
 
@@ -166,6 +208,14 @@ fun LiveMapScreen(
     val stations by vm.stations.collectAsStateWithLifecycle()
     val arrivals by vm.arrivals.collectAsStateWithLifecycle()
     val occupancy by vm.occupancy.collectAsStateWithLifecycle()
+    val stationLines by vm.lines.collectAsStateWithLifecycle()
+    val trainSched by vm.trainSched.collectAsStateWithLifecycle()
+    val trainPath by vm.trainPath.collectAsStateWithLifecycle()
+    // Vinheta deslizada para cima (mais horário / mais comboios).
+    var sheetExpanded by rememberSaveable { mutableStateOf(false) }
+    // Partes do mapa tapadas pela pesquisa (em cima) e pela vinheta (em baixo).
+    var coveredTop by remember { mutableStateOf(0) }
+    var coveredBottom by remember { mutableStateOf(0) }
     val railGraph by vm.railGraph.collectAsStateWithLifecycle()
     val settings = LocalSettings.current
     val container = LocalAppContainer.current
@@ -209,6 +259,25 @@ fun LiveMapScreen(
     }
     val selected = live.vehicles.firstOrNull { it.key == selectedKey }
     val selectedStation = stations.firstOrNull { it.code == selectedStationCode }
+
+    // Comboio selecionado: horário e percurso (feito esbatido, por fazer forte) com as paragens.
+    LaunchedEffect(selected?.key) { vm.loadTrain(selected); sheetExpanded = false }
+    LaunchedEffect(selectedStationCode) { sheetExpanded = false }
+    val progress = remember(trainSched, selected) { pt.carril.app.data.model.progressOf(trainSched, selected) }
+    val split = remember(trainPath, progress, selected?.latitude, selected?.longitude) {
+        if (selected != null) pt.carril.app.ui.train.splitRoute(trainPath, progress, selected) else null
+    }
+    val mapStops = remember(trainPath, trainSched, progress) {
+        val segs = trainPath?.segments.orEmpty()
+        val stops = trainSched?.stops.orEmpty()
+        if (segs.isEmpty() || stops.size < 2) emptyList() else {
+            val passedUpTo = progress.currentIndex?.minus(1) ?: progress.lastIndex ?: -1
+            stops.indices.mapNotNull { i ->
+                val p = (if (i < segs.size) segs[i].firstOrNull() else segs.last().lastOrNull()) ?: return@mapNotNull null
+                MapStop(stops[i].name, LatLng(p.lat, p.lon), main = i == 0 || i == stops.lastIndex || i == progress.nextIndex, passed = i <= passedUpTo)
+            }
+        }
+    }
 
     // Abrir já focado num comboio (vindo do detalhe "Acompanhar no mapa").
     LaunchedEffect(pendingTrain, live.vehicles, live.loading) {
@@ -267,6 +336,12 @@ fun LiveMapScreen(
             railTracks = railGraph?.lineTracks,
             infraMode = settings.infraMode,
             focus = camFocus,
+            routeDone = split?.done.orEmpty(),
+            routeAhead = split?.ahead.orEmpty(),
+            routeEmphasis = true,
+            stops = mapStops,
+            coveredTopPx = coveredTop,
+            coveredBottomPx = coveredBottom,
             onVehicleClick = { selectVehicle(it) },
             onStationClick = { selectStation(it) },
             onMapClick = {
@@ -281,6 +356,7 @@ fun LiveMapScreen(
         Column(
             Modifier
                 .fillMaxWidth()
+                .onSizeChanged { coveredTop = it.height }
                 .statusBarsPadding()
                 .padding(top = 8.dp)
         ) {
@@ -364,7 +440,7 @@ fun LiveMapScreen(
         }
 
         // Cartão inferior
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp)) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { coveredBottom = it.height }.padding(12.dp)) {
             if (colorMode == MarkerColorMode.DELAY && selected == null && selectedStation == null) {
                 DelayLegend()
                 Spacer(Modifier.height(8.dp))
@@ -391,6 +467,10 @@ fun LiveMapScreen(
                     VehicleCard(
                         v = v,
                         stationName = vm::stationName,
+                        schedule = trainSched,
+                        progress = progress,
+                        expanded = sheetExpanded,
+                        onExpandedChange = { sheetExpanded = it },
                         occupancy = occupancy,
                         following = follow,
                         onToggleFollow = { follow = !follow },
@@ -410,11 +490,14 @@ fun LiveMapScreen(
                     StationCard(
                         station = s,
                         arrivals = arrivals,
+                        lines = stationLines,
+                        expanded = sheetExpanded,
+                        onExpandedChange = { sheetExpanded = it },
+                        runningTrains = remember(live.vehicles) { live.vehicles.filter { it.hasPosition && it.status.isRunning }.mapTo(HashSet()) { it.trainNumber } },
                         onOpenBoard = { nav.station(s.code) },
-                        onTrain = { n ->
-                            val v = live.vehicles.firstOrNull { it.trainNumber == n && it.hasPosition }
-                            if (v != null) selectVehicle(v) else nav.train(n)
-                        },
+                        onTrain = { n -> nav.train(n) },
+                        // Comboio já em andamento: fecha a estação e abre a vinheta do comboio, centrado.
+                        onShowTrain = { n -> live.vehicles.firstOrNull { it.trainNumber == n && it.hasPosition }?.let { selectVehicle(it) } },
                         onClose = { selectedStationCode = null },
                     )
                 }
@@ -543,6 +626,10 @@ fun occupancyLabel(level: Int?): Pair<String, Color>? = when (level) {
 private fun VehicleCard(
     v: LiveVehicle,
     stationName: (String?) -> String?,
+    schedule: pt.carril.app.data.model.TrainSchedule?,
+    progress: pt.carril.app.data.model.TrainProgress,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     occupancy: Int?,
     following: Boolean,
     onToggleFollow: () -> Unit,
@@ -562,8 +649,9 @@ private fun VehicleCard(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+            SheetHandle(expanded, onExpandedChange)
+            Row(Modifier.sheetDrag(expanded, onExpandedChange), verticalAlignment = Alignment.CenterVertically) {
                 ServiceBadge(v.category, large = true)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -615,8 +703,101 @@ private fun VehicleCard(
                 Button(onClick = onDetails, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Detalhes", maxLines = 1) }
                 pt.carril.app.ui.follow.FollowIconButton(notify, v.trainNumber, v.runDate ?: TimeUtils.today().toString())
             }
+            AnimatedVisibility(expanded) {
+                Column(Modifier.padding(top = 14.dp)) {
+                    Text("Horário", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val stops = schedule?.stops.orEmpty()
+                    if (stops.isEmpty()) {
+                        Text(if (schedule == null) "A carregar…" else "Horário indisponível.", Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        MapStopList(stops, progress)
+                    }
+                }
+            }
         }
     }
+}
+
+/** Paragens resumidas (partida, as 2 antes e depois da posição, destino) para a vinheta do mapa. */
+@Composable
+private fun MapStopList(stops: List<pt.carril.app.data.model.TrainStop>, progress: pt.carril.app.data.model.TrainProgress) {
+    var showAll by rememberSaveable(stops.size) { mutableStateOf(false) }
+    val anchor = progress.currentIndex ?: progress.nextIndex ?: progress.lastIndex
+    val rows = if (showAll) stops.indices.map { pt.carril.app.data.model.StopRow.Stop(it) } else pt.carril.app.data.model.summarizeStops(stops.size, anchor)
+    val passedUpTo = progress.currentIndex?.minus(1) ?: progress.lastIndex ?: -1
+    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+        rows.forEach { r ->
+            when (r) {
+                is pt.carril.app.data.model.StopRow.Hidden -> TextButton(onClick = { showAll = true }) {
+                    Text(if (r.count == 1) "Ver mais 1 paragem" else "Ver mais ${r.count} paragens")
+                }
+                is pt.carril.app.data.model.StopRow.Stop -> {
+                    val st = stops[r.index]
+                    val passed = r.index <= passedUpTo
+                    val here = r.index == progress.currentIndex || (progress.currentIndex == null && r.index == progress.nextIndex)
+                    val fade = if (passed) 0.5f else 1f
+                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            st.scheduled?.take(5) ?: "--:--",
+                            Modifier.width(52.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
+                        )
+                        Box(
+                            Modifier.size(8.dp).background(
+                                if (here) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = fade),
+                                CircleShape,
+                            )
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            st.name,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (st.suppressed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (st.suppressed) Text("suprimida", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        else st.expected?.takeIf { it != st.scheduled?.take(5) }?.let {
+                            Text(it, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = pt.carril.app.ui.theme.DelayModerate)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Pega para deslizar a vinheta (2 alturas); tocar também alterna. */
+@Composable
+private fun SheetHandle(expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .sheetDrag(expanded, onExpandedChange)
+            .clickable(onClickLabel = if (expanded) "Encolher" else "Ver mais") { onExpandedChange(!expanded) }
+            .padding(top = 8.dp, bottom = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(width = 32.dp, height = 4.dp).background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp)))
+    }
+}
+
+/** Arrastar para cima abre, para baixo fecha. */
+@Composable
+private fun Modifier.sheetDrag(expanded: Boolean, onExpandedChange: (Boolean) -> Unit): Modifier {
+    var acc by remember { mutableStateOf(0f) }
+    return this.draggable(
+        orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
+        state = androidx.compose.foundation.gestures.rememberDraggableState { acc += it },
+        onDragStopped = {
+            if (acc < -40f && !expanded) onExpandedChange(true)
+            if (acc > 40f && expanded) onExpandedChange(false)
+            acc = 0f
+        },
+    )
 }
 
 /** Formato de frota igual ao comboios.live (ex.: 592xxx -> 592-xxx; Fertagus -> UQE). */
@@ -626,41 +807,71 @@ fun formatUnit(unit: String, agencyId: String = "CP"): String = when {
     else -> unit
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun StationCard(
     station: LiveStation,
     arrivals: Load<List<LiveArrival>>,
+    lines: Map<Int, String>,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    runningTrains: Set<Int>,
     onOpenBoard: () -> Unit,
     onTrain: (Int) -> Unit,
+    onShowTrain: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
+    // 0 = Partidas, 1 = Chegadas
+    var tab by rememberSaveable(station.code) { mutableStateOf(0) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(vertical = 12.dp)) {
-            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(bottom = 4.dp)) {
+            SheetHandle(expanded, onExpandedChange)
+            Row(Modifier.sheetDrag(expanded, onExpandedChange).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Place, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(station.name, style = MaterialTheme.typography.titleMedium)
-                    Text("Próximos comboios", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text(station.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Fechar") }
             }
-            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                listOf("Partidas", "Chegadas").forEachIndexed { i, label ->
+                    androidx.compose.material3.SegmentedButton(
+                        selected = tab == i,
+                        onClick = { tab = i },
+                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, 2),
+                        label = { Text(label, maxLines = 1) },
+                    )
+                }
+            }
             when (arrivals) {
                 is Load.Loading -> Text("A carregar…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 is Load.Error -> Text(arrivals.message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 is Load.Ok -> {
-                    if (arrivals.value.isEmpty()) {
-                        Text("Sem comboios nas próximas horas.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val list = remember(arrivals.value, tab) {
+                        arrivals.value
+                            .filter { if (tab == 0) it.departureTime != null else it.arrivalTime != null }
+                            .sortedBy { (if (tab == 0) it.departureTime else it.arrivalTime).orEmpty() }
                     }
-                    LazyColumn(Modifier.heightIn(max = 260.dp)) {
-                        items(arrivals.value) { a ->
-                            ArrivalRow(a, onClick = { onTrain(a.trainNumber) })
+                    if (list.isEmpty()) {
+                        Text(if (tab == 0) "Sem partidas nas próximas horas." else "Sem chegadas nas próximas horas.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    // Encolhida: os 4 próximos; deslizada para cima: todos, com scroll.
+                    LazyColumn(Modifier.heightIn(max = if (expanded) 440.dp else 260.dp)) {
+                        items(if (expanded) list else list.take(4)) { a ->
+                            ArrivalRow(
+                                a,
+                                onClick = { onTrain(a.trainNumber) },
+                                arrivals = tab == 1,
+                                line = lines[a.trainNumber],
+                                onShowOnMap = if (a.trainNumber in runningTrains) ({ onShowTrain(a.trainNumber) }) else null,
+                            )
+                        }
+                        if (!expanded && list.size > 4) item {
+                            TextButton(onClick = { onExpandedChange(true) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Ver mais ${list.size - 4} comboios") }
                         }
                     }
                 }
@@ -674,8 +885,17 @@ private fun StationCard(
 }
 
 @Composable
-fun ArrivalRow(a: LiveArrival, onClick: () -> Unit) {
-    val time = a.departureTime ?: a.arrivalTime
+fun ArrivalRow(
+    a: LiveArrival,
+    onClick: () -> Unit,
+    /** Lista de chegadas: hora de chegada e origem em vez de partida e destino. */
+    arrivals: Boolean = false,
+    /** Linha (ex.: "L. Norte"), alinhada à direita. */
+    line: String? = null,
+    /** Comboio em andamento: mostra-o no mapa. */
+    onShowOnMap: (() -> Unit)? = null,
+) {
+    val time = if (arrivals) a.arrivalTime ?: a.departureTime else a.departureTime ?: a.arrivalTime
     val live = a.etd ?: a.eta
     val mins = TimeUtils.minutesUntil(live ?: time)?.let { m -> if (live == null && a.delayMinutes != null) m + a.delayMinutes else m }
     Row(
@@ -694,15 +914,23 @@ fun ArrivalRow(a: LiveArrival, onClick: () -> Unit) {
         ServiceBadge(a.category)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(a.destination?.name ?: "—", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text((if (arrivals) a.origin else a.destination)?.name ?: "—", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull("${a.trainNumber}", a.platform?.let { "Linha $it" }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (mins != null && mins in 0..120) {
-            Text(if (mins == 0) "agora" else "$mins min", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Column(horizontalAlignment = Alignment.End) {
+            if (mins != null && mins in 0..120) {
+                Text(if (mins == 0) "agora" else "$mins min", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            line?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+        }
+        if (onShowOnMap != null) {
+            IconButton(onClick = onShowOnMap, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Outlined.MyLocation, "Ver o comboio ${a.trainNumber} no mapa", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            }
         }
     }
 }
@@ -857,3 +1085,7 @@ private fun mapFilterOf(v: pt.carril.app.data.model.LiveVehicle): MapFilter {
     }
     return MapFilter(key, label, cat.color, cat.ordinal * 10 + sub)
 }
+
+/** "Linha do Norte" -> "L. Norte"; nomes curtos (ex.: "Sintra") ficam iguais. */
+internal fun shortLine(name: String): String =
+    name.trim().replace(Regex("^Linha d[aoe]s? ", RegexOption.IGNORE_CASE), "L. ").replace(Regex("^Ramal d[aoe]s? ", RegexOption.IGNORE_CASE), "R. ")

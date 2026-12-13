@@ -51,6 +51,23 @@ class JourneyPlannerTest {
         }
     }
 
+    // Porto: o direto sai de São Bento 5 min antes e fica 10 min parado em Campanhã.
+    private val porto = JourneyPlanner(listOf(PlanDay(today, listOf(
+        PlanTrip("d", 10, "IC", null, listOf(s("SB", null, 36000), s("CA", 36300, 36900), s("AV", 40200, null))),
+        PlanTrip("u", 20, "U", null, listOf(s("SB", null, 36300), s("CA", 36600, null))),
+        PlanTrip("d2", 30, "IC", null, listOf(s("SB", null, 37200), s("CA", 37500, 37560), s("AV", 40800, null))),
+    ))))
+
+    @Test fun transferToTrainThatAlreadyLeftOrigin() {
+        val from = serviceBase(today) + 36180 // 10:03, depois do direto partir de São Bento
+        val js = porto.search("SB", "AV", from, from + 3600)
+        val viaU = js.single { it.legs.size == 2 && it.legs[0].train == 20 && it.legs[1].train == 10 }
+        assertEquals("10:05", hm(viaU.dep))
+        assertEquals("11:10", hm(viaU.arr))
+        // o U + d2 (que sai de São Bento depois do U) continua de fora: bastava esperar pelo d2
+        assertTrue(js.none { it.legs.size == 2 && it.legs[1].train == 30 })
+    }
+
     @Test fun transferRisk() {
         assertEquals(TransferStatus.AT_RISK, transferStatus(0, 9 * 60, 12 * 60, null, 300).first)
         assertEquals(TransferStatus.TIGHT, transferStatus(0, null, 7 * 60, null, 300).first)

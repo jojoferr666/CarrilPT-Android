@@ -1,5 +1,6 @@
 package pt.carril.app.ui.more
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Luggage
 import android.content.Context
@@ -343,6 +344,89 @@ fun SettingsScreen(nav: AppNav) {
                 Choice(listOf(3, 5, 10, 15), settings.delayAlertMinutes, { "+$it min" }) { store.setDelayAlertMinutes(it) }
             }
 
+            Label("Lembretes das viagens guardadas")
+            FlatCard(Modifier.fillMaxWidth()) {
+                SwitchRow(
+                    "Na véspera",
+                    "Lembrete no dia antes da viagem.",
+                    settings.reminderDayBefore,
+                ) { store.setReminderDayBefore(it) }
+                if (settings.reminderDayBefore) {
+                    Spacer(Modifier.height(10.dp))
+                    Choice(listOf(18, 19, 20, 21, 22), settings.reminderDayBeforeHour, { "${it}h" }) { store.setReminderDayBeforeHour(it) }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("No próprio dia, antes da partida", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(10.dp))
+                Choice(listOf(0, 1, 2, 3, 6), settings.reminderHoursBefore, { if (it == 0) "Não" else "$it h" }) { store.setReminderHoursBefore(it) }
+                Text(
+                    "O lembrete para reservar lugar nos Intercidades mantém-se.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+
+            Label("Avisos da Infraestruturas de Portugal")
+            FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 4.dp)) {
+                pt.carril.app.data.local.IpAlertsMode.entries.forEach { mode ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = settings.ipAlertsMode == mode, role = Role.RadioButton) { store.setIpAlertsMode(mode) }
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = settings.ipAlertsMode == mode, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    SwitchRow(
+                        "Guardar no sininho",
+                        "Os avisos novos ficam também no histórico de notificações.",
+                        settings.ipAlertsInBell,
+                    ) { store.setIpAlertsInBell(it) }
+                    if (!pt.carril.app.push.Push.available(LocalContext.current)) Text(
+                        "As notificações instantâneas ainda não estão ativas nesta versão. Os avisos novos aparecem no topo do Início.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+
+            Label("Atualizações")
+            val update by pt.carril.app.update.Updater.state.collectAsStateWithLifecycle()
+            val ctx = LocalContext.current
+            FlatCard(Modifier.fillMaxWidth()) {
+                Text("Versão ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    when (val u = update) {
+                        is pt.carril.app.update.Updater.State.Available -> "Há uma versão nova: ${u.v.versionName}."
+                        is pt.carril.app.update.Updater.State.Downloading -> "A descarregar a versão ${u.v.versionName}… ${(u.progress * 100).toInt()}%"
+                        is pt.carril.app.update.Updater.State.Failed -> u.message
+                        pt.carril.app.update.Updater.State.UpToDate -> "Tens a versão mais recente."
+                        pt.carril.app.update.Updater.State.Idle -> "A app procura versões novas uma vez por dia (GitHub)."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val u = update
+                    if (u is pt.carril.app.update.Updater.State.Available) {
+                        androidx.compose.material3.Button(onClick = { scope.launch { pt.carril.app.update.Updater.downloadAndInstall(ctx, u.v) } }) { Text("Atualizar") }
+                    } else {
+                        OutlinedButton(
+                            enabled = u !is pt.carril.app.update.Updater.State.Downloading,
+                            onClick = { scope.launch { pt.carril.app.update.Updater.checkForUpdate(ctx, force = true) } },
+                        ) { Text("Procurar atualizações") }
+                    }
+                }
+            }
+
             SectionTitle("Percursos")
             JourneySettingsContent(settings, store)
 
@@ -599,6 +683,8 @@ fun PrivacyScreen(nav: AppNav) {
             "Para mostrar a informação, a app faz pedidos diretos a: infraestruturasdeportugal.pt (horários e alertas), " +
                 "comboios.live (tempo real da CP), raw.githubusercontent.com (composição da Fertagus), trainstatus.pt, cp.pt (avisos), " +
                 "overpass-api.de e overpass.kumi.systems (rede ferroviária do OpenStreetMap), tiles.openfreemap.org (mapa) " +
+                "github.com (versões novas da app), Firebase Cloud Messaging da Google (avisos da IP, se os ativares; por tópico, " +
+                "sem a CarrilPT guardar identificadores do telemóvel) " +
                 "e à base de dados Supabase do projeto. Como qualquer site, estes serviços recebem o teu endereço IP e podem " +
                 "registá-lo segundo as suas próprias regras. A app não envia o teu nome, email nem localização."
         )

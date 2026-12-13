@@ -98,10 +98,12 @@ class ContribRepository(private val api: ContribApi, private val settings: Setti
     suspend fun occurrences(train: Int? = null): List<CarrilOccurrence> =
         if (enabled) api.occurrences(train = train) else emptyList()
 
-    suspend fun addOccurrence(text: String, train: Int?, station: String?) {
+    suspend fun addOccurrence(text: String, train: Int?, station: String?, pinHours: Int = 0) {
         validateOccurrence(text)
-        api.addOccurrence(token(), text, train, station)
+        api.addOccurrence(token(), text, train, station, pinHours)
     }
+
+    suspend fun unpinOccurrence(id: Long) = api.unpinOccurrence(token(), id)
 
     suspend fun deleteOccurrence(id: Long) = api.deleteOccurrence(token(), id)
 

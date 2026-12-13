@@ -202,22 +202,31 @@ class JourneyPlanner(days: List<PlanDay>) {
         return atDest.map { build(it) }
     }
 
-    /** Estações onde já se entrou num comboio nesta viagem (origem e transbordos). */
-    private fun boardedAt(label: Label, origin: String): Set<String> {
-        val out = hashSetOf(origin)
+    /**
+     * Estações onde já se entrou num comboio nesta viagem (origem e transbordos), com a hora a que
+     * se partiu de lá (a mais cedo, se lá se entrou mais de uma vez).
+     */
+    private fun boardedAt(label: Label, origin: String): Map<String, Long> {
+        val out = HashMap<String, Long>()
         var l: Label? = label
-        while (l != null) { out += occs[l.occ].trip.stops[l.board].code; l = l.prev }
+        var first = label
+        while (l != null) { out[occs[l.occ].trip.stops[l.board].code] = occs[l.occ].dep[l.board]; first = l; l = l.prev }
+        out.putIfAbsent(origin, occs[first.occ].dep[first.board])
         return out
     }
 
     /**
-     * O comboio [b] já passou por uma estação onde se entrou antes? Então dava para o apanhar lá
-     * diretamente; sem esta regra apareciam voltas como "U até à estação seguinte só para esperar
-     * menos de 120 min".
+     * O comboio [b] passa por uma estação onde se entrou antes, DEPOIS de se ter partido de lá?
+     * Então bastava esperar por ele lá; sem esta regra apareciam voltas como "U até à estação
+     * seguinte só para esperar menos". Se já tinha partido quando se entrou (ex.: o direto que sai
+     * de São Bento 5 min antes e fica parado em Campanhã), a opção é válida e fica.
      */
-    private fun passesBefore(b: Board, stations: Set<String>): Boolean {
-        val stops = occs[b.occ].trip.stops
-        for (i in 0 until b.stop) if (stops[i].code in stations) return true
+    private fun passesBefore(b: Board, boarded: Map<String, Long>): Boolean {
+        val o = occs[b.occ]
+        for (i in 0 until b.stop) {
+            val t = boarded[o.trip.stops[i].code] ?: continue
+            if (o.dep[i] >= t) return true
+        }
         return false
     }
 

@@ -301,7 +301,7 @@ class FollowService : Service() {
                     // Aumento do atraso
                     if (notifiedDelayMin == Int.MIN_VALUE) notifiedDelayMin = delayMin
                     if (delayMin - notifiedDelayMin >= s.delayAlertMinutes) {
-                        notifyEvent(number, "${shortName(number, v, schedule)} com $delayMin min de atraso", "O atraso aumentou · ${liveStatusText(v, name, schedule)}", kind = EventKind.ALERT)
+                        notifyEvent(number, "${shortName(number, v, schedule)} com $delayMin min de atraso", "O atraso aumentou · ${liveStatusText(v, name, schedule)}", kind = EventKind.ALERT, main = false)
                         notifiedDelayMin = delayMin
                     } else if (delayMin < notifiedDelayMin) {
                         notifiedDelayMin = delayMin
@@ -309,7 +309,7 @@ class FollowService : Service() {
 
                     when (v.status) {
                         VehicleStatus.COMPLETED -> {
-                            notifyEvent(number, "${shortName(number, v, schedule)} chegou a ${v.destination?.name ?: "destino"}", delayLine(v.delaySeconds).replaceFirstChar { it.uppercase() }, kind = EventKind.STATION)
+                            notifyEvent(number, "${shortName(number, v, schedule)} chegou a ${v.destination?.name ?: "destino"}", delayLine(v.delaySeconds).replaceFirstChar { it.uppercase() }, kind = EventKind.STATION, main = true)
                             stopTarget(key); return
                         }
                         VehicleStatus.CANCELLED -> {
@@ -359,7 +359,7 @@ class FollowService : Service() {
 
                 val cur = j.legs.indices.firstOrNull { !live[it].done && now < estArr(it) + 60 }
                 if (cur == null) {
-                    notifyEvent(j.legs.last().train, "Chegaste a ${j.legs.last().to.name}", "Fim da viagem seguida.", EventKind.STATION, route)
+                    notifyEvent(j.legs.last().train, "Chegaste a ${j.legs.last().to.name}", "Fim da viagem seguida.", EventKind.STATION, route, main = true)
                     stopTarget(key); return
                 }
                 val leg = j.legs[cur]
@@ -369,7 +369,7 @@ class FollowService : Service() {
                     arrived += cur - 1
                     if (s.tripAlertTransfer) {
                         val plat = (live[cur].platform ?: leg.from.platform)?.let { " da linha $it" } ?: ""
-                        notifyEvent(leg.train, "Transbordo em ${leg.from.name}", "${name(leg)} parte às ${clock(estDep(cur), ref)}$plat.", EventKind.STATION, route)
+                        notifyEvent(leg.train, "Transbordo em ${leg.from.name}", "${name(leg)} parte às ${clock(estDep(cur), ref)}$plat.", EventKind.STATION, route, main = true)
                     }
                 }
                 // Antes de cada partida
@@ -378,7 +378,7 @@ class FollowService : Service() {
                     if (s.tripAlertDeparture) {
                         val plat = (live[cur].platform ?: leg.from.platform)?.let { ", linha $it" } ?: ""
                         val late = delayOf(cur).takeIf { it >= 60 }?.let { " · ${TimeUtils.formatDelaySeconds(it)}" } ?: ""
-                        notifyEvent(leg.train, "${name(leg)} parte às ${clock(estDep(cur), ref)}", "De ${leg.from.name}$plat$late", EventKind.STATION, route)
+                        notifyEvent(leg.train, "${name(leg)} parte às ${clock(estDep(cur), ref)}", "De ${leg.from.name}$plat$late", EventKind.STATION, route, main = true)
                     }
                 }
                 // Comboio suprimido
@@ -525,7 +525,16 @@ class FollowService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
     }
 
-    private fun notifyEvent(number: Int, title: String, text: String, kind: EventKind = EventKind.ALERT, route: String? = null) {
+    /** [main] = notificação principal (fica à vista no sininho); as outras vão para o pormenor. */
+    private fun notifyEvent(
+        number: Int, title: String, text: String, kind: EventKind = EventKind.ALERT, route: String? = null,
+        main: Boolean = kind == EventKind.ALERT,
+    ) {
+        NotificationLog.add(
+            this, if (route != null) NotificationLog.Kind.TRIP else NotificationLog.Kind.FOLLOW, title, text, main,
+            group = if (number > 0) "train:$number:${pt.carril.app.util.TimeUtils.today()}" else null,
+            route = route ?: number.takeIf { it > 0 }?.let { pt.carril.app.ui.navigation.Routes.train(it) },
+        )
         val open = PendingIntent.getActivity(
             this, 10_000 + number,
             Intent(this, MainActivity::class.java)

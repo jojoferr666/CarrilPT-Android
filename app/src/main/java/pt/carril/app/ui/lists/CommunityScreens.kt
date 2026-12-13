@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
@@ -155,15 +156,23 @@ class CommunityViewModel(private val c: AppContainer) : ViewModel() {
     fun clearError() { _error.value = null }
 
     /** Otimista: aparece logo na lista; se o pedido falhar, sai e mostra o erro. */
-    suspend fun addOccurrence(text: String, train: Int?, station: String?) {
+    suspend fun addOccurrence(text: String, train: Int?, station: String?, pinHours: Int = 0) {
         pt.carril.app.data.repo.ContribRepository.validateOccurrence(text)
         val before = _carril.value
         val now = java.time.OffsetDateTime.now(TimeUtils.Lisbon).toString()
         _carril.value = listOf(pt.carril.app.data.remote.CarrilOccurrence(-System.currentTimeMillis(), now, train, station, text.trim(), c.settings.current.contributorName)) + before
         viewModelScope.launch {
-            runCatching { c.contrib.addOccurrence(text, train, station) }
+            runCatching { c.contrib.addOccurrence(text, train, station, pinHours) }
                 .onSuccess { refreshCarril() }
                 .onFailure { _carril.value = before; _error.value = "Não foi possível publicar a ocorrência: ${it.message}" }
+        }
+    }
+
+    fun unpinOccurrence(id: Long) {
+        viewModelScope.launch {
+            runCatching { c.contrib.unpinOccurrence(id) }
+                .onSuccess { refreshCarril() }
+                .onFailure { _error.value = "Não foi possível tirar do topo: ${it.message}" }
         }
     }
 
@@ -232,7 +241,10 @@ fun OccurrencesScreen(nav: AppNav) {
                         // abre o comboio no dia da ocorrência
                         onClick = o.train?.let { n -> { nav.train(n, o.day?.toString()) } },
                         trailing = if (settings.isContributor && !o.fromTrainStatus) ({
-                            IconButton(onClick = { vm.deleteOccurrence(o.id) }) { Icon(Icons.Outlined.DeleteOutline, "Apagar") }
+                            androidx.compose.foundation.layout.Row {
+                                if (o.pinned) IconButton(onClick = { vm.unpinOccurrence(o.id) }) { Icon(Icons.Outlined.PushPin, "Tirar do topo da app") }
+                                IconButton(onClick = { vm.deleteOccurrence(o.id) }) { Icon(Icons.Outlined.DeleteOutline, "Apagar") }
+                            }
                         }) else null,
                     )
                     RowDivider(56.dp)
@@ -243,7 +255,7 @@ fun OccurrencesScreen(nav: AppNav) {
 
     if (writing) pt.carril.app.ui.contrib.OccurrenceDialog(
         initialTrain = null,
-        onSave = { t, n, st -> vm.addOccurrence(t, n, st) },
+        onSave = { t, n, st, h -> vm.addOccurrence(t, n, st, h) },
         onDismiss = { writing = false },
     )
 }

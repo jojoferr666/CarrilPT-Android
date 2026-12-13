@@ -83,6 +83,12 @@ private const val LYR_STATION_LABELS = "carril-stations-labels"
 private const val LYR_HALO = "carril-vehicle-halo"
 private const val LYR_VEHICLES = "carril-vehicles-icons"
 private const val LYR_VEHICLE_LABELS = "carril-vehicles-labels"
+private const val SRC_STOPS = "carril-train-stops"
+private const val LYR_STOPS = "carril-train-stops-dots"
+private const val LYR_STOP_LABELS = "carril-train-stops-labels"
+
+/** Paragem do comboio selecionado, destacada no mapa ([main]: nome sempre visível). */
+data class MapStop(val name: String, val point: LatLng, val main: Boolean, val passed: Boolean)
 
 private val FONT = arrayOf("Noto Sans Regular")
 private val FONT_BOLD = arrayOf("Noto Sans Bold")
@@ -123,6 +129,16 @@ fun TrainMap(
     infraMode: InfraMode = InfraMode.LINES,
     /** Centra o mapa neste ponto (ex.: estação técnica encontrada na pesquisa). */
     focus: LatLng? = null,
+    /**
+     * Mapa grande: percurso já feito esbatido e por fazer forte, rede mais discreta
+     * (no mapa pequeno da página do comboio fica feito = cheio, por fazer = tracejado).
+     */
+    routeEmphasis: Boolean = false,
+    /** Paragens do comboio selecionado. */
+    stops: List<MapStop> = emptyList(),
+    /** Área tapada em cima (pesquisa) e em baixo (vinheta), em px: o centro passa a ser o da parte visível. */
+    coveredTopPx: Int = 0,
+    coveredBottomPx: Int = 0,
     onVehicleClick: (LiveVehicle) -> Unit = {},
     onStationClick: (LiveStation) -> Unit = {},
     onMapClick: () -> Unit = {},
@@ -345,12 +361,42 @@ fun TrainMap(
         )
         s.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(lines(if (split) routeAhead else listOf(route)))
         s.getSourceAs<GeoJsonSource>(SRC_ROUTE_DONE)?.setGeoJson(lines(routeDone))
-        // Por percorrer: tracejado e mais claro; percorrido: linha cheia por cima.
-        if (split) s.getLayer(LYR_ROUTE)?.setProperties(
-            PropertyFactory.lineDasharray(arrayOf(1.4f, 1.6f)),
-            PropertyFactory.lineOpacity(0.6f),
-            PropertyFactory.lineWidth(3.5f),
+        if (split && routeEmphasis) {
+            // Mapa grande: por fazer forte, já feito esbatido; o resto da rede fica discreto.
+            s.getLayer(LYR_ROUTE)?.setProperties(PropertyFactory.lineOpacity(1f), PropertyFactory.lineWidth(5f))
+            s.getLayer(LYR_ROUTE_DONE)?.setProperties(PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(4.5f))
+        } else if (split) {
+            // Por percorrer: tracejado e mais claro; percorrido: linha cheia por cima.
+            s.getLayer(LYR_ROUTE)?.setProperties(
+                PropertyFactory.lineDasharray(arrayOf(1.4f, 1.6f)),
+                PropertyFactory.lineOpacity(0.6f),
+                PropertyFactory.lineWidth(3.5f),
+            )
+        }
+        if (routeEmphasis) {
+            val dim = split
+            s.getLayer(LYR_RAILNET)?.setProperties(PropertyFactory.lineOpacity(if (dim) 0.35f else 0.95f))
+            s.getLayer(LYR_RAIL)?.setProperties(PropertyFactory.lineOpacity(if (dim) 0.35f else 0.9f))
+        }
+    }
+
+    LaunchedEffect(style, stops) {
+        val s = style ?: return@LaunchedEffect
+        s.getSourceAs<GeoJsonSource>(SRC_STOPS)?.setGeoJson(
+            FeatureCollection.fromFeatures(stops.map { st ->
+                Feature.fromGeometry(Point.fromLngLat(st.point.longitude, st.point.latitude)).apply {
+                    addStringProperty("name", st.name)
+                    addBooleanProperty("main", st.main)
+                    addBooleanProperty("passed", st.passed)
+                }
+            })
         )
+    }
+
+    // A câmara centra na parte visível do mapa (abaixo da pesquisa, acima da vinheta).
+    LaunchedEffect(map, coveredTopPx, coveredBottomPx) {
+        val m = map ?: return@LaunchedEffect
+        m.easeCamera(CameraUpdateFactory.paddingTo(0.0, coveredTopPx.toDouble(), 0.0, coveredBottomPx.toDouble()), 250)
     }
 
     val fitTarget = fitPoints ?: route
@@ -582,6 +628,31 @@ private fun installLayers(context: Context, style: Style, colors: ColorScheme, d
             PropertyFactory.textHaloWidth(1.2f),
         ).apply { minZoom = 11f }
     )
+
+    // Paragens do comboio selecionado: por cima das estações; nomes das principais sempre, das outras ao aproximar.
+    style.addSource(GeoJsonSource(SRC_STOPS))
+    style.addLayer(
+        CircleLayer(LYR_STOPS, SRC_STOPS).withProperties(
+            PropertyFactory.circleRadius(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(6, 3.5f), Expression.stop(13, 7f))),
+            PropertyFactory.circleColor(colors.surfaceContainerLowest.toArgb()),
+            PropertyFactory.circleStrokeColor(colors.primary.toArgb()),
+            PropertyFactory.circleStrokeWidth(2.5f),
+            PropertyFactory.circleStrokeOpacity(Expression.switchCase(Expression.toBool(Expression.get("passed")), Expression.literal(0.45f), Expression.literal(1f))),
+        )
+    )
+    fun stopLabels(id: String, main: Boolean) = SymbolLayer(id, SRC_STOPS).withProperties(
+        PropertyFactory.textField(Expression.get("name")),
+        PropertyFactory.textFont(FONT_BOLD),
+        PropertyFactory.textSize(11.5f),
+        PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+        PropertyFactory.textOffset(arrayOf(0f, 0.9f)),
+        PropertyFactory.textColor(colors.onSurface.toArgb()),
+        PropertyFactory.textHaloColor(colors.surface.toArgb()),
+        PropertyFactory.textHaloWidth(1.4f),
+        PropertyFactory.textOptional(true),
+    ).withFilter(Expression.eq(Expression.get("main"), Expression.literal(main)))
+    style.addLayer(stopLabels(LYR_STOP_LABELS, true))
+    style.addLayer(stopLabels("$LYR_STOP_LABELS-other", false).apply { minZoom = 10f })
 
     style.addLayer(
         CircleLayer(LYR_HALO, SRC_VEHICLES).withProperties(

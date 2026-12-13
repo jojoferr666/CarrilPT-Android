@@ -61,7 +61,12 @@ data class CarrilOccurrence(
     val text: String,
     val author: String?,
     val source: String = "carril",
+    /** Até quando aparece no topo da app (null = não aparece). */
+    val pinnedUntilIso: String? = null,
 ) {
+    val pinned: Boolean
+        get() = pinnedUntilIso?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().isAfter(java.time.Instant.now()) }.getOrNull() } == true
+
     val fromTrainStatus: Boolean get() = source == "trainstatus"
 
     /** Dia (hora de Lisboa) em que a ocorrência foi publicada ou vista no trainstatus. */
@@ -251,7 +256,7 @@ class ContribApi(baseUrl: String, private val key: String) {
 
     suspend fun occurrences(limit: Int = 50, train: Int? = null): List<CarrilOccurrence> {
         val b = "$base/rest/v1/public_occurrences".toHttpUrl().newBuilder()
-            .addQueryParameter("select", "id,created,train,station,text,author,source")
+            .addQueryParameter("select", "id,created,train,station,text,author,source,pinned_until")
             .addQueryParameter("order", "created.desc")
             .addQueryParameter("limit", limit.toString())
         if (train != null) b.addQueryParameter("train", "eq.$train")
@@ -265,6 +270,7 @@ class ContribApi(baseUrl: String, private val key: String) {
                 text = o.str("text") ?: return@mapNotNull null,
                 author = o.str("author"),
                 source = o.str("source") ?: "carril",
+                pinnedUntilIso = o.str("pinned_until"),
             )
         }
     }
@@ -279,13 +285,21 @@ class ContribApi(baseUrl: String, private val key: String) {
         const val UNIT_COLS = "train,service_date,units,models,model,author,dep,source,reported,origin,destination"
     }
 
-    suspend fun addOccurrence(token: String, text: String, train: Int?, station: String?) {
+    /** [pinHours] > 0: aparece no topo da app durante essas horas (máx. 48, imposto também no Supabase). */
+    suspend fun addOccurrence(token: String, text: String, train: Int?, station: String?, pinHours: Int = 0) {
         val body = buildJsonObject {
             put("text", text.trim())
             put("train", train)
             put("station", station?.trim()?.ifBlank { null })
+            if (pinHours > 0) put("pinned_until", java.time.Instant.now().plusSeconds(pinHours.coerceAtMost(47) * 3600L).toString())
         }.toString()
         Http.send("POST", "$base/rest/v1/carril_occurrences".toHttpUrl(), body, headers(token) + ("Prefer" to "return=minimal"))
+    }
+
+    /** O autor tira a ocorrência do topo da app. */
+    suspend fun unpinOccurrence(token: String, id: Long) {
+        val url = "$base/rest/v1/carril_occurrences".toHttpUrl().newBuilder().addQueryParameter("id", "eq.$id").build()
+        Http.send("PATCH", url, buildJsonObject { put("pinned_until", kotlinx.serialization.json.JsonNull) }.toString(), headers(token) + ("Prefer" to "return=minimal"))
     }
 
     suspend fun deleteOccurrence(token: String, id: Long) {

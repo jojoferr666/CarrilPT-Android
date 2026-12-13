@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Descarregar a CarrilPT</title>
+<meta name="description" content="Comboios de Portugal em tempo real: mapa, partidas, pontualidade e planeador. Descarregue a app CarrilPT para Android.">
+<meta property="og:title" content="CarrilPT para Android">
+<meta property="og:description" content="Comboios em tempo real, partidas, pontualidade e planeador de viagens.">
+<style>
+  :root { --bg:#FAFAF9; --card:#FFFFFF; --text:#1A1E1D; --muted:#5B6361; --line:#E6E8E7; --brand:#0F766E; --brand-ink:#FFFFFF;
+          --ok:#1E8E3E; --warn:#9C7500; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111413; --card:#1A1E1D; --text:#ECEFEE; --muted:#A9B1AE; --line:#323836; --brand:#6FD3BF; --brand-ink:#0E3B34; --ok:#5DCB7A; --warn:#E0B341; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 40rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+  .brand { color:var(--brand); font-weight:600; letter-spacing:.01em; }
+  h1 { font-size:2rem; line-height:1.15; margin:.4rem 0 .5rem; font-weight:600; }
+  h2 { font-size:1.1rem; margin:0 0 .5rem; font-weight:600; }
+  p { margin:.35rem 0; }
+  .muted { color:var(--muted); font-size:.92rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:1.1rem 1.25rem; margin-top:1.1rem; }
+  .status { font-weight:600; }
+  .status.ok { color:var(--ok); }
+  .status.new { color:var(--warn); }
+  a.button { display:inline-block; margin-top:.75rem; padding:.8rem 1.25rem; border-radius:12px; background:var(--brand); color:var(--brand-ink);
+             font-weight:600; text-decoration:none; }
+  a.button:focus-visible, a:focus-visible { outline:3px solid var(--brand); outline-offset:3px; }
+  a { color:var(--brand); }
+  ul, ol { margin:.4rem 0 0; padding-left:1.25rem; }
+  li { margin:.2rem 0; }
+  code { font-size:.82rem; word-break:break-all; }
+  .qr { display:none; margin-top:.75rem; }
+  .qr svg { width:168px; height:168px; background:#fff; padding:8px; border-radius:12px; }
+  @media (hover: hover) and (pointer: fine) and (min-width: 48rem) { .qr { display:block; } }
+  footer { margin-top:2rem; color:var(--muted); font-size:.82rem; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">CarrilPT</div>
+  <h1>Comboios em tempo real, no seu Android</h1>
+  <p class="muted">Mapa ao vivo, partidas e chegadas, pontualidade de cada comboio e planeador de viagens com transbordos. CP e Fertagus.</p>
+
+  <section class="card" id="release" aria-live="polite">
+    <p class="muted">A procurar a versão mais recente…</p>
+  </section>
+
+  <section class="card">
+    <h2>Instalar pela primeira vez</h2>
+    <ol>
+      <li>Toque em <strong>Descarregar</strong> no telemóvel.</li>
+      <li>Abra o ficheiro descarregado. Na primeira vez, o Android pede para permitir instalar apps a partir do browser: permita.</li>
+      <li>Toque em <strong>Instalar</strong>.</li>
+    </ol>
+    <p class="muted">Requer Android 8.0 ou mais recente.</p>
+    <div class="qr" id="qr" aria-hidden="true"><p class="muted">No computador? Aponte a câmara do telemóvel:</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Atualizar</h2>
+    <p>A app avisa quando há uma versão nova (Mais → Definições → Procurar atualizações). Também pode abrir esta página e descarregar outra vez: instala por cima, sem perder os favoritos.</p>
+    <p class="muted">Prefere atualizações automáticas? Use o <a href="https://obtainium.imranr.dev/" rel="noopener">Obtainium</a> com o endereço <code>https://github.com/jojoferr666/CarrilPT-Android</code>.</p>
+  </section>
+
+  <footer>
+    A CarrilPT é um projeto independente: não é da CP, da Infraestruturas de Portugal nem da Fertagus.
+    · <a href="../privacidade.html">Privacidade</a> · <a href="../termos.html">Termos</a>
+  </footer>
+</main>
+<script src="qrcode.js"></script>
+<script>
+(function () {
+  const box = document.getElementById("release");
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  const mb = n => (n / 1048576).toFixed(1).replace(".", ",") + " MB";
+  const date = d => new Date(d + "T12:00:00").toLocaleDateString("pt-PT", { day: "numeric", month: "long", year: "numeric" });
+  // A app abre esta página com ?v=<versionCode> para saber se está atualizada.
+  const installed = parseInt(new URLSearchParams(location.search).get("v") || "", 10);
+
+  if (window.qrcode) {
+    const q = qrcode(0, "M"); q.addData(location.origin + location.pathname); q.make();
+    document.getElementById("qr").insertAdjacentHTML("beforeend", q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }));
+  }
+
+  fetch("version.json", { cache: "no-store" })
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .then(v => {
+      if (!/^https:\/\/github\.com\//.test(v.apk)) throw new Error("ligação inválida");
+      let html = "";
+      if (Number.isFinite(installed)) {
+        html += installed >= v.versionCode
+          ? '<p class="status ok">Tem a versão mais recente.</p>'
+          : '<p class="status new">Há uma versão nova: ' + esc(v.versionName) + '.</p>';
+      }
+      html += "<h2>CarrilPT " + esc(v.versionName) + "</h2>";
+      html += '<p class="muted">Publicada a ' + esc(date(v.date)) + " · " + esc(mb(v.size)) + "</p>";
+      if (Array.isArray(v.notes) && v.notes.length) html += "<p><strong>Novidades</strong></p><ul>" + v.notes.map(n => "<li>" + esc(n) + "</li>").join("") + "</ul>";
+      html += '<a class="button" href="' + esc(v.apk) + '">Descarregar (APK, ' + esc(mb(v.size)) + ")</a>";
+      html += '<p class="muted" style="margin-top:.75rem">SHA-256: <code>' + esc(v.sha256) + "</code></p>";
+      box.innerHTML = html;
+    })
+    .catch(() => {
+      box.innerHTML = '<p class="status">Ainda não há uma versão publicada aqui.</p><p class="muted">Volte mais tarde, ou peça o ficheiro a quem lhe recomendou a app.</p>';
+    });
+})();
+</script>
+</body>
+</html>

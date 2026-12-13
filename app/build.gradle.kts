@@ -8,12 +8,20 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Firebase (notificações push): só com o app/google-services.json (do teu projeto Firebase).
+// Sem ele a app compila e funciona na mesma, apenas sem push.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 // Chaves do Supabase: lidas do local.properties (no teu PC) ou de variáveis de ambiente (GitHub Actions).
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
 fun secret(name: String): String = (localProps.getProperty(name) ?: System.getenv(name) ?: "").trim()
+
+// Chave de assinatura de release (a MESMA em todas as versões, senão o Android não atualiza por cima).
+// No teu PC: local.properties; no GitHub: secrets (ver .github/workflows/publicar-versao.yml).
+val releaseStore = secret("RELEASE_STORE_FILE").takeIf { it.isNotEmpty() && rootProject.file(it).exists() }
 
 android {
     namespace = "pt.carril.app"
@@ -25,11 +33,20 @@ android {
         targetSdk = 36
         // Versão da app: versionCode tem de subir a cada publicação (1, 2, 3…);
         // versionName é o texto que aparece em "Mais" e em "Sobre".
-        versionCode = 26
-        versionName = "1.14"
+        versionCode = 27
+        versionName = "1.15"
 
         buildConfigField("String", "SUPABASE_URL", "\"${secret("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${secret("SUPABASE_ANON_KEY")}\"")
+    }
+
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = rootProject.file(releaseStore)
+            storePassword = secret("RELEASE_STORE_PASSWORD")
+            keyAlias = secret("RELEASE_KEY_ALIAS")
+            keyPassword = secret("RELEASE_KEY_PASSWORD")
+        }
     }
 
     buildTypes {
@@ -40,9 +57,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Para testar rapidamente um build de release no telemóvel.
-            // Para publicar na Play Store, cria a tua própria keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            // Com a chave de release configurada, assina com ela; sem ela, com a de debug (só para testar).
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -68,6 +84,8 @@ kotlin {
 }
 
 dependencies {
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)

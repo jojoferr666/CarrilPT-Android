@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Android 16+: a viagem aparece como "atualização em direto" (barra de estado e ecrã bloqueado) -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- Atualizações sem Play Store: instalar a versão nova descarregada do GitHub (o Android pede sempre confirmação) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".CarrilApp"
@@ -66,6 +68,26 @@
             android:name=".follow.MyTripService"
             android:exported="false"
             android:foregroundServiceType="location|dataSync" />
+
+        <!-- Avisos da IP por push (Firebase). Só corre se o Firebase estiver configurado. -->
+        <service
+            android:name=".push.PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Partilha do APK descarregado com o instalador do Android -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <receiver
             android:name=".widget.TrainWidgetProvider"

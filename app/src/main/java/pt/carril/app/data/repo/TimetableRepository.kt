@@ -216,7 +216,7 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
     suspend fun punctualityByWeekday(days: Int) = if (!enabled) emptyList() else api.punctualityByWeekday(days)
     suspend fun stationRanking(days: Int = 7) = if (!enabled) emptyList() else api.stationRanking(days)
     suspend fun stationPunctuality(code: String) = if (!enabled) null else api.stationPunctuality(code)
-    suspend fun stationPhoto(code: String) = if (!enabled) null else api.stationPhoto(code)
+    suspend fun stationPhotos(code: String) = if (!enabled) emptyList() else api.stationPhotos(code)
     suspend fun trainPunctuality(train: Int) = if (!enabled) null else api.trainPunctuality(train)
 
     private val oddsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<java.time.LocalDate, pt.carril.app.data.model.Odds?>>()

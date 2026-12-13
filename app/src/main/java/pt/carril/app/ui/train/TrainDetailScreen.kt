@@ -342,7 +342,7 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
         }
     }
 
-    suspend fun addOccurrence(text: String, train: Int?, station: String?) {
+    suspend fun addOccurrence(text: String, train: Int?, station: String?, pinHours: Int = 0) {
         pt.carril.app.data.repo.ContribRepository.validateOccurrence(text)
         val before = _carrilOcc.value
         if (train == number) {
@@ -350,7 +350,7 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
             _carrilOcc.value = listOf(pt.carril.app.data.remote.CarrilOccurrence(-System.currentTimeMillis(), now, train, station, text.trim(), c.settings.current.contributorName)) + before
         }
         viewModelScope.launch {
-            runCatching { c.contrib.addOccurrence(text, train, station) }
+            runCatching { c.contrib.addOccurrence(text, train, station, pinHours) }
                 .onSuccess { loadContrib(_date.value) }
                 .onFailure { _carrilOcc.value = before; _contribError.value = "Não foi possível publicar a ocorrência: ${it.message}" }
         }
@@ -394,31 +394,7 @@ class TrainDetailViewModel(private val c: AppContainer, val number: Int, initial
                     val gt = list[3] as? GtfsTripDetail
                     if (schedule == null || schedule.stops.size < 2) { _path.value = null; return@collectLatest }
                     _path.value = try {
-                        // Traçado oficial do GTFS, quando existe (mais fiável); senão, encaminhamento pela rede OSM.
-                        val shape = gt?.shapeId?.let { c.timetable.shape(it) }.orEmpty()
-                        withContext(Dispatchers.Default) {
-                            fun key(n: String) = java.text.Normalizer.normalize(n.lowercase(), java.text.Normalizer.Form.NFD)
-                                .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
-                            val byName = st.filter { it.latitude != null && it.longitude != null }.associateBy { key(it.name) }
-                            val stops = schedule.stops.map { stop ->
-                                val byCode = c.live.station(stop.nodeId)
-                                val station = byCode ?: byName[key(stop.name)]
-                                TrainRouter.Stop(
-                                    stop.stationCode,
-                                    // Estação de passageiros (pelo código ou pelo nome) ou, para mercadorias/serviço,
-                                    // o ponto do OSM com o mesmo nome (terminais, bifurcações…).
-                                    if (station?.latitude != null && station.longitude != null) LatLon(station.latitude, station.longitude)
-                                    else g?.pointNamed(stop.name),
-                                    station?.railways.orEmpty(),
-                                    approx = byCode?.latitude == null,
-                                )
-                            }
-                            val points = st.mapNotNull { s ->
-                                if (s.latitude != null && s.longitude != null) TrainRouter.StationPoint(s.code, s.name, LatLon(s.latitude, s.longitude), s.railways) else null
-                            }
-                            (if (shape.size >= 2) TrainRouter.fromShape(shape, stops, points, g) else null)
-                                ?: TrainRouter.route(g, stops, points)
-                        }
+                        buildTrainPath(c, schedule, g, st, gt)
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { null }
                 }
         }
@@ -628,7 +604,11 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     val context = LocalContext.current
     var showDate by rememberSaveable { mutableStateOf(false) }
     // Estações onde o comboio passa sem parar (calculadas pela rede ferroviária).
-    var showPassing by rememberSaveable { mutableStateOf(true) }
+    // Por omissão a lista fica resumida: sem estações sem paragem, sem cruzamentos e, nos
+    // comboios com muitas paragens, só a partida, as 2 antes e depois da posição e o destino.
+    var showPassing by rememberSaveable { mutableStateOf(false) }
+    var showCrossings by rememberSaveable { mutableStateOf(false) }
+    var showAllStops by rememberSaveable { mutableStateOf(false) }
 
     // "isToday" = esta data é a do comboio que circula agora (pode ser ontem, se passar a meia-noite).
     val isToday = date == runningDate
@@ -931,6 +911,15 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                     }
                 }
                 item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { showCrossings = !showCrossings }.padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Mostrar cruzamentos", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.Switch(checked = showCrossings, onCheckedChange = { showCrossings = it })
+                    }
+                }
+                if (showCrossings) item {
                     CrossingsHeader(
                         state = crossings,
                         automatic = vm.predictsCrossings,
@@ -938,7 +927,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                         onLoad = { vm.loadCrossings(sched, if (isToday) (progress.lastIndex ?: 0) else 0) },
                     )
                 }
-                val byStop = (crossings as? Load.Ok)?.value.orEmpty().groupBy { it.stopIndex }
+                val byStop = if (showCrossings) (crossings as? Load.Ok)?.value.orEmpty().groupBy { it.stopIndex } else emptyMap()
                 // Suprimido ou ainda não partiu: não há "próxima paragem" nem progresso.
                 val trainSuppressed = sched.suppressed || liveVehicle?.status == VehicleStatus.CANCELLED
                 val started = !trainSuppressed && (liveVehicle != null || sched.stops.any { it.passed })
@@ -954,7 +943,23 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                 } else null
                 val stoppedAt = if (showProgress && liveVehicle != null) progress.currentIndex else null
                 val atOrigin = showProgress && liveVehicle?.status == VehicleStatus.AT_ORIGIN
+                // Resumo (só com mais de 8 paragens): grupos escondidos com "Ver mais X paragens".
+                val summary = if (showAllStops) null else pt.carril.app.data.model.summarizeStops(
+                    sched.stops.size,
+                    if (showProgress) progress.currentIndex ?: progress.nextIndex ?: progress.lastIndex else null,
+                )
+                val hiddenGroups = summary?.filterIsInstance<pt.carril.app.data.model.StopRow.Hidden>().orEmpty()
+                val hiddenAt = hiddenGroups.associateBy { it.from }
+                val hidden = hiddenGroups.flatMapTo(HashSet()) { it.from..it.to }
                 sched.stops.forEachIndexed { i, stop ->
+                    hiddenAt[i]?.let { h ->
+                        item(key = "more-$i") {
+                            androidx.compose.material3.TextButton(onClick = { showAllStops = true }, modifier = Modifier.padding(start = 56.dp)) {
+                                Text("Ver mais ${h.count} paragens")
+                            }
+                        }
+                    }
+                    if (i in hidden) return@forEachIndexed
                     val state = when {
                         atOrigin && i == 0 -> StopState.AT_ORIGIN
                         atOrigin -> StopState.FUTURE
@@ -997,7 +1002,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
                             dwell = dwell,
                         )
                     }
-                    if (i == sched.stops.lastIndex) return@forEachIndexed
+                    if (i == sched.stops.lastIndex || i + 1 in hidden) return@forEachIndexed
                     // Troço i → i+1: estações onde passa sem parar e, se for o caso, o comboio em andamento.
                     val passing = if (showPassing) path?.passing?.get(i).orEmpty() else emptyList()
                     val segmentDone = sched.stops[i + 1].passed ||
@@ -1145,7 +1150,7 @@ fun TrainDetailScreen(nav: AppNav, number: Int, initialDate: String?) {
     if (writingOcc) {
         pt.carril.app.ui.contrib.OccurrenceDialog(
             initialTrain = number,
-            onSave = { t, n, st -> vm.addOccurrence(t, n, st) },
+            onSave = { t, n, st, h -> vm.addOccurrence(t, n, st, h) },
             onDismiss = { writingOcc = false },
         )
     }
@@ -1630,7 +1635,7 @@ data class SplitRoute(val done: List<List<LatLng>>, val ahead: List<List<LatLng>
  * noutro "por percorrer", cortado na posição do comboio projetada sobre o traçado.
  * Os troços sem via conhecida são ligados em linha reta para não deixar falhas.
  */
-private fun splitRoute(path: TrainPath?, progress: TrainProgress, v: LiveVehicle?): SplitRoute? {
+internal fun splitRoute(path: TrainPath?, progress: TrainProgress, v: LiveVehicle?): SplitRoute? {
     val p = path ?: return null
     if (p.routedSegments == 0) return null
     val all = ArrayList<LatLng>()
@@ -2015,5 +2020,41 @@ private fun CrossingLine(cr: Crossing, otherDelay: Int?, myDelay: Int?, onClick:
             style = MaterialTheme.typography.labelMedium,
             color = color,
         )
+    }
+}
+
+
+/** Percurso do comboio pela via: traçado oficial do GTFS, quando existe (mais fiável); senão, encaminhamento pela rede OSM. */
+internal suspend fun buildTrainPath(
+    c: pt.carril.app.AppContainer,
+    schedule: TrainSchedule,
+    g: RailGraph?,
+    st: List<LiveStation>,
+    gt: GtfsTripDetail?,
+): TrainPath? {
+    // Traçado oficial do GTFS, quando existe (mais fiável); senão, encaminhamento pela rede OSM.
+    val shape = gt?.shapeId?.let { c.timetable.shape(it) }.orEmpty()
+    return withContext(Dispatchers.Default) {
+        fun key(n: String) = java.text.Normalizer.normalize(n.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+        val byName = st.filter { it.latitude != null && it.longitude != null }.associateBy { key(it.name) }
+        val stops = schedule.stops.map { stop ->
+            val byCode = c.live.station(stop.nodeId)
+            val station = byCode ?: byName[key(stop.name)]
+            TrainRouter.Stop(
+                stop.stationCode,
+                // Estação de passageiros (pelo código ou pelo nome) ou, para mercadorias/serviço,
+                // o ponto do OSM com o mesmo nome (terminais, bifurcações…).
+                if (station?.latitude != null && station.longitude != null) LatLon(station.latitude, station.longitude)
+                else g?.pointNamed(stop.name),
+                station?.railways.orEmpty(),
+                approx = byCode?.latitude == null,
+            )
+        }
+        val points = st.mapNotNull { s ->
+            if (s.latitude != null && s.longitude != null) TrainRouter.StationPoint(s.code, s.name, LatLon(s.latitude, s.longitude), s.railways) else null
+        }
+        (if (shape.size >= 2) TrainRouter.fromShape(shape, stops, points, g) else null)
+            ?: TrainRouter.route(g, stops, points)
     }
 }

@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Lembretes das viagens guardadas (A6), com o WorkManager (sem a permissão de alarmes exatos):
- *  - 3 h antes da partida do 1.º comboio, para todas: "tens uma viagem hoje";
+ *  - na véspera, à hora escolhida nas Definições (por omissão 20:00): "amanhã tens uma viagem";
+ *  - N h antes da partida do 1.º comboio (Definições; por omissão 3 h): "tens uma viagem hoje";
  *  - 24 h e 30 min antes, só se a viagem tiver um IC: reservar o lugar na app da CP.
  * A hora pode desviar-se uns minutos (o Android junta tarefas para poupar bateria).
  */
@@ -40,23 +41,28 @@ object TripReminders {
     private data class Plan(val kind: String, val at: Long)
 
     /** Lembretes de uma viagem: (tipo, quando, em segundos desde 1970). */
-    private fun plans(j: SavedJourney): List<Plan> {
+    private fun plans(j: SavedJourney, s: pt.carril.app.data.local.Settings): List<Plan> {
         val dep = j.legs.firstOrNull()?.stops?.firstOrNull()?.let { it.dep ?: it.arr } ?: return emptyList()
         val hasIc = j.legs.any { ServiceCategory.from(it.category) == ServiceCategory.IC }
+        val eve = Instant.ofEpochSecond(dep).atZone(LISBON).toLocalDate().minusDays(1)
+            .atTime(s.reminderDayBeforeHour, 0).atZone(LISBON).toEpochSecond()
         return listOfNotNull(
-            Plan("hoje", dep - 3 * 3600),
+            if (s.reminderDayBefore) Plan("vespera", eve) else null,
+            if (s.reminderHoursBefore > 0) Plan("hoje", dep - s.reminderHoursBefore * 3600L) else null,
             if (hasIc) Plan("reserva24", dep - 24 * 3600) else null,
             if (hasIc) Plan("reserva30", dep - 30 * 60) else null,
         )
     }
 
     /** Volta a marcar os lembretes de todas as viagens guardadas (chamado sempre que a lista muda). */
-    fun sync(context: Context, journeys: List<SavedJourney>) {
+    private val LISBON = ZoneId.of("Europe/Lisbon")
+
+    fun sync(context: Context, journeys: List<SavedJourney>, settings: pt.carril.app.data.local.Settings) {
         val wm = WorkManager.getInstance(context)
         wm.cancelAllWorkByTag(TAG)
         val now = System.currentTimeMillis() / 1000
         journeys.forEach { j ->
-            plans(j).filter { it.at > now }.forEach { p ->
+            plans(j, settings).filter { it.at > now }.forEach { p ->
                 val req = OneTimeWorkRequestBuilder<ReminderWorker>()
                     .setInitialDelay(p.at - now, TimeUnit.SECONDS)
                     .setInputData(workDataOf("key" to j.key, "kind" to p.kind))
@@ -101,6 +107,7 @@ object TripReminders {
             val to = j.legs.last().stops.last().name
             val ic = j.legs.firstOrNull { ServiceCategory.from(it.category) == ServiceCategory.IC }
             val (title, text) = when (kind) {
+                "vespera" -> "Amanhã tens uma viagem" to "Às $time, $from → $to."
                 "hoje" -> "Não te esqueças: tens uma viagem hoje" to "Às $time, $from → $to."
                 else -> "Não te esqueças de reservar o IC ${ic?.train ?: ""}".trim() to
                     "Reserva o lugar na app da CP (ex.: com o passe verde). Partida às $time de $from."
@@ -110,6 +117,7 @@ object TripReminders {
         }
 
         private fun notify(context: Context, key: String, kind: String, title: String, text: String) {
+            NotificationLog.add(context, NotificationLog.Kind.TRIP, title, text, main = true, route = pt.carril.app.ui.navigation.Routes.journey(key))
             if (Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) return

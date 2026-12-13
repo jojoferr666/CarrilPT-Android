@@ -670,6 +670,7 @@ class MyTripService : Service() {
     }
 
     private fun event(title: String, text: String, alert: Boolean) {
+        NotificationLog.add(this, NotificationLog.Kind.TRIP, title, text, main = alert, group = "mytrip:${pt.carril.app.util.TimeUtils.today()}", route = ROUTE)
         val n = NotificationCompat.Builder(this, FollowService.eventsChannel(this))
             .setSmallIcon(R.drawable.ic_stat_carril)
             .setContentTitle(title)
