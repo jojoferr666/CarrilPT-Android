@@ -118,7 +118,7 @@ fun TopBanners(nav: AppNav) {
             val openLink: () -> Unit = { b.url?.let { pt.carril.app.ui.more.openUrl(ctx, it) } }
             val (icon, action, onAction) = when (b.kind) {
                 "ocorrencia" -> Triple<ImageVector, String?, () -> Unit>(Icons.Outlined.WarningAmber, if (b.train != null) "Ver comboio" else "Ver ocorrências", { b.train?.let { nav.train(it) } ?: nav.go(Routes.OCCURRENCES) })
-                "ip" -> Triple(Icons.Outlined.Campaign, "Ver avisos", { nav.go(Routes.ALERTS) })
+                "ip" -> Triple(Icons.Outlined.Campaign, "Ver alertas", { nav.go(Routes.ALERTS) })
                 "horarios" -> Triple(Icons.Outlined.CalendarMonth, b.url?.let { "Ver horários na CP" }, openLink)
                 "greve" -> Triple(Icons.Outlined.WarningAmber, b.url?.let { "Saber mais" }, openLink)
                 else -> Triple(Icons.Outlined.Info, b.url?.let { "Saber mais" }, openLink)

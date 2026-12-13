@@ -273,6 +273,17 @@ class SupabaseApi(baseUrl: String, private val key: String) {
             )
         }
 
+    /** Comboios fora do GTFS vistos em tempo real no dia [d] (rt_extra_trains), da categoria [category] (ex.: "E" = especiais). */
+    suspend fun extraTrains(d: LocalDate, category: String): List<Int> {
+        check(enabled) { "Supabase não configurado" }
+        val url = "$base/rest/v1/rt_extra_trains".toHttpUrl().newBuilder()
+            .addQueryParameter("service_date", "eq.$d")
+            .addQueryParameter("category", "eq.$category")
+            .addQueryParameter("select", "train")
+            .build()
+        return parseJson(Http.get(url, headers)).arr().orEmpty().mapNotNull { it.obj()?.int("train") }
+    }
+
     /** O que pode aparecer no topo do Início (15_avisos.sql): avisos da app, ocorrências no topo, último aviso da IP. */
     suspend fun appBanners(): List<AppBanner> =
         rpc("app_banners", buildJsonObject { }).mapNotNull { o ->

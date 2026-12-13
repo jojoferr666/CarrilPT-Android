@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Layers
@@ -82,6 +83,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -170,13 +172,28 @@ class MapViewModel(private val c: AppContainer) : ViewModel() {
         if (v == null) return
         trainJob = viewModelScope.launch {
             val d = TimeUtils.parseRunDate(v.runDate) ?: TimeUtils.today()
-            val sched = c.rail.cachedTrain(v.trainNumber, d) ?: runCatching { c.rail.train(v.trainNumber, d) }.getOrNull() ?: return@launch
-            _trainSched.value = sched
-            if (sched.stops.size < 2) return@launch
-            val gt = runCatching { c.timetable.trip(v.trainNumber, d) }.getOrNull()
-            _trainPath.value = runCatching {
-                pt.carril.app.ui.train.buildTrainPath(c, sched, c.railNetwork.graph.value, c.live.stations.value, gt)
-            }.getOrNull()
+            // O traçado do GTFS pede-se logo, em paralelo com o horário.
+            val gt = async { runCatching { c.timetable.trip(v.trainNumber, d) }.getOrNull() }
+            var routedStops = -1
+            var routeJob: Job? = null
+            fun route(s: pt.carril.app.data.model.TrainSchedule) {
+                // O percurso tem um troço por paragem: só se refaz se o n.º de paragens mudar.
+                if (s.stops.size < 2 || s.stops.size == routedStops) return
+                routedStops = s.stops.size
+                routeJob?.cancel()
+                routeJob = launch {
+                    runCatching {
+                        pt.carril.app.ui.train.buildTrainPath(c, s, c.railNetwork.graph.value, c.live.stations.value, gt.await())
+                    }.getOrNull()?.let { _trainPath.value = it }
+                }
+            }
+            c.rail.cachedTrain(v.trainNumber, d)?.let { _trainSched.value = it; route(it) }
+            // Paragens do GTFS logo (sem esperar pela IP), depois o horário completo.
+            val full = runCatching {
+                c.rail.train(v.trainNumber, d) { partial -> if (_trainSched.value == null) { _trainSched.value = partial; route(partial) } }
+            }.getOrNull() ?: return@launch
+            _trainSched.value = full
+            route(full)
         }
     }
 
@@ -835,9 +852,16 @@ private fun StationCard(
         Column(Modifier.padding(bottom = 4.dp)) {
             SheetHandle(expanded, onExpandedChange)
             Row(Modifier.sheetDrag(expanded, onExpandedChange).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Place, null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Text(station.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                // Tocar no nome abre as partidas e chegadas da estação.
+                Row(
+                    Modifier.weight(1f).clickable(onClickLabel = "Abrir partidas e chegadas", onClick = onOpenBoard).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Place, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Text(station.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary)
+                }
                 IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Fechar") }
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -878,10 +902,6 @@ private fun StationCard(
                         }
                     }
                 }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
-                Button(onClick = onOpenBoard) { Text("Partidas e chegadas") }
             }
         }
     }

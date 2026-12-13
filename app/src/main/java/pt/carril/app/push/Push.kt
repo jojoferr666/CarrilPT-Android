@@ -46,8 +46,8 @@ object Push {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Avisos da Infraestruturas de Portugal", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Avisos novos da IP sobre a circulação (obras, condicionamentos, supressões)"
+            NotificationChannel(CHANNEL, "Alertas da Infraestruturas de Portugal", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Alertas ferroviários novos da IP (obras, condicionamentos, supressões)"
             }
         )
     }
@@ -77,7 +77,7 @@ class PushService : FirebaseMessagingService() {
         val n = NotificationCompat.Builder(this, Push.CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_carril)
             .setContentTitle(title)
-            .setContentText(text.ifBlank { "Aviso da Infraestruturas de Portugal" })
+            .setContentText(text.ifBlank { "Alerta ferroviário da Infraestruturas de Portugal" })
             .setStyle(NotificationCompat.BigTextStyle().bigText(text.ifBlank { title }))
             .setSubText("Infraestruturas de Portugal")
             .setColor(0xFF0F766E.toInt())

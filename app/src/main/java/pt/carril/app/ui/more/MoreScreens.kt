@@ -145,7 +145,7 @@ fun MoreScreen(nav: AppNav) {
             GroupCard {
                 MoreRow(Icons.Outlined.Settings, "Definições", "Tema, cor dos botões, som de abertura, tempo real, mapa e percursos") { nav.go(Routes.SETTINGS) }
                 RowDivider(56.dp)
-                MoreRow(Icons.Outlined.School, "Ver tutorial", "Onde está cada coisa na app, em sete passos") { pt.carril.app.ui.intro.Tutorial.start() }
+                MoreRow(Icons.Outlined.School, "Ver tutorial", "Onde está cada coisa na app, passo a passo") { pt.carril.app.ui.intro.Tutorial.start() }
                 RowDivider(56.dp)
                 MoreRow(Icons.Outlined.Slideshow, "Ver apresentação", "As principais funcionalidades, com ecrãs da app") { pt.carril.app.ui.intro.IntroRequests.showOnboarding() }
                 RowDivider(56.dp)
@@ -162,17 +162,45 @@ fun MoreScreen(nav: AppNav) {
                 MoreRow(Icons.Outlined.Favorite, "comboios.live no GitHub", external = true) { openUrl(context, Config.COMBOIOS_LIVE_REPO) }
             }
         }
-        item {
-            Text(
-                "CarrilPT ${BuildConfig.VERSION_NAME}",
-                Modifier.fillMaxWidth().padding(24.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        item { Group("Atualizações") }
+        item { UpdatesCard() }
     }
 
     if (showLogin) ContributorDialog(onDismiss = { showLogin = false })
+}
+
+/** Versão instalada e atualizações sem a Play Store (GitHub). */
+@Composable
+private fun UpdatesCard() {
+    val update by pt.carril.app.update.Updater.state.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    GroupCard {
+        Column(Modifier.padding(16.dp)) {
+            Text("CarrilPT ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                when (val u = update) {
+                    is pt.carril.app.update.Updater.State.Available -> "Há uma versão nova: ${u.v.versionName}."
+                    is pt.carril.app.update.Updater.State.Downloading -> "A descarregar a versão ${u.v.versionName}… ${(u.progress * 100).toInt()}%"
+                    is pt.carril.app.update.Updater.State.Failed -> u.message
+                    pt.carril.app.update.Updater.State.UpToDate -> "Tens a versão mais recente."
+                    pt.carril.app.update.Updater.State.Idle -> "A app procura versões novas uma vez por dia (GitHub)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            val u = update
+            if (u is pt.carril.app.update.Updater.State.Available) {
+                androidx.compose.material3.Button(onClick = { scope.launch { pt.carril.app.update.Updater.downloadAndInstall(ctx, u.v) } }) { Text("Atualizar") }
+            } else {
+                OutlinedButton(
+                    enabled = u !is pt.carril.app.update.Updater.State.Downloading,
+                    onClick = { scope.launch { pt.carril.app.update.Updater.checkForUpdate(ctx, force = true) } },
+                ) { Text("Procurar atualizações") }
+            }
+        }
+    }
 }
 
 @Composable
@@ -367,63 +395,27 @@ fun SettingsScreen(nav: AppNav) {
                 )
             }
 
-            Label("Avisos da Infraestruturas de Portugal")
-            FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 4.dp)) {
-                pt.carril.app.data.local.IpAlertsMode.entries.forEach { mode ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .selectable(selected = settings.ipAlertsMode == mode, role = Role.RadioButton) { store.setIpAlertsMode(mode) }
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = settings.ipAlertsMode == mode, onClick = null)
-                        Spacer(Modifier.width(12.dp))
-                        Text(mode.label, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
+            Label("Alertas da Infraestruturas de Portugal")
+            FlatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    // Os alertas da IP são todos ferroviários: basta ligar ou desligar.
+                    SwitchRow(
+                        "Notificar alertas novos",
+                        "Obras, condicionamentos e supressões na rede ferroviária, assim que a IP os publica.",
+                        settings.ipAlertsMode != pt.carril.app.data.local.IpAlertsMode.OFF,
+                    ) { store.setIpAlertsMode(if (it) pt.carril.app.data.local.IpAlertsMode.RAIL else pt.carril.app.data.local.IpAlertsMode.OFF) }
+                    Spacer(Modifier.height(14.dp))
                     SwitchRow(
                         "Guardar no sininho",
-                        "Os avisos novos ficam também no histórico de notificações.",
+                        "Os alertas novos ficam também no histórico de notificações.",
                         settings.ipAlertsInBell,
                     ) { store.setIpAlertsInBell(it) }
                     if (!pt.carril.app.push.Push.available(LocalContext.current)) Text(
-                        "As notificações instantâneas ainda não estão ativas nesta versão. Os avisos novos aparecem no topo do Início.",
+                        "As notificações instantâneas ainda não estão ativas nesta versão. Os alertas novos aparecem no topo do Início.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
                     )
-                }
-            }
-
-            Label("Atualizações")
-            val update by pt.carril.app.update.Updater.state.collectAsStateWithLifecycle()
-            val ctx = LocalContext.current
-            FlatCard(Modifier.fillMaxWidth()) {
-                Text("Versão ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    when (val u = update) {
-                        is pt.carril.app.update.Updater.State.Available -> "Há uma versão nova: ${u.v.versionName}."
-                        is pt.carril.app.update.Updater.State.Downloading -> "A descarregar a versão ${u.v.versionName}… ${(u.progress * 100).toInt()}%"
-                        is pt.carril.app.update.Updater.State.Failed -> u.message
-                        pt.carril.app.update.Updater.State.UpToDate -> "Tens a versão mais recente."
-                        pt.carril.app.update.Updater.State.Idle -> "A app procura versões novas uma vez por dia (GitHub)."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val u = update
-                    if (u is pt.carril.app.update.Updater.State.Available) {
-                        androidx.compose.material3.Button(onClick = { scope.launch { pt.carril.app.update.Updater.downloadAndInstall(ctx, u.v) } }) { Text("Atualizar") }
-                    } else {
-                        OutlinedButton(
-                            enabled = u !is pt.carril.app.update.Updater.State.Downloading,
-                            onClick = { scope.launch { pt.carril.app.update.Updater.checkForUpdate(ctx, force = true) } },
-                        ) { Text("Procurar atualizações") }
-                    }
                 }
             }
 

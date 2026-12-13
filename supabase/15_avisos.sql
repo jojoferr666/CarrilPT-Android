@@ -1,7 +1,7 @@
 -- CarrilPT 1.15 — Avisos no topo da app, ocorrências no topo e avisos da IP com notificações push
 --   1. app_notices: avisos escritos pelo João (ex.: novos horários, greves), com início e fim.
 --   2. carril_occurrences.pinned_until: o colaborador pode pôr uma ocorrência no topo da app (até 48 h).
---   3. ip_alerts: o Supabase lê o feed de avisos da IP a cada 5 min e guarda os novos. Cada aviso
+--   3. ip_alerts: o Supabase lê os alertas ferroviários da IP a cada 5 min e guarda os novos. Cada alerta
 --      novo dispara a Edge Function "push-avisos", que envia a notificação pelo Firebase (por tópico:
 --      o servidor não guarda nada sobre os telemóveis).
 --   4. app_banners(): o que a faixa do topo da app mostra (uma só chamada).
@@ -64,58 +64,64 @@ drop policy if exists "leitura publica" on ip_alerts;
 create policy "leitura publica" on ip_alerts for select using (true);
 grant select on ip_alerts to anon, authenticated;
 
--- Processa a última resposta do feed e pede a seguinte (cron a cada 5 min).
+-- Alertas ferroviários da IP (a página servicos.infraestruturasdeportugal.pt/pt-pt/alertas, a mesma
+-- que a app mostra em "Alertas"). Antes lia-se o feed RSS de avisos (ferrovia e rodovia): essas linhas saem.
+delete from ip_alerts where link !~ '/alertas/ferrovia/';
+update rt_requests set done = true where kind = 'ipa' and not done;
+
+-- Processa a última resposta da página de alertas e pede a seguinte (cron a cada 5 min).
 create or replace function carril_ip_alerts_tick() returns int
 language plpgsql security definer set search_path = public as $$
 declare
   body text;
   last_id bigint;
-  it xml;
-  doc xml;
   first_run boolean := not exists (select 1 from ip_alerts);
   n int := 0;
-  v_title text; v_link text; v_pub text; v_desc text; v_cats text; v_when timestamptz;
+  r record;
 begin
   select q.id, h.content into last_id, body
     from rt_requests q join net._http_response h on h.id = q.id
-   where not q.done and q.kind = 'ipa' and h.status_code = 200
+   where not q.done and q.kind = 'ipr' and h.status_code = 200
    order by q.id desc limit 1;
   if last_id is not null then
     begin
-      doc := xmlparse(document regexp_replace(body, '^﻿', ''));
-      for it in select unnest(xpath('/rss/channel/item', doc)) loop
-        v_title := btrim((xpath('/item/title/text()', it))[1]::text);
-        v_link  := btrim((xpath('/item/link/text()', it))[1]::text);
-        v_pub   := (xpath('/item/pubDate/text()', it))[1]::text;
-        v_desc  := (xpath('/item/description/text()', it))[1]::text;
-        v_cats  := array_to_string((xpath('/item/category/text()', it))::text[], ' ');
-        continue when coalesce(v_title, '') = '' or coalesce(v_link, '') !~ '^https?://';
-        v_title := replace(replace(replace(v_title, '&amp;', '&'), '&quot;', '"'), '&#039;', '''');
-        v_desc  := btrim(regexp_replace(replace(replace(coalesce(v_desc, ''), '&lt;', '<'), '&gt;', '>'), '<[^>]+>', ' ', 'g'));
-        v_desc  := regexp_replace(replace(replace(v_desc, '&amp;', '&'), '&amp;', '&'), '\s+', ' ', 'g');
-        begin v_when := v_pub::timestamptz; exception when others then v_when := null; end;
-        insert into ip_alerts (link, title, summary, published, rail, notified)
-        values (v_link, left(v_title, 200), nullif(left(v_desc, 280), ''), v_when,
-                (v_title || ' ' || v_cats || ' ' || v_desc) ~* 'ferrovi|comboio|\mlinha d[aoe]s?\M|\mramal\M|esta[çc][ãa]o|catenária|catenaria|apeadeiro|\mcp\M|fertagus|passagem de nível',
-                -- Na primeira leitura e para avisos antigos (> 6 h) não se envia notificação.
-                first_run or coalesce(v_when, now()) < now() - interval '6 hours')
+      -- Cada alerta é um link para /pt-pt/alertas/ferrovia/<slug>; o texto do link é o título.
+      -- (Sem ".*?": no PostgreSQL a expressão toda seria gulosa e apanhava até ao último </a>.)
+      for r in
+        select distinct on (l) l, t from (
+          select case when m[1] ~ '^https?://' then m[1]
+                      else 'https://servicos.infraestruturasdeportugal.pt' || m[1] end as l,
+                 btrim(regexp_replace(regexp_replace(m[2], '<[^>]+>', '', 'g'), '\s+', ' ', 'g')) as t,
+                 ord
+            from regexp_matches(body, '<a[^>]*href="([^"#]*/alertas/ferrovia/[^"#]+)[^"]*"[^>]*>((?:[^<]|<(?!/a>))*)</a>', 'gi')
+                 with ordinality as x(m, ord)
+        ) s
+        where t <> '' and t !~* '^saiba mais'
+        order by l, ord
+      loop
+        insert into ip_alerts (link, title, rail, notified)
+        values (r.l,
+                left(replace(replace(replace(replace(r.t, '&amp;', '&'), '&quot;', '"'), '&#039;', ''''), '&nbsp;', ' '), 200),
+                true,
+                -- Na primeira leitura (alertas que já existiam) não se envia notificação.
+                first_run)
         on conflict (link) do nothing;
         if found then n := n + 1; end if;
       end loop;
     exception when others then
       raise warning 'carril_ip_alerts_tick: %', sqlerrm;
     end;
-    update rt_requests set done = true where kind = 'ipa' and id <= last_id and not done;
+    update rt_requests set done = true where kind = 'ipr' and id <= last_id and not done;
   end if;
   update rt_requests q set done = true from net._http_response h
-   where h.id = q.id and q.kind = 'ipa' and not q.done and h.status_code <> 200;
+   where h.id = q.id and q.kind = 'ipr' and not q.done and h.status_code <> 200;
 
   insert into rt_requests (id, kind)
   select net.http_get(
-    url := 'https://www.infraestruturasdeportugal.pt/pt-pt/taxonomy/term/446/feed',
-    headers := jsonb_build_object('Accept', 'application/rss+xml, application/xml, text/xml',
-                                  'User-Agent', 'CarrilPT (+https://jojoferr666.github.io/CarrilPT-Android/)'),
-    timeout_milliseconds := 20000), 'ipa';
+    url := 'https://servicos.infraestruturasdeportugal.pt/pt-pt/alertas',
+    headers := jsonb_build_object('Accept', 'text/html', 'Accept-Language', 'pt-PT,pt;q=0.9',
+                                  'User-Agent', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36 CarrilPT'),
+    timeout_milliseconds := 20000), 'ipr';
 
   delete from ip_alerts where first_seen < now() - interval '30 days';
   return n;
@@ -177,5 +183,5 @@ grant execute on function app_banners() to anon, authenticated;
 -- Verificação (uns 10 minutos depois de correr):
 --   select count(*), max(first_seen) from ip_alerts;            -- avisos lidos da IP
 --   select h.status_code, count(*) from rt_requests q left join net._http_response h on h.id = q.id
---    where q.kind = 'ipa' group by 1;                            -- devia dar 200
+--    where q.kind = 'ipr' group by 1;                            -- devia dar 200
 --   select * from app_banners();

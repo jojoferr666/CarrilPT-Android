@@ -332,12 +332,21 @@ fun TrainMap(
         )
     }
 
+    // Centro da parte visível do mapa (abaixo da pesquisa, acima da vinheta): a margem vai dentro de
+    // cada movimento da câmara, para não haver um movimento à parte que cancela o de centrar.
+    val padTop by rememberUpdatedState(coveredTopPx)
+    val padBottom by rememberUpdatedState(coveredBottomPx)
+    fun centerOn(target: LatLng, zoom: Double) = CameraUpdateFactory.newCameraPosition(
+        CameraPosition.Builder().target(target).zoom(zoom).padding(0.0, padTop.toDouble(), 0.0, padBottom.toDouble()).build()
+    )
+
     LaunchedEffect(map, focus) {
         val m = map ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(300) // deixa a vinheta da estação abrir, para centrar com a altura certa
         // Mantém o zoom se já estiver perto; senão aproxima para ver a estação.
         val z = m.cameraPosition.zoom.coerceAtLeast(12.0)
-        m.animateCamera(CameraUpdateFactory.newLatLngZoom(f, z), 700)
+        m.animateCamera(centerOn(f, z), 700)
     }
 
     LaunchedEffect(style, showLabels) {
@@ -393,12 +402,6 @@ fun TrainMap(
         )
     }
 
-    // A câmara centra na parte visível do mapa (abaixo da pesquisa, acima da vinheta).
-    LaunchedEffect(map, coveredTopPx, coveredBottomPx) {
-        val m = map ?: return@LaunchedEffect
-        m.easeCamera(CameraUpdateFactory.paddingTo(0.0, coveredTopPx.toDouble(), 0.0, coveredBottomPx.toDouble()), 250)
-    }
-
     val fitTarget = fitPoints ?: route
     LaunchedEffect(style, fitTarget, fitRoute) {
         val m = map ?: return@LaunchedEffect
@@ -420,12 +423,14 @@ fun TrainMap(
     }
 
     val selected = vehicles.firstOrNull { it.key == selectedKey }
-    LaunchedEffect(map, selectedKey, follow, selected?.latitude, selected?.longitude) {
+    // Recentra também quando a vinheta muda de altura (ex.: ao abrir ou deslizar), só enquanto segue.
+    LaunchedEffect(map, selectedKey, follow, selected?.latitude, selected?.longitude, coveredTopPx, coveredBottomPx) {
         val m = map ?: return@LaunchedEffect
         val v = selected ?: return@LaunchedEffect
         if (!follow || !v.hasPosition) return@LaunchedEffect
+        kotlinx.coroutines.delay(120) // junta as mudanças seguidas de altura numa só animação
         val target = LatLng(v.latitude!!, v.longitude!!)
-        m.animateCamera(CameraUpdateFactory.newLatLngZoom(target, max(m.cameraPosition.zoom, followZoom)), 900)
+        m.animateCamera(centerOn(target, max(m.cameraPosition.zoom, followZoom)), 600)
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)

@@ -357,19 +357,62 @@ class RailGraph private constructor(
         return n.replace(Regex("[^a-z0-9]+"), " ").trim()
     }
 
-    /** Nó mais próximo (até [maxMeters]). */
-    fun nearest(p: LatLon, maxMeters: Double = 1_500.0): Int? {
+    /** Rede ligada de cada nó (ex.: a via métrica do Vouga não está ligada à via larga). */
+    private val component: IntArray by lazy {
+        val comp = IntArray(size) { -1 }
+        val stack = ArrayDeque<Int>()
+        var c = 0
+        for (s in 0 until size) {
+            if (comp[s] >= 0) continue
+            comp[s] = c
+            stack.addLast(s)
+            while (stack.isNotEmpty()) {
+                val u = stack.removeLast()
+                for (e in adjStart[u] until adjStart[u + 1]) {
+                    val v = adjTo[e]
+                    if (comp[v] < 0) { comp[v] = c; stack.addLast(v) }
+                }
+            }
+            c++
+        }
+        comp
+    }
+
+    /** Nó mais próximo (até [maxMeters]); com [sameNetworkAs], só da mesma rede ligada que esse nó. */
+    fun nearest(p: LatLon, maxMeters: Double = 1_500.0, sameNetworkAs: Int? = null): Int? {
         val cy = floor(p.lat / CELL).toLong()
         val cx = floor(p.lon / CELL).toLong()
+        val want = sameNetworkAs?.let { component[it] }
         var best = -1
         var bestD = maxMeters
         for (dy in -1L..1L) for (dx in -1L..1L) {
             grid[key(cy + dy, cx + dx)]?.forEach { i ->
+                if (want != null && component[i] != want) return@forEach
                 val d = distance(p.lat, p.lon, lat[i], lon[i])
                 if (d < bestD) { bestD = d; best = i }
             }
         }
         return best.takeIf { it >= 0 }
+    }
+
+    /**
+     * Nós de partida e chegada para ir de [a] a [b] pela via. Numa estação com duas redes (Aveiro:
+     * via larga e via métrica do Vouga) o nó mais próximo pode ficar na rede que não chega a [b]:
+     * nesse caso usa-se, numa das pontas, o nó mais próximo da mesma rede da outra (o mais perto da estação).
+     */
+    fun endpoints(a: LatLon, b: LatLon, maxMeters: Double = 1_500.0): Pair<Int, Int>? {
+        val na = nearest(a, maxMeters) ?: return null
+        val nb = nearest(b, maxMeters) ?: return null
+        if (component[na] == component[nb]) return na to nb
+        val nb2 = nearest(b, maxMeters, sameNetworkAs = na)
+        val na2 = nearest(a, maxMeters, sameNetworkAs = nb)
+        val db = nb2?.let { distance(b.lat, b.lon, lat[it], lon[it]) } ?: Double.MAX_VALUE
+        val da = na2?.let { distance(a.lat, a.lon, lat[it], lon[it]) } ?: Double.MAX_VALUE
+        return when {
+            na2 != null && da <= db -> na2 to nb
+            nb2 != null -> na to nb2
+            else -> na to nb
+        }
     }
 
     /** Caminho mais curto pela via (A*). */
@@ -613,8 +656,9 @@ object TrainRouter {
             val b = stops[i + 1].point ?: (i + 2 until stops.size).firstNotNullOfOrNull { stops[it].point }
             if (b == null) { segments.add(listOf(a)); continue }
             val path = graph?.let { g ->
-                val na = g.nearest(a)
-                val nb = g.nearest(b)
+                val ends = g.endpoints(a, b)
+                val na = ends?.first
+                val nb = ends?.second
                 // Troços longos (mercadorias com poucas paragens): procura mais longe antes de desistir.
                 val km = RailGraph.distance(a.lat, a.lon, b.lat, b.lon) / 1000
                 val budget = if (km > 60) 2_500_000 else 400_000

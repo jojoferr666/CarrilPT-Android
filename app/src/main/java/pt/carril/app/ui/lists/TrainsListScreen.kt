@@ -68,8 +68,11 @@ class LiveListViewModel(private val c: AppContainer) : ViewModel() {
      */
     val timetable: StateFlow<List<Pair<TimetableTrip, LocalDate>>?> = _timetable.asStateFlow()
 
+    /** Carga do horário do dia (os especiais juntam-se depois desta, para não serem apagados por ela). */
+    private val baseJob: kotlinx.coroutines.Job
+
     init {
-        viewModelScope.launch {
+        baseJob = viewModelScope.launch {
             val today = TimeUtils.today()
             val t = runCatching { c.timetable.trips(today) }.getOrNull().orEmpty().map { it to today }
             val y = runCatching { c.timetable.trips(today.minusDays(1)) }.getOrNull().orEmpty()
@@ -80,6 +83,37 @@ class LiveListViewModel(private val c: AppContainer) : ViewModel() {
             if (intl.isNotEmpty()) _timetable.value = (_timetable.value.orEmpty() + intl.map { it to today }).sortedBy { it.first.depSeconds ?: 0 }
         }
         viewModelScope.launch { c.timetable.refreshCancelled() }
+    }
+
+    private var specialsRequested = false
+
+    /**
+     * Especiais e históricos não estão no GTFS: junta à lista os já vistos hoje e os previstos para
+     * hoje nos quadros da IP das estações onde costumam passar (só para a lista "Especiais").
+     */
+    fun loadSpecials() {
+        if (specialsRequested) return
+        specialsRequested = true
+        viewModelScope.launch {
+            baseJob.join()
+            val today = TimeUtils.today()
+            val stations = runCatching { c.live.ensureStations() }.getOrDefault(emptyList())
+            // "Porto - Campanhã" -> "porto campanha"
+            fun nameKey(n: String) = RailRepository.normalize(n).split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+            val hubs = SPECIAL_HUBS.mapNotNull { key ->
+                stations.firstOrNull { nameKey(it.name) == key }
+                    ?.code?.let { pt.carril.app.data.model.StationIds.codeToNodeId(it) }
+            }.distinct()
+            val inGtfs = _timetable.value.orEmpty().mapTo(HashSet()) { it.first.train }
+            val specials = runCatching { c.timetable.specialTimetable(today, hubs, inGtfs) }.getOrNull().orEmpty()
+            if (specials.isNotEmpty()) _timetable.value = (_timetable.value.orEmpty().filter { (t, _) -> specials.none { it.train == t.train } } + specials.map { it to today })
+                .sortedBy { it.first.depSeconds ?: 0 }
+        }
+    }
+
+    private companion object {
+        /** Estações (nome normalizado) onde passam os históricos e especiais: Vouga, Douro, Porto, Lisboa, Coimbra, Entroncamento. */
+        val SPECIAL_HUBS = listOf("aveiro", "peso da regua", "porto campanha", "porto sao bento", "lisboa santa apolonia", "coimbra b", "entroncamento")
     }
 }
 
@@ -155,6 +189,7 @@ fun TrainsListScreen(nav: AppNav, mode: TrainListMode) {
     var operator by rememberSaveable { mutableStateOf<String?>(null) }
     var stateFilter by rememberSaveable { mutableStateOf<String?>(if (mode == TrainListMode.ALL) null else null) }
 
+    if (mode == TrainListMode.SPECIAL) androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadSpecials() }
     val day = remember(timetable, live.vehicles, cancelledToday) {
         buildDay(timetable, live.vehicles, cancelledToday.orEmpty().map { it.train }.toSet())
     }
@@ -163,7 +198,8 @@ fun TrainsListScreen(nav: AppNav, mode: TrainListMode) {
             TrainListMode.ALL -> day.sortedWith(compareBy({ it.sortKey }, { it.train }))
             TrainListMode.RUNNING -> day.filter { it.state == RowState.RUNNING }.sortedBy { it.train }
             TrainListMode.CANCELED -> day.filter { it.state == RowState.CANCELLED }.sortedBy { it.sortKey }
-            TrainListMode.SPECIAL -> day.filter { it.live != null && isSpecial(it.live) }.sortedBy { it.train }
+            TrainListMode.SPECIAL -> day.filter { it.category == ServiceCategory.ESPECIAL || (it.live != null && isSpecial(it.live)) }
+                .sortedWith(compareBy({ it.sortKey }, { it.train }))
             TrainListMode.DELAYED -> day.filter { it.state == RowState.RUNNING && pt.carril.app.ui.theme.isDelayed(it.live?.delaySeconds) }
                 .sortedByDescending { it.live?.delaySeconds ?: 0 }
         }

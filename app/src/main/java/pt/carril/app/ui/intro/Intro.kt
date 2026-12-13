@@ -17,6 +17,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -146,15 +148,17 @@ object IntroRequests {
     fun consume() { _onboarding.value = false }
 }
 
-private data class Slide(val image: Int, val title: String, val text: String)
+/** [image] = ecrã da app; sem ecrã, mostra [icon] (para funcionalidades ainda sem captura). */
+private data class Slide(val image: Int?, val title: String, val text: String, val icon: androidx.compose.ui.graphics.vector.ImageVector? = null)
 
 private val slides = listOf(
-    Slide(R.drawable.onboarding_1, "O estado da ferrovia, agora", "Pesquisa um comboio ou uma estação e vê quantos comboios circulam, os atrasos e os suprimidos."),
-    Slide(R.drawable.onboarding_2, "Mapa ao vivo", "Todos os comboios em tempo real, com filtros por tipo de serviço."),
-    Slide(R.drawable.onboarding_3, "Cada comboio", "Horário, atraso, material circulante e posição no mapa. Toca no sino para o seguires com notificações."),
-    Slide(R.drawable.onboarding_4, "Estações", "Partidas e chegadas com a hora atualizada, os serviços da estação e a vista de painel."),
-    Slide(R.drawable.onboarding_5, "Fiabilidade", "Quão pontual é cada comboio e cada rota, com dados recolhidos pela CarrilPT."),
+    Slide(R.drawable.onboarding_1, "O estado da ferrovia, agora", "Pesquisa um comboio ou uma estação e vê quantos comboios circulam, os atrasos e os suprimidos. Os alertas da IP e os avisos importantes aparecem no topo."),
+    Slide(R.drawable.onboarding_2, "Mapa ao vivo", "Todos os comboios em tempo real. Toca num comboio para ver o percurso que falta e o horário; toca numa estação para as partidas e chegadas."),
+    Slide(R.drawable.onboarding_3, "Cada comboio", "Horário resumido à volta de onde vai, atraso, material circulante e posição no mapa. Toca no sino para o seguires com notificações."),
+    Slide(R.drawable.onboarding_4, "Estações", "Partidas e chegadas com a hora atualizada, os comboios que já passaram, fotos da estação e a vista de painel."),
+    Slide(R.drawable.onboarding_5, "Pontualidade", "Quão pontual é cada comboio, percurso e estação, com dados recolhidos pela CarrilPT."),
     Slide(R.drawable.onboarding_6, "Material circulante", "Que unidade faz cada serviço e o histórico de cada unidade."),
+    Slide(null, "Notificações e alertas", "Os alertas da IP assim que são publicados, lembretes das viagens guardadas na véspera e antes da partida, e tudo guardado no sininho do Início.", Icons.Outlined.Notifications),
 )
 
 /** Apresentação com ecrãs reais da app. No fim pergunta se o utilizador quer o tutorial. Pode saltar sempre. */
@@ -187,12 +191,14 @@ fun Onboarding(onFinish: (tutorial: Boolean) -> Unit) {
 @Composable
 private fun SlidePage(s: Slide) {
     Column(Modifier.fillMaxSize().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(
+        if (s.image != null) Image(
             painterResource(s.image), contentDescription = "Ecrã da app: ${s.title}",
             modifier = Modifier.weight(1f).aspectRatio(720f / 1460f).clip(RoundedCornerShape(28.dp))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp)),
             contentScale = ContentScale.Crop, alignment = Alignment.TopCenter,
-        )
+        ) else Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            s.icon?.let { androidx.compose.material3.Icon(it, null, Modifier.size(120.dp), tint = MaterialTheme.colorScheme.primary) }
+        }
         Spacer(Modifier.height(20.dp))
         Text(s.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
@@ -208,7 +214,7 @@ private fun TutorialQuestion(onFinish: (Boolean) -> Unit) {
         Spacer(Modifier.height(24.dp))
         Text("Queres um tutorial rápido?", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text("Mostramos-te onde está cada coisa na app, em sete passos. Podes vê-lo mais tarde em Mais.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text("Mostramos-te onde está cada coisa na app, passo a passo. Podes vê-lo mais tarde em Mais.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(28.dp))
         Button(onClick = { onFinish(true) }, modifier = Modifier.fillMaxWidth()) { Text("Ver tutorial") }
         Spacer(Modifier.height(8.dp))
@@ -225,12 +231,13 @@ fun Modifier.tutorialTarget(key: String): Modifier = onGloballyPositioned { Tuto
 private data class Step(val tab: Int, val target: String?, val title: String, val text: String)
 
 private val steps = listOf(
+    Step(0, "home_bell", "Notificações", "O sininho guarda as notificações dos últimos 30 dias: comboios que segues, lembretes das viagens e alertas da IP. As faixas no topo do Início mostram os alertas e avisos novos; o X fecha-as."),
     Step(0, "home_search", "Pesquisa", "Procura um comboio pelo número, uma estação, ou escolhe Percurso para ver as viagens entre duas estações, com transbordos."),
     Step(0, "home_network", "Agora na rede", "Comboios a circular, atrasados e suprimidos, atualizados a cada poucos segundos. Toca num número para ver a lista."),
     Step(1, "nav_1", "Pontualidade", "Atrasos agora na rede e o histórico: por serviço, hora, dia da semana, estação e percurso."),
-    Step(2, "nav_2", "Mapa", "Todos os comboios ao vivo. Toca num comboio para ver o percurso e o atraso; usa os filtros por tipo."),
+    Step(2, "nav_2", "Mapa", "Todos os comboios ao vivo. Toca num comboio: o percurso fica destacado e, ao deslizar a vinheta para cima, vês o horário. Toca numa estação para as partidas e chegadas."),
     Step(3, "nav_3", "Viagens", "As viagens que guardaste e a que estás a seguir, com o estado dos transbordos."),
-    Step(4, "nav_4", "Mais", "Favoritos, ocorrências, material circulante e definições."),
+    Step(4, "nav_4", "Mais", "Favoritos, ocorrências, material circulante, definições (alertas da IP, lembretes) e, no fundo, as atualizações da app."),
     Step(0, null, "Seguir um comboio", "Na página de um comboio, toca no sino: recebes notificações em cada estação e quando o atraso aumenta."),
 )
 

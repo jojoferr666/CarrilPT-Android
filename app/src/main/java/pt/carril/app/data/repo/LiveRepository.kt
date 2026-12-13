@@ -213,9 +213,8 @@ class LiveRepository(
         val g = railGraph() ?: return null
         val line = synchronized(trackCache) {
             trackCache.getOrPut("${a.lat},${a.lon}|${b.lat},${b.lon}") {
-                val i = g.nearest(a, 500.0)
-                val j = g.nearest(b, 500.0)
-                val p = if (i != null && j != null) g.path(i, j, maxExpanded = 50_000) else null
+                val ends = g.endpoints(a, b, 500.0)
+                val p = ends?.let { (i, j) -> g.path(i, j, maxExpanded = 50_000) }
                 val pts = p?.map { LatLon(g.lat[it], g.lon[it]) }.orEmpty()
                 val len = pts.zipWithNext { x, y -> RailGraph.distance(x.lat, x.lon, y.lat, y.lon) }.sum()
                 // Desvio grande demais (via errada ou rede incompleta): fica a linha reta.

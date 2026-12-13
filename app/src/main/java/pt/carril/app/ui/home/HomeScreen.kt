@@ -123,7 +123,7 @@ fun HomeScreen(nav: AppNav) {
                     )
                 }
                 val unseen by pt.carril.app.follow.NotificationLog.unseen.collectAsStateWithLifecycle()
-                IconButton(onClick = { nav.go(Routes.NOTIFICATIONS) }) {
+                IconButton(onClick = { nav.go(Routes.NOTIFICATIONS) }, modifier = Modifier.tutorialTarget("home_bell")) {
                     androidx.compose.material3.BadgedBox(badge = { if (unseen > 0) androidx.compose.material3.Badge() }) {
                         Icon(Icons.Outlined.Notifications, contentDescription = if (unseen > 0) "Notificações, $unseen por ver" else "Notificações")
                     }

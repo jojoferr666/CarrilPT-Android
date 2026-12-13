@@ -131,6 +131,10 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     val hours: StateFlow<Long> = _hours.asStateFlow()
 
     private val _result = MutableStateFlow<Load<BoardResult>>(Load.Loading)
+    // Antes do init: o load() do init já a lê.
+    private val _earlier = MutableStateFlow(0)
+    /** Horas de comboios anteriores acrescentadas por cima ("agora"). */
+    val earlier: StateFlow<Int> = _earlier.asStateFlow()
     val result: StateFlow<Load<BoardResult>> = _result.asStateFlow()
 
     val name: StateFlow<String> = c.live.stationsByCode.map { it[code]?.name ?: code }
@@ -216,9 +220,6 @@ class StationBoardViewModel(private val c: AppContainer, val code: String) : Vie
     fun setTime(t: LocalTime?) { _time.value = t; _hours.value = windowHours; _earlier.value = 0; load() }
     fun more() { _hours.value = (_hours.value + windowHours).coerceAtMost(24); load() }
 
-    private val _earlier = MutableStateFlow(0)
-    /** Horas de comboios anteriores acrescentadas por cima ("agora"). */
-    val earlier: StateFlow<Int> = _earlier.asStateFlow()
     /** "Ver comboios anteriores": mais uma hora para trás, sem mudar o filtro. */
     fun earlier() { _earlier.value = (_earlier.value + 1).coerceAtMost(12); load() }
 

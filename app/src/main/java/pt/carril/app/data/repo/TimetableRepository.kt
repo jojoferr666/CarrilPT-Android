@@ -131,6 +131,45 @@ class TimetableRepository(private val api: SupabaseApi, private val ip: Infraest
             )
         }
 
+    /** Especiais e históricos já obtidos por dia: os que já terminaram continuam na lista. */
+    private val specialByDate = HashMap<LocalDate, Map<Int, TimetableTrip>>()
+
+    /**
+     * Comboios especiais e históricos do dia [d] (não estão no GTFS da CP): os já vistos em tempo
+     * real (Supabase) e os previstos nos quadros da IP das estações [hubs] (NodeID), com o horário da IP.
+     */
+    suspend fun specialTimetable(d: LocalDate, hubs: List<Long>, inGtfs: Set<Int>): List<TimetableTrip> = coroutineScope {
+        val ip = ip ?: return@coroutineScope emptyList()
+        val seen = async { if (enabled) runCatching { api.extraTrains(d, "E") }.getOrDefault(emptyList()) else emptyList() }
+        val planned = hubs.map { node ->
+            async {
+                runCatching { ip.stationBoard(node, d.atStartOfDay(), d.atTime(23, 59), "ESPECIAL") }.getOrNull()
+                    ?.let { b -> (b.departures + b.arrivals).map { it.trainNumber } }.orEmpty()
+            }
+        }
+        val known = mutex.withLock { specialByDate[d].orEmpty() }
+        val numbers = (seen.await() + planned.awaitAll().flatten()).distinct().filter { it !in inGtfs && it !in known }
+        val fresh = numbers.map { n ->
+            async {
+                val s = runCatching { ip.train(n, d) }.getOrNull() ?: return@async null
+                val p = ipPlanTrip(n, s.stops.mapNotNull { st -> st.stationCode?.let { Triple(it, st.name, st.scheduled) } }, emptyMap()) ?: return@async null
+                val a = p.stops.first()
+                val b = p.stops.last()
+                TimetableTrip(
+                    train = n, tripId = p.tripId, category = ServiceCategory.ESPECIAL, line = null, headsign = p.headsign,
+                    originCode = a.code, originName = a.name, destinationCode = b.code, destinationName = b.name,
+                    depSeconds = a.dep, arrSeconds = b.arr, nStops = p.stops.size, shapeId = null,
+                )
+            }
+        }.awaitAll().filterNotNull()
+        mutex.withLock {
+            val merged = known + fresh.associateBy { it.train }
+            if (specialByDate.size > 4) specialByDate.keys.filter { it != d }.forEach { specialByDate.remove(it) }
+            specialByDate[d] = merged
+            merged.values.sortedBy { it.depSeconds ?: 0 }
+        }
+    }
+
     /** Garante o horário de hoje em [today] (com recuo de 5 min após uma falha). */
     suspend fun ensureToday(): Map<Int, TimetableTrip> {
         if (!enabled) return emptyMap()
