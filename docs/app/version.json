@@ -1,0 +1,12 @@
+{
+  "versionCode": 27,
+  "versionName": "1.15",
+  "date": "2026-12-14",
+  "notes": [
+    "minor bug fixes"
+  ],
+  "apk": "https://github.com/jojoferr666/CarrilPT-Android/releases/download/v1.15/carrilpt-1.15.apk",
+  "sha256": "bffef34a411c20c8a1f667f5bc7308dea38831b3ca77776b1408b7fb6f65877e",
+  "size": 56502218,
+  "minSdk": 26
+}
